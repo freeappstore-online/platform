@@ -8,8 +8,10 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { exercise } from './exercise.mjs';
 import { collectMetrics } from './metrics.mjs';
+import { runtimeRetentionMinutes } from './retention.mjs';
 
 const remote = process.env.RUNTIME_REMOTE === '1';
+const retentionMinutes = runtimeRetentionMinutes(process.env.RUNTIME_RETENTION_MINUTES);
 const account = process.env.CLOUDFLARE_ACCOUNT_ID;
 const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 const suffix = `${process.env.GITHUB_RUN_ID ?? Date.now()}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}`;
@@ -300,7 +302,20 @@ try {
     };
   }
   report.functional = await exercise({ api, mcp, secret, key, remote });
-  if (remote) {
+  if (remote && retentionMinutes > 10) {
+    // exercise() closes every browser and MCP client before returning. The
+    // independent always() cleanup job owns these exact-run resources while the
+    // runner retains them for one bounded provider sampling interval.
+    const closedAt = Date.now();
+    report.retainedForMeasurement = {
+      minutes: retentionMinutes,
+      clientsClosedAt: new Date(closedAt).toISOString(),
+      until: new Date(closedAt + retentionMinutes * 60_000).toISOString(),
+    };
+    console.log(
+      'Hosted workload complete; writing a content-free resource checkpoint before retention.',
+    );
+  } else if (remote) {
     // Give provider analytics bounded ingestion time. This is a runner wait;
     // it adds no app polling or timers to either deployed relay.
     report.ingestionWaitStartedAt = new Date().toISOString();
@@ -352,7 +367,8 @@ try {
     }
   }
   report.cleanup = [];
-  for (const remove of cleanup.reverse()) {
+  const removals = report.retainedForMeasurement && !report.error ? [] : cleanup.reverse();
+  for (const remove of removals) {
     try {
       await remove();
       report.cleanup.push('removed');
