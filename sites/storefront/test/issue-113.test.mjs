@@ -211,6 +211,7 @@ test("analytics diagnostics distinguishes unavailable queries from confirmed zer
   context.renderDiagnostics(confirmedZero, {
     verdict: "never_seen_event", checks: {}, loader_url: "https://example.com/analytics.js",
   }, "page views", "in the last 7 days", false, "pageview");
-  assert.match(content(confirmedZero), /No event has ever been recorded/);
-  assert.match(content(confirmedZero), /Paste this/);
+  assert.match(content(confirmedZero), /No events were recorded.*retained 90-day window/);
+  assert.match(content(confirmedZero), /Check that.*includes this loader, then test a visit/);
+  assert.doesNotMatch(content(confirmedZero), /ever been recorded|probably missing|Paste this/);
 });

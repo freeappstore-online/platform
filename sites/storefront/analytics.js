@@ -287,10 +287,10 @@
       trailing = el('p', { class: 'a-diag-foot' }, 'Try again later. If this continues, ask the platform operator to check analytics credentials and service availability.');
     } else if (diag.verdict === 'never_seen_event') {
       step(true, 'Backend wired (dataset bound + queryable).');
-      step(false, 'No event has ever been recorded for this app — the loader script is probably missing from your HTML.');
+      step(false, 'No events were recorded for this app in the retained 90-day window.');
       var paste = el('pre', { class: 'a-diag-paste' }, '<script src="' + diag.loader_url + '" defer></script>');
       trailing = el('div', null, [
-        el('p', { class: 'a-diag-foot' }, 'Paste this into web/index.html <head>:'),
+        el('p', { class: 'a-diag-foot' }, 'Check that web/index.html <head> includes this loader, then test a visit:'),
         paste
       ]);
     } else if (diag.verdict === 'silent_24h') {
