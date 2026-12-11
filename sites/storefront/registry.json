@@ -3835,6 +3835,22 @@
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-11T03:55:42.863Z",
       "creatorGithub": "serge-ivo"
+    },
+    {
+      "id": "pantry-tracker",
+      "name": "Pantry Tracker",
+      "category": "Lifestyle",
+      "icon": "🛒",
+      "iconBg": "#ffedd5",
+      "description": "Track what's in your fridge, freezer and pantry — see what's running low and build your shopping list automatically.",
+      "appUrl": "https://pantry-tracker.freeappstore.online",
+      "repo": "freeappstore-online/pantry-tracker",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-11T23:43:37.698Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
