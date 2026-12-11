@@ -24,6 +24,9 @@ export async function checkUrl(url: string, now: () => number = Date.now): Promi
     const res = await fetch(url, { method: 'GET', signal: controller.signal, redirect: 'manual' });
     const durationMs = now() - started;
     const ok = res.status < 500;
+    // Reachability needs headers only. Stop an unread/streaming body without
+    // waiting for it or turning a cleanup failure into an outage.
+    void res.body?.cancel().catch(() => {});
     return { ok, status: res.status, durationMs, error: ok ? null : `http ${res.status}` };
   } catch (err) {
     const durationMs = now() - started;
@@ -63,8 +66,8 @@ export const TARGETS: Array<{ id: string; url: string }> = [
  * Concurrency-aware probe (#642). The 1101 outage of 2026-11-23 (#639) needed
  * overlapping requests in one isolate, so one request per target never saw it.
  * Each tick sends a concurrent burst to `run` plus a rotating sample of live
- * apps. Workers keep at most 6 connections open per invocation, so 6 is the
- * real overlap a burst can create; the sample stays small because the 15-minute
+ * apps. Workers allow 6 requests waiting for response headers per invocation,
+ * so the burst fits that overlap; the sample stays small because the 15-minute
  * cron shares the 50-subrequest free-plan cap with push delivery.
  */
 const BURST_REQUESTS = 6;

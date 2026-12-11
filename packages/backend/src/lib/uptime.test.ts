@@ -39,6 +39,49 @@ describe('checkUrl', () => {
     expect(result.error).toBe('http 503');
   });
 
+  it.each([200, 404, 503])('releases the unused streaming body for HTTP %s', async (status) => {
+    const cancel = vi.fn();
+    // A body that never finishes must neither keep streaming nor delay a
+    // headers-only probe. This exercises real Response/ReadableStream cleanup.
+    const body = new ReadableStream({ cancel });
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(body, { status }));
+
+    const result = await checkUrl('https://example.com');
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ ok: status < 500, status });
+  });
+
+  it('keeps a headers-only response successful if body cancellation rejects', async () => {
+    const body = new ReadableStream({
+      cancel: () => Promise.reject(new Error('stream already failed')),
+    });
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(body, { status: 200 }));
+
+    await expect(checkUrl('https://example.com')).resolves.toMatchObject({
+      ok: true,
+      status: 200,
+      error: null,
+    });
+  });
+
+  it('does not wait for body cancellation to finish', async () => {
+    const body = new ReadableStream({ cancel: () => new Promise<void>(() => {}) });
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(body, { status: 200 }));
+    await expect(checkUrl('https://example.com')).resolves.toMatchObject({
+      ok: true,
+      status: 200,
+    });
+  });
+
+  it('supports a response without a body', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(checkUrl('https://example.com')).resolves.toMatchObject({
+      ok: true,
+      status: 204,
+    });
+  });
+
   it('reports network errors with the error message', async () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('getaddrinfo ENOTFOUND'));
     const result = await checkUrl('https://example.com');
