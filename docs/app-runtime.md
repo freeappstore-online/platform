@@ -242,6 +242,10 @@ measured shared headroom and explicit owner authorization before changing
 
 ## Cost model and release gate
 
+The [2026-12-12 cost follow-up](app-runtime-cost-2026-12-12.md) records the latest
+read-only evidence, current rates and the remaining measurement gaps. The enabled
+50-activation pilot is not a measured dollar spending cap.
+
 The relay uses the WebSocket Hibernation API and has no idle polling, application
 heartbeats or idle writes. An actual call holds a response open for at most ten
 seconds. Its pending I/O may incur duration charges in both the hosted MCP and

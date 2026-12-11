@@ -1,0 +1,35 @@
+{
+  "canaryRun": 48320883089,
+  "measurementRun": 48896245988,
+  "collectorSource": "a31a03b32fd611dddc51921aee78dfb5a2133587",
+  "collectedAt": "2026-12-11T23:15:30.960Z",
+  "rawEvidenceSha256": "b9741477d08096936c83ca35eaf9d00b2fdbd4e5d938b19117f2ea5bc87b743d",
+  "mode": "Read-only remeasurement of the recorded historical canary; no deployment, model call, app operation or activation repeated.",
+  "oauthKvOperations": {
+    "reads": 71,
+    "writes": 26,
+    "deletes": 8,
+    "lists": 4,
+    "exactNamespaceObserved": true,
+    "sampleIntervals": [1, 1.3333333333333333, 1.7317073170731707, 1.8571428571428572]
+  },
+  "d1Rows": { "read": 115, "written": 27 },
+  "d1MaximumDatabaseBytes": 36864,
+  "unknownBillingMeters": [
+    "workersInvocationsAdaptive",
+    "durableObjectsInvocationsAdaptiveGroups",
+    "durableObjectsPeriodicGroups",
+    "durableObjectsSqlStorageGroups",
+    "kvStorageAdaptiveGroups"
+  ],
+  "billingPeriod": "unknown: Actions credential receives HTTP 403 from subscriptions",
+  "billingTotalsComplete": false,
+  "idleDurationEvidenceComplete": false,
+  "featureCostAccepted": false,
+  "caveats": [
+    "Empty results for removed canary resources are unknown, not zero; original observations are retained separately.",
+    "Sampled historical workload aggregates do not establish current production usage or per-user cost.",
+    "This canary predates remembered while-open availability.",
+    "Resource identities, credentials and application content are omitted."
+  ]
+}

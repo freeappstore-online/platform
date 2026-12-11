@@ -61,6 +61,67 @@ export function assessRuntimeAttribution({ scope, rows, resourceIds, attribution
   };
 }
 
+/** Admission-counter activity cannot stand in for the sockets whose idle cost is under test. */
+export function assessRuntimeIdleDuration({ periodic, phases = [], namespaces = [] }) {
+  const normalize = (id) => (typeof id === 'string' ? id.replaceAll('-', '').toLowerCase() : '');
+  const actors = namespaces.filter(
+    (entry) => entry && ['RuntimeRelay', 'FasMcpAgent'].includes(entry.className),
+  );
+  const actorMetadataComplete =
+    actors.length === 2 &&
+    new Set(actors.map((entry) => entry.className)).size === 2 &&
+    actors.every((actor) => /^[a-f0-9]{32}$/.test(normalize(actor.id))) &&
+    new Set(actors.map((entry) => normalize(entry.id))).size === 2;
+  const idlePhases = phases.filter((phase) => /idle/i.test(phase.name));
+  const controls = phases.filter((phase) => ['active', 'slow_mutation'].includes(phase.name));
+  const durationUnitsKnown = periodic?.fieldDefinitions?.some(
+    (field) =>
+      field.aggregation === 'sum' &&
+      field.name === 'duration' &&
+      /GB\s*\*?\s*s/.test(field.description ?? ''),
+  );
+  const phaseEvidence = [...idlePhases, ...controls].map((phase) => {
+    const rows = periodic?.phases?.[phase.name];
+    const observed = new Set(
+      (Array.isArray(rows) ? rows : [])
+        .filter(
+          (row) =>
+            typeof row.sum?.duration === 'number' &&
+            Number.isFinite(row.sum.duration) &&
+            row.sum.duration >= 0,
+        )
+        .map((row) => normalize(row.dimensions?.namespaceId)),
+    );
+    const missingActors = actors
+      .filter((actor) => !observed.has(normalize(actor.id)))
+      .map((actor) => actor.className);
+    return {
+      name: phase.name,
+      complete: actorMetadataComplete && missingActors.length === 0,
+      missingActors,
+    };
+  });
+  return {
+    dataset: 'durableObjectsPeriodicGroups',
+    units: durationUnitsKnown ? 'GB-s' : 'unknown',
+    actorMetadataComplete,
+    requiredActors: ['RuntimeRelay', 'FasMcpAgent'],
+    idlePhases: idlePhases.map((phase) => phase.name),
+    controlPhases: controls.map((phase) => phase.name),
+    phases: phaseEvidence,
+    unknownPhases: phaseEvidence.filter((phase) => !phase.complete).map((phase) => phase.name),
+    complete:
+      !!periodic?.phaseAttributionSupported &&
+      !!durationUnitsKnown &&
+      actorMetadataComplete &&
+      idlePhases.length > 0 &&
+      controls.length > 0 &&
+      phaseEvidence.every((phase) => phase.complete),
+    caveat:
+      'Requires numeric provider duration observations for both the relay and MCP actors in every idle and active/slow control window. Admission-counter samples cannot establish socket idle cost. Missing actors are unknown, not zero. Period boundaries, sampling and ingestion still require review; numeric samples alone do not prove a zero-cost idle interval.',
+  };
+}
+
 export async function collectMetrics({
   account,
   apiToken,
@@ -657,46 +718,12 @@ export async function collectMetrics({
   );
   result.billingTotalsComplete =
     billingDatasets.length > 0 && billingDatasets.every((dataset) => dataset.billingTotalComplete);
-  const periodic = result.datasets.durableObjectsPeriodicGroups;
-  const idlePhases = phases.filter((phase) => /idle/i.test(phase.name));
-  const controls = phases.filter((phase) => ['active', 'slow_mutation'].includes(phase.name));
-  const requiredDurationPhases = [...idlePhases, ...controls];
-  const durationUnitsKnown = periodic?.fieldDefinitions.some(
-    (field) =>
-      field.aggregation === 'sum' &&
-      field.name === 'duration' &&
-      /GB\s*\*?\s*s/.test(field.description ?? ''),
-  );
-  const measuredDuration = (phase) => {
-    const rows = periodic?.phases?.[phase.name];
-    return (
-      Array.isArray(rows) &&
-      rows.length > 0 &&
-      rows.every(
-        (row) =>
-          typeof row.sum?.duration === 'number' &&
-          Number.isFinite(row.sum.duration) &&
-          row.sum.duration >= 0,
-      )
-    );
-  };
-  result.idleDurationEvidence = {
-    dataset: 'durableObjectsPeriodicGroups',
-    units: durationUnitsKnown ? 'GB-s' : 'unknown',
-    idlePhases: idlePhases.map((phase) => phase.name),
-    controlPhases: controls.map((phase) => phase.name),
-    unknownPhases: requiredDurationPhases
-      .filter((phase) => !measuredDuration(phase))
-      .map((phase) => phase.name),
-    caveat:
-      'Requires actual numeric provider periodic-duration observations in idle and active/slow control windows. Missing samples are unknown. Provider sampling/period boundaries and ingestion freshness must also be reviewed; Worker duration and CPU quantiles are not substitutes.',
-  };
-  result.idleDurationEvidenceComplete =
-    !!periodic?.phaseAttributionSupported &&
-    !!durationUnitsKnown &&
-    idlePhases.length > 0 &&
-    controls.length > 0 &&
-    requiredDurationPhases.every(measuredDuration);
+  result.idleDurationEvidence = assessRuntimeIdleDuration({
+    periodic: result.datasets.durableObjectsPeriodicGroups,
+    phases,
+    namespaces: Array.isArray(resources.namespaces) ? resources.namespaces : [],
+  });
+  result.idleDurationEvidenceComplete = result.idleDurationEvidence.complete;
   result.complete = result.billingTotalsComplete && result.idleDurationEvidenceComplete;
   return result;
 }

@@ -655,14 +655,15 @@ export async function exercise({ api, mcp, secret, key, remote = false }) {
     report.browsers.push('WebKit mobile viewport');
     check('WebKit phone UI updates via remote MCP');
     check('phone sign-out revokes its live session');
-    await phase('while_open_idle', async () => {
+    {
       await phone.click('#available');
       await waitUntilOpen(phone);
       admittedActivations++;
       const available = await phone.evaluate(() => window.runtimeSession());
       const before = { ...pageNetwork.get(phone) };
       // Real browser + real Worker: exceed manual two-minute idle expiry with no keepalive.
-      await delay(125_000);
+      // Keep activation, discovery, reads and reconnects outside this cost window.
+      await phase('while_open_idle', () => delay(125_000));
       assert.deepEqual(
         pageNetwork.get(phone),
         before,
@@ -696,7 +697,7 @@ export async function exercise({ api, mcp, secret, key, remote = false }) {
         'restoration does not replay an operation',
       );
       await phone.click('#stop');
-    });
+    }
     check(
       'remembered while-open availability survives two idle minutes with no keepalive and restores safely after pagehide',
     );
