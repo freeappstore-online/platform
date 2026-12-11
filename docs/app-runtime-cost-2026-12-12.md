@@ -37,6 +37,23 @@ The remeasurement does **not** fill the full cost gap:
 
 No new canary was launched to repeat the same unresolved collection path.
 
+### Current billing metadata follow-up
+
+A read-only check at **2026-12-11 23:51:26 UTC** verified the existing Workers
+Paid subscription: monthly USD billing, no custom-contract marker, and current
+period **2026-12-11 through 2027-01-11**. The owner's existing approved
+Billing/Account Analytics access resolved this metadata gap without changing
+credentials, consumers, permissions or billing settings. The Actions credential's
+subscription endpoint still returns HTTP 403.
+
+The sampled shared-account snapshot for that fresh period contains **434,756
+Worker requests, 3,082,696 CPU-ms and 736.57 GB-s of DO duration**. Those observed
+request, CPU and duration totals are below their published monthly allocations at
+the snapshot time. The original report's above-allocation observation belongs to
+the previous billing period; it does not describe this fresh cycle. These are
+account aggregates, not feature attribution, an invoice, a complete cost estimate
+or a guarantee of remaining headroom.
+
 ## What the current cap means for cost
 
 At 50 activations/day and 100 app tool calls/session, a 30-day full-cap scenario
@@ -83,5 +100,6 @@ actor metadata, missing samples or unknown units keep the result incomplete;
 passing completeness still requires reviewing sampling and period boundaries.
 
 Keep [#963](https://github.com/freeappstore-online/platform/issues/963) open until
-the missing actors/meters are observed, the current billing period is verified,
-and the current source's long-idle/active workload supports an end-to-end estimate.
+the missing actors/meters are observed and the current source's long-idle/active
+workload supports an end-to-end estimate. Current billing metadata is verified
+above; complete feature cost acceptance remains open.
