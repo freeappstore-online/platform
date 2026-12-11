@@ -89,6 +89,14 @@ try {
   const writeStepScope = await challenge(readStep.access_token, 'app-write', 'read app_read app_write');
   const writeStep = await authorize(undefined, false, false, writeStepScope, readLink.client);
   assert.deepEqual((await props(writeStep.access_token)).appPermissions, ['app_read', 'app_write']);
+  const developmentScope = await challenge(writeStep.access_token, 'development-access', 'read app_read app_write runtime write');
+  const developmentStep = await authorize(undefined, false, false, developmentScope, readLink.client);
+  assert.deepEqual((await props(developmentStep.access_token)).scopes, ['read', 'app_read', 'app_write', 'runtime', 'write']);
+  const approvedDevelopment = await fetch(`${origin}/api/development-access`, { headers: { Authorization: `Bearer ${developmentStep.access_token}` } });
+  assert(approvedDevelopment.ok);
+  assert.equal(JSON.parse((await approvedDevelopment.json()).content[0].text).can_develop_apps, true);
+  assert.deepEqual((await props(writeStep.access_token)).scopes, ['read', 'app_read', 'app_write'],
+    'development approval must not broaden or revoke the original live-data token');
   assert.deepEqual((await props(readLink.access_token)).scopes, ['read'], 'step-up must not broaden or revoke the original read token');
   assert.deepEqual((await props(readStep.access_token)).scopes, ['read', 'app_read']);
   const stepRefresh = await exchange({ grant_type: 'refresh_token', client_id: writeStep.client, refresh_token: writeStep.refresh_token, scope: 'read app_read' });

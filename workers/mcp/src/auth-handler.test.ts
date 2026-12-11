@@ -558,6 +558,25 @@ describe("consent step", () => {
     expect(grant?.revokeExistingGrants).toBe(false);
   });
 
+  it("requires explicit approval for development scopes and discloses their build-key and idle-source authority", async () => {
+    const scopes = ["read", "app_read", "app_write", "runtime", "write"];
+    const { env, completeAuthorization } = makeEnv({ authRequest: { ...AUTH_REQUEST, scope: scopes } });
+    stubExchange(() => Response.json({ fas_session: SESSION }));
+    const flow = await startFlow(env);
+    const page = await callback(env, callbackUrl(flow), flow.cookie);
+    const html = await page.text();
+    expect(html).toContain("Create apps and change the code of apps you own");
+    expect(html).toContain("Run the VibeCode build agent with the AI keys in your key vault");
+    expect(html).toContain("apply reviewed source patches to idle drafts");
+    expect(html).toContain("Change data in your activated phone/browser app sessions");
+    expect(completeAuthorization).not.toHaveBeenCalled();
+    expect((await decide(env, flow, "allow", flow.cookie)).status).toBe(302);
+    const grant = completeAuthorization.mock.calls[0]?.[0];
+    expect(grant?.scope).toEqual(scopes);
+    expect(grant?.props?.scopes).toEqual(scopes);
+    expect(grant?.revokeExistingGrants).toBe(false);
+  });
+
   it("grants nothing on GET /callback: it shows who is asking, for which account and what", async () => {
     const { env, completeAuthorization } = makeEnv();
     stubExchange(() => Response.json({ fas_session: SESSION }));

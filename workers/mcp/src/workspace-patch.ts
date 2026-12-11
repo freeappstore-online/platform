@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { isSessionId } from "./lib.js";
-import { audit, jsonText, requirePermission, type SafetyContext, type TextResult, text } from "./safety.js";
+import { audit, hasScope, jsonText, parseScopes, requirePermission, type SafetyContext, type TextResult, text } from "./safety.js";
 
 export interface WorkspacePatchContext {
   apiBase: string;
@@ -18,6 +18,48 @@ export interface AgentFilesPatch {
   files: Record<string, string | null>;
 }
 const error = (message: string): TextResult => ({ ...text(message), isError: true });
+const DEVELOPMENT_SCOPES = ["read", "runtime", "write"] as const;
+const ACCESS_GUIDE = "https://freeappstore.online/connect-ai#development";
+const DEVELOPMENT_POLICY = { securitySchemes: [{ type: "oauth2", scopes: [...DEVELOPMENT_SCOPES] }] };
+const readOnly = (context: WorkspacePatchContext) => context.safety.readOnly || context.safety.env.MCP_READ_ONLY === "1";
+
+/** Ask for fresh consent, never broaden the token or dispatch source/model work. */
+async function developmentGate(context: WorkspacePatchContext, tool: string): Promise<TextResult | null> {
+  if (readOnly(context)) return requirePermission(context.safety, "runtime", tool);
+  const missing = DEVELOPMENT_SCOPES.find((scope) => !hasScope(context.safety, scope));
+  if (!missing && context.token && context.userId) return null;
+  if (missing) await requirePermission(context.safety, missing, tool);
+  const scopes = [...new Set([...parseScopes(context.safety.scopes), ...DEVELOPMENT_SCOPES])];
+  return {
+    ...error(
+      "Approve FreeAppStore app development access to read, build and change the source of apps you own. " +
+        "These scopes also allow later requested publishing and VibeCode builds using your key vault. " +
+        "No source was read or changed, model run or deployment started by this request. " +
+        `If no consent prompt appears, refresh the connector's tools and request app development access again. Setup: ${ACCESS_GUIDE}`,
+    ),
+    _meta: {
+      "mcp/www_authenticate": [
+        `Bearer resource_metadata="https://mcp.freeappstore.online/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", error_description="Approve app development access", scope="${scopes.join(" ")}"`,
+      ],
+    },
+  };
+}
+
+/** Consent/diagnostic only. Success authorizes no automatic follow-up operation. */
+export async function requestAppDevelopmentAccess(context: WorkspacePatchContext): Promise<TextResult> {
+  const denied = await developmentGate(context, "request_app_development_access");
+  return (
+    denied ??
+    jsonText({
+      signed_in: true,
+      read_only: false,
+      granted_scopes: parseScopes(context.safety.scopes),
+      required_scopes: [...DEVELOPMENT_SCOPES],
+      can_develop_apps: true,
+      help: "Development access is approved. No source read, source change, model run or deployment was performed. Inspect the owned workspace and its current revision before any reviewed source patch.",
+    })
+  );
+}
 
 function patchSummary(value: unknown, files: AgentFilesPatch["files"]): { changedPaths: string[]; revision: string } | null {
   if (!value || typeof value !== "object") return null;
@@ -35,11 +77,8 @@ function patchSummary(value: unknown, files: AgentFilesPatch["files"]): { change
 
 /** Deterministic source write: no model, reset/import, repository push or deployment. */
 export async function patchAgentFiles(context: WorkspacePatchContext, input: AgentFilesPatch): Promise<TextResult> {
-  for (const scope of ["runtime", "write"] as const) {
-    const denied = await requirePermission(context.safety, scope, "agent_patch_files");
-    if (denied) return denied;
-  }
-  if (!context.userId || !context.token) return error("Reconnect FreeAppStore before patching a saved workspace.");
+  const denied = await developmentGate(context, "agent_patch_files");
+  if (denied) return denied;
   const entries = input.files && typeof input.files === "object" && !Array.isArray(input.files) ? Object.entries(input.files) : [];
   if (
     !isSessionId(input.session_id) ||
@@ -104,13 +143,27 @@ export async function patchAgentFiles(context: WorkspacePatchContext, input: Age
 }
 
 export function registerWorkspacePatchTool(server: McpServer, context: () => WorkspacePatchContext): void {
+  if (!readOnly(context()))
+    server.registerTool(
+      "request_app_development_access",
+      {
+        title: "Request app development access",
+        description:
+          "Request explicit OAuth consent for read, runtime and write access to apps you own. These scopes allow source reads/changes, publishing and later requested VibeCode builds using your key vault. This tool only requests consent or reports the effective grant: it does not read source, edit a workspace, run a model or publish. It grants no device-data or destructive permission.",
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+        _meta: DEVELOPMENT_POLICY,
+        inputSchema: {},
+      },
+      async () => requestAppDevelopmentAccess(context()),
+    );
   server.registerTool(
     "agent_patch_files",
     {
       title: "Patch a saved builder workspace",
       description:
-        "Apply reviewed source edits to an existing idle workspace without AI generation or deployment. Read agent_diagnostics for its current revision first. Requires runtime and write scopes plus session ownership. Rejects stale revisions, pending turns, hidden/credential/deployment paths and oversized patches. Returns changed paths and new revision only.",
+        "Apply reviewed source edits to an existing idle workspace without AI generation or deployment. Read agent_diagnostics for its current revision first. Requires read, runtime and write scopes plus session ownership. Missing development scopes request fresh OAuth consent before dispatch; request_app_development_access can request consent without a source patch. Rejects stale revisions, pending turns, hidden/credential/deployment paths and oversized patches. Returns changed paths and new revision only.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      _meta: DEVELOPMENT_POLICY,
       inputSchema: {
         session_id: z.string().describe("Owned saved session id from the Console URL or agent_build"),
         revision: z

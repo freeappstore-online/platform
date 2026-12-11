@@ -89,6 +89,16 @@ try {
       [{ type: 'oauth2', scopes: ['app_read'] }], `${name}: tool discovery must advertise live OAuth scopes`);
   assert.deepEqual(tools.tools.find((tool) => tool.name === 'request_live_app_changes')?._meta?.securitySchemes,
     [{ type: 'oauth2', scopes: ['app_read', 'app_write'] }], 'explicit change-consent tool must statically advertise app_write');
+  for (const name of ['request_app_development_access', 'agent_patch_files'])
+    assert.deepEqual(tools.tools.find((tool) => tool.name === name)?._meta?.securitySchemes,
+      [{ type: 'oauth2', scopes: ['read', 'runtime', 'write'] }], `${name}: discovery must retain development scopes`);
+  const development = await client.callTool({ name: 'request_app_development_access', arguments: {} });
+  assert.equal(development.isError, true, 'live-data access does not authorize app development');
+  assert.match(development._meta?.['mcp/www_authenticate']?.[0] ?? '', /scope="read app_read app_write runtime write"/,
+    'development consent challenge crosses the actual Worker/MCP transport and preserves existing live grants');
+  const unchanged = await client.callTool({ name: 'runtime_test_context', arguments: {} });
+  assert.deepEqual(JSON.parse(unchanged.content[0].text).scopes, ['read', 'app_read', 'app_write'],
+    'requesting development consent cannot broaden the effective token');
   // FAS stores no app data on the server (ADR-004): the #734 app-data tools stay removed.
   assert(!tools.tools.some((tool) => tool.name === 'app_guide' || tool.name.startsWith('app_data_')), 'app data tools must not be registered');
   // AI directories (Claude Connectors, ChatGPT Apps) reject tools without a title

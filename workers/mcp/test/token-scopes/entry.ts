@@ -6,6 +6,7 @@ import { hasScope, MCP_SCOPES } from '../../src/safety.js';
 import { restrictTokenScopes } from '../../src/token-scopes.js';
 import { withTokenScopeValidation } from '../../src/token-scope-request.js';
 import { hasCurrentTokenScopeVersion } from '../../src/token-scope-version.js';
+import { requestAppDevelopmentAccess } from '../../src/workspace-patch.js';
 
 interface Env {
   OAUTH_KV: KVNamespace;
@@ -21,6 +22,10 @@ const options: OAuthProviderOptions<Env> = {
         return Response.json({ error: 'refresh_required' }, { status: 401 });
       const context = { env, scopes: props.scopes };
       const path = new URL(request.url).pathname;
+      if (path === '/api/development-access') {
+        const result = await requestAppDevelopmentAccess({ apiBase: '', agentBase: '', userId: 'test:scope-user', token: props.token, safety: context });
+        return Response.json(result, { status: result.isError ? 403 : 200 });
+      }
       if (path === '/api/write' && !hasScope(context, 'write'))
         return Response.json({ error: 'missing_scope' }, { status: 403 });
       if (path === '/api/app-read' && !runtimePermissions({ apiBase: '', ...props }).includes('app_read'))

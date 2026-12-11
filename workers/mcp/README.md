@@ -144,6 +144,17 @@ deciding whether another operation is needed.
 
 ### Building apps: the Shell comes first
 
+App development uses `read`, `runtime` and `write`, independently of live app-data
+permissions. `request_app_development_access` requests fresh explicit OAuth consent
+and reports the resulting effective grant without reading source, running a model,
+patching a draft or publishing. Its static scope policy lets hosts retain these
+development scopes during reconnection. The same policy is declared on
+`agent_patch_files`; a missing grant returns an insufficient-scope challenge before
+ownership checks or source dispatch. Read-only connections cannot use this upgrade.
+Existing tokens are never broadened implicitly. After approval, read the owned
+draft's diagnostics/revision and compare current source before a guarded patch.
+See the [development-access guide](https://freeappstore.online/connect-ai#development).
+
 An AI building over this server learns the standard app frame from the tool output
 (`src/sdk-reference.ts`, #91). `create_app` and `platform_guide` end with the same build
 hand-off, and `sdk_reference` leads with it:
