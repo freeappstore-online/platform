@@ -761,6 +761,8 @@ interface EventBody {
   /** Batch wrapper: when set, every entry is treated as an EventBody (with
    *  optional `t`). Used by the loader to flush its IDB outbox in one POST. */
   events?: EventBody[];
+  /** Request-local replay receipts; indices are never stored as visitor identifiers. */
+  replay?: boolean;
 }
 
 const MAX_BATCH = 100;
@@ -835,39 +837,66 @@ analyticsRoutes.post('/analytics/event', async (c) => {
   }
   if (!body || typeof body !== 'object') return c.text('invalid json', 400);
 
+  const events = (body as EventBody).events;
+  const items: unknown[] = Array.isArray(events) ? events.slice(0, MAX_BATCH) : [body];
+  const replay = (body as EventBody).replay === true && Array.isArray(events);
+
   const ua = c.req.header('user-agent') ?? null;
   const uaClass = classifyUA(ua);
-  if (uaClass === 'bot') return new Response(null, { status: 204 });
+  if (uaClass === 'bot')
+    return replay
+      ? c.json({ acknowledged: items.map((_, index) => index), retryAfterMs: 0 }, 200, {
+          'Cache-Control': 'no-store',
+        })
+      : new Response(null, { status: 204 });
 
   const ip = c.req.header('cf-connecting-ip') ?? '';
   const country =
     (c.req.raw as Request & { cf?: { country?: string } }).cf?.country?.slice(0, 2) ?? '';
   const dataset = (c.env as Env & { ANALYTICS?: AnalyticsEngineDataset }).ANALYTICS;
+  if (replay && !dataset)
+    return c.json({ error: 'analytics_unavailable' }, 503, { 'Cache-Control': 'no-store' });
 
   // Two body shapes: single event { app, kind, ... } or batched { events: [...] }
   // (used by the loader to flush its IndexedDB outbox after reconnecting).
   // Each entry carries its own client-recorded `t` so the dashboard places
   // it on the day it actually happened, not the flush day.
   // Public input: a malformed entry is dropped, never a 500 (#737).
-  const events = (body as EventBody).events;
-  const items: unknown[] = Array.isArray(events) ? events.slice(0, MAX_BATCH) : [body];
   const nowMs = Date.now();
   let accepted = 0;
-  for (const raw of items) {
-    if (!raw || typeof raw !== 'object') continue;
+  const acknowledged: number[] = [];
+  let retryAfterMs = 0;
+  for (const [index, raw] of items.entries()) {
+    // Malformed and bot events are intentional terminal discards. Rate-limited
+    // valid replay events stay unacknowledged so the browser retains them.
+    if (!raw || typeof raw !== 'object') {
+      acknowledged.push(index);
+      continue;
+    }
     const item = raw as EventBody;
     const appId = typeof item.app === 'string' ? item.app.trim() : '';
-    if (!APP_ID_RE.test(appId)) continue;
+    if (!APP_ID_RE.test(appId)) {
+      acknowledged.push(index);
+      continue;
+    }
     const kind =
       item.kind === undefined
         ? 'pageview'
         : typeof item.kind === 'string'
           ? item.kind.trim().toLowerCase()
           : '';
-    if (!EVENT_KIND_RE.test(kind)) continue;
-    if (!shouldAccept(`${appId}:${ip}:${kind}`, nowMs)) continue;
+    if (!EVENT_KIND_RE.test(kind)) {
+      acknowledged.push(index);
+      continue;
+    }
+    if (!shouldAccept(`${appId}:${ip}:${kind}`, nowMs)) {
+      const windowMs = SAMPLE_BUCKET_SECONDS * 1000;
+      retryAfterMs = windowMs - (nowMs % windowMs);
+      continue;
+    }
     if (!dataset) {
       accepted++;
+      acknowledged.push(index);
       continue;
     }
     const path = typeof item.path === 'string' ? item.path.slice(0, PATH_MAX) : '/';
@@ -884,7 +913,13 @@ analyticsRoutes.post('/analytics/event', async (c) => {
       doubles: [1, t],
     });
     accepted++;
+    acknowledged.push(index);
   }
+  if (replay)
+    return c.json({ acknowledged, retryAfterMs }, 200, {
+      'x-events-accepted': String(accepted),
+      'Cache-Control': 'no-store',
+    });
   return new Response(null, { status: 204, headers: { 'x-events-accepted': String(accepted) } });
 });
 
@@ -922,13 +957,14 @@ export function buildLoaderJs(
   // First-party event pipeline. Buffers offline events in IndexedDB and
   // drains the outbox once back online — PWA-friendly. Each event carries
   // its client-recorded timestamp so replayed events land on the right day
-  // in the dashboard. ~2 KB minified.
+  // in the dashboard. Replay receipts acknowledge only request-local indices.
   const beaconBase = JSON.stringify(apiBase);
   const idLit = JSON.stringify(appId);
   parts.push(`(function(){
     var URL = ${beaconBase}+"/v1/analytics/event";
     var APP = ${idLit};
-    var DB_NAME = "fasA", STORE = "outbox", MAX_BUFFER = 200;
+    var DB_NAME = "fasA", STORE = "outbox", MAX_BUFFER = 200, MAX_BATCH = ${MAX_BATCH};
+    var draining = false, retryTimer = null, retryAttempts = 0, MAX_RETRIES = 4;
     function openDB(){
       return new Promise(function(res, rej){
         try{
@@ -947,37 +983,73 @@ export function buildLoaderJs(
           var c = s.count();
           c.onsuccess = function(){
             if (c.result < MAX_BUFFER) s.add(evt);
-            // Else: drop oldest by clearing if buffer is full. Visitor on a
-            // long offline session is unusual; bounded loss > unbounded growth.
+            // Else drop the new event; existing buffered rows remain intact.
           };
         }catch(e){}
       }).catch(function(){});
     }
     function postBatch(events){
-      if (!events.length) return Promise.resolve(true);
-      var body = JSON.stringify({events: events});
-      if (navigator.sendBeacon && navigator.sendBeacon(URL, body)) return Promise.resolve(true);
-      return fetch(URL,{method:"POST",headers:{"Content-Type":"application/json"},body:body,keepalive:true})
-        .then(function(r){ return r.ok; }).catch(function(){ return false; });
+      var body = JSON.stringify({events: events,replay:true});
+      // A queued beacon is not an acknowledgement. Foreground replay also
+      // avoids the 64 KiB keepalive body limit for valid large event batches.
+      return fetch(URL,{method:"POST",headers:{"Content-Type":"application/json"},body:body,redirect:"error"})
+        .then(function(r){ return r.status === 200 ? r.json() : null; })
+        .then(function(ack){
+          if (!ack || !Array.isArray(ack.acknowledged) || ack.acknowledged.length > events.length ||
+              !Number.isInteger(ack.retryAfterMs) || ack.retryAfterMs < 0 || ack.retryAfterMs > ${SAMPLE_BUCKET_SECONDS * 1000}) return null;
+          var seen = {};
+          for (var i = 0; i < ack.acknowledged.length; i++) {
+            var index = ack.acknowledged[i];
+            if (!Number.isInteger(index) || index < 0 || index >= events.length || seen[index]) return null;
+            seen[index] = true;
+          }
+          return ack;
+        }).catch(function(){ return null; });
     }
-    function drain(){
+    function readRows(db){
+      return new Promise(function(res, rej){
+        var tx = db.transaction(STORE, "readonly");
+        var req = tx.objectStore(STORE).getAll(null, MAX_BUFFER);
+        req.onsuccess = function(){ res(req.result || []); };
+        req.onerror = tx.onabort = function(){ rej(); };
+      });
+    }
+    function removeRows(db, rows){
+      return new Promise(function(res, rej){
+        var tx = db.transaction(STORE, "readwrite");
+        var store = tx.objectStore(STORE);
+        rows.forEach(function(row){ store.delete(row.id); });
+        tx.oncomplete = function(){ res(); };
+        tx.onerror = tx.onabort = function(){ rej(); };
+      });
+    }
+    function retryAfter(delay){
+      if (!delay || retryAttempts >= MAX_RETRIES) return;
+      retryAttempts++;
+      retryTimer = setTimeout(function(){ retryTimer = null; drain(true); }, delay);
+    }
+    function drain(automatic){
+      if (draining || navigator.onLine === false) return;
+      if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
+      if (automatic !== true) retryAttempts = 0;
+      draining = true;
       openDB().then(function(db){
-        try{
-          var tx = db.transaction(STORE, "readwrite");
-          var s = tx.objectStore(STORE);
-          var req = s.getAll();
-          req.onsuccess = function(){
-            var rows = req.result || [];
-            if (!rows.length) return;
-            // A row is the buffered event plus its IndexedDB key (#737).
-            postBatch(rows.map(function(r){ delete r.id; return r; })).then(function(ok){
-              if (!ok) return;
-              var tx2 = db.transaction(STORE, "readwrite");
-              tx2.objectStore(STORE).clear();
+        return readRows(db).then(function(rows){
+          function next(offset){
+            var batch = rows.slice(offset, offset + MAX_BATCH);
+            if (!batch.length || navigator.onLine === false) return;
+            var events = batch.map(function(row){ var evt = Object.assign({}, row); delete evt.id; return evt; });
+            return postBatch(events).then(function(ack){
+              if (!ack) return;
+              return removeRows(db, ack.acknowledged.map(function(index){ return batch[index]; })).then(function(){
+                if (ack.acknowledged.length < batch.length) { retryAfter(ack.retryAfterMs); return; }
+                return next(offset + batch.length);
+              });
             });
-          };
-        }catch(e){}
-      }).catch(function(){});
+          }
+          return next(0);
+        }).then(function(){ db.close(); }, function(){ db.close(); });
+      }).then(function(){ draining = false; }, function(){ draining = false; });
     }
     function send(kind, props){
       var evt = {app:APP,kind:kind,path:location.pathname,referrer:document.referrer,props:props||null,t:Date.now()};
@@ -1029,9 +1101,8 @@ export function buildLoaderJs(
 `;
 }
 
-// Worker Cache API key prefix for the loader response. Burst-tested for an app
-// invalidates by writing a "purge marker" — we just rely on the 1h TTL and the
-// fact that BYO-tag edits are rare.
+// Keep cached loaders on the current replay protocol. BYO-tag edits retain the
+// existing one-hour propagation window; deployment changes use a new key below.
 const LOADER_CACHE_TTL_SECONDS = 3600;
 
 analyticsRoutes.get('/analytics.js', async (c) => {
@@ -1045,7 +1116,7 @@ analyticsRoutes.get('/analytics.js', async (c) => {
   // Try Worker cache first — this turns most loader requests into edge cache
   // hits with zero D1 lookup. The cache key intentionally drops everything
   // except the path + query, so it deduplicates across visitor user-agents.
-  const cacheUrl = `https://loader-cache/${appId}`;
+  const cacheUrl = `https://loader-cache/replay-ack-v1/${appId}`;
   const cache = caches.default;
   const cached = await cache.match(cacheUrl);
   if (cached) return cached;

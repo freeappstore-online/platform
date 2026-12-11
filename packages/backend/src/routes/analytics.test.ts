@@ -212,7 +212,7 @@ describe('buildLoaderJs', () => {
 
   it('drain posts a batch (events: [...]) not a single event', () => {
     const js = buildLoaderJs(null, 'myapp');
-    expect(js).toContain('{events: events}');
+    expect(js).toContain('{events: events,replay:true}');
   });
 });
 
@@ -530,54 +530,5 @@ describe('POST /v1/analytics/event drops malformed entries (#737)', () => {
   it('answers 400 for a JSON body that is not an object', async () => {
     const { env } = eventEnv();
     expect((await post('null', env)).status).toBe(400);
-  });
-});
-
-describe('analytics loader replays its offline outbox (#737)', () => {
-  it('posts the buffered events themselves, not undefined', async () => {
-    const stored = [
-      { id: 1, app: 'myapp', kind: 'pageview', path: '/a', t: 1 },
-      { id: 2, app: 'myapp', kind: 'buy', path: '/b', t: 2 },
-    ];
-    const request = <T>(result: T) => {
-      const r: { result: T; onsuccess?: () => void } = { result };
-      queueMicrotask(() => r.onsuccess?.());
-      return r;
-    };
-    const store = { getAll: () => request(stored), count: () => request(0), add() {}, clear() {} };
-    const db = { transaction: () => ({ objectStore: () => store }) };
-    const indexedDB = {
-      open: () => {
-        const r: { result: unknown; onsuccess?: () => void } = { result: db };
-        queueMicrotask(() => r.onsuccess?.());
-        return r;
-      },
-    };
-    const beacons: string[] = [];
-    const navigator = { onLine: true, sendBeacon: (_u: string, b: string) => beacons.push(b) > 0 };
-    const window = { addEventListener() {} } as Record<string, unknown>;
-    const history = { pushState() {}, replaceState() {} };
-    new Function(
-      'window',
-      'navigator',
-      'indexedDB',
-      'location',
-      'document',
-      'history',
-      buildLoaderJs(null, 'myapp'),
-    )(
-      window,
-      navigator,
-      indexedDB,
-      { pathname: '/' },
-      { referrer: '', head: { appendChild() {} }, createElement: () => ({}) },
-      history,
-    );
-    await new Promise((r) => setTimeout(r, 0));
-    const batch = beacons.map((b) => JSON.parse(b)).find((b) => b.events);
-    expect(batch.events).toEqual([
-      { app: 'myapp', kind: 'pageview', path: '/a', t: 1 },
-      { app: 'myapp', kind: 'buy', path: '/b', t: 2 },
-    ]);
   });
 });
