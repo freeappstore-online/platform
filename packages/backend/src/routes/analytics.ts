@@ -632,6 +632,26 @@ analyticsRoutes.get('/analytics/admin/apps', async (c) => {
 // degrade the verdict to "unknown" rather than failing the request.
 // -----------------------------------------------------------------------------
 
+/** An ungrouped SUM has one observation; a missing result is not a zero. */
+function diagnosticCount(rows: unknown): number {
+  if (!Array.isArray(rows) || rows.length !== 1) throw new Error('invalid analytics count');
+  const row = rows[0];
+  if (!row || typeof row !== 'object' || !Object.hasOwn(row, 'c'))
+    throw new Error('invalid analytics count');
+  const value = row.c;
+  // SQL SUM may return null for an empty input. Empty strings and unrelated
+  // JSON values must not coerce to a false zero observation.
+  if (
+    value !== null &&
+    typeof value !== 'number' &&
+    (typeof value !== 'string' || value.trim() === '')
+  )
+    throw new Error('invalid analytics count');
+  const count = Number(value);
+  if (!Number.isFinite(count) || count < 0) throw new Error('invalid analytics count');
+  return count;
+}
+
 analyticsRoutes.get('/apps/:appId/analytics/diagnostics', async (c) => {
   const appId = c.req.param('appId')!;
   await requireConsoleAppOwner(c, appId);
@@ -655,27 +675,40 @@ analyticsRoutes.get('/apps/:appId/analytics/diagnostics', async (c) => {
 
   // 4. Any events ever received for this app? Wide window — 90 days —
   //    so we don't keep saying "no data" if traffic happened weeks ago.
-  let eventsEver = false;
-  let eventsLast24h = 0;
+  let eventsEver: boolean | null = null;
+  let eventsLast24h: number | null = null;
+  let statsQuerySucceeded: boolean | null = null;
   if (datasetBound && statsQueryable) {
     try {
       const q = `SELECT SUM(_sample_interval) AS c FROM ${STATS_DATASET} WHERE index1 = '${appId}' AND timestamp > NOW() - INTERVAL '90' DAY`;
       const rows = await cfAnalyticsSql<{ c: number }>(env, q);
-      eventsEver = Number(rows[0]?.c ?? 0) > 0;
-
       const q24 = `SELECT SUM(_sample_interval) AS c FROM ${STATS_DATASET} WHERE index1 = '${appId}' AND blob2 = 'pageview' AND timestamp > NOW() - INTERVAL '1' DAY`;
       const rows24 = await cfAnalyticsSql<{ c: number }>(env, q24);
-      eventsLast24h = Number(rows24[0]?.c ?? 0);
+      // Publish the two observations together: a partial report is not proof
+      // of a zero count in the window whose query failed.
+      const ever = diagnosticCount(rows);
+      const recent = diagnosticCount(rows24);
+      eventsEver = ever > 0;
+      eventsLast24h = recent;
+      statsQuerySucceeded = true;
     } catch {
-      // Best-effort; treat as unknown.
+      // Do not return provider error bodies or infer no traffic from a failure.
+      statsQuerySucceeded = false;
     }
   }
 
   // 5. Verdict — what should the dashboard tell the creator to do next?
   // Worst-actionable-thing-first. The UI renders the first non-ok item.
-  let verdict: 'ok' | 'never_seen_event' | 'no_dataset_binding' | 'no_stats_query' | 'silent_24h';
+  let verdict:
+    | 'ok'
+    | 'never_seen_event'
+    | 'no_dataset_binding'
+    | 'no_stats_query'
+    | 'query_unavailable'
+    | 'silent_24h';
   if (!datasetBound) verdict = 'no_dataset_binding';
   else if (!statsQueryable) verdict = 'no_stats_query';
+  else if (!statsQuerySucceeded) verdict = 'query_unavailable';
   else if (!eventsEver) verdict = 'never_seen_event';
   else if (eventsLast24h === 0) verdict = 'silent_24h';
   else verdict = 'ok';
@@ -688,6 +721,7 @@ analyticsRoutes.get('/apps/:appId/analytics/diagnostics', async (c) => {
       byo_tag_configured: byoConfigured,
       dataset_bound: datasetBound,
       stats_queryable: statsQueryable,
+      stats_query_succeeded: statsQuerySucceeded,
       events_ever: eventsEver,
       events_last_24h: eventsLast24h,
     },

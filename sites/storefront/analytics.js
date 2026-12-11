@@ -256,7 +256,10 @@
       return;
     }
 
-    var heading = el('h4', { class: 'a-diag-heading' }, 'No ' + noun + ' ' + windowLabel + '. Here\'s why:');
+    var unavailable = diag.verdict === 'query_unavailable';
+    var heading = el('h4', { class: 'a-diag-heading' }, unavailable
+      ? 'Analytics data is unavailable.'
+      : 'No ' + noun + ' ' + windowLabel + '. Here\'s why:');
     var box = el('div', { class: 'a-diag-box' }, [heading]);
     var ul = el('ul', { class: 'a-diag-list' });
     function step(ok, content) {
@@ -278,6 +281,10 @@
     } else if (diag.verdict === 'no_stats_query') {
       step(true, 'Workers Analytics Engine dataset bound.');
       step(false, 'CF Analytics SQL API credentials missing — set <code>CF_ACCOUNT_ID</code> + <code>CF_ANALYTICS_API_TOKEN</code> as worker secrets.');
+    } else if (diag.verdict === 'query_unavailable') {
+      step(true, 'Analytics collection and query credentials are configured.');
+      step(false, 'The analytics service could not be queried. Visitor activity is unknown.');
+      trailing = el('p', { class: 'a-diag-foot' }, 'Try again later. If this continues, ask the platform operator to check analytics credentials and service availability.');
     } else if (diag.verdict === 'never_seen_event') {
       step(true, 'Backend wired (dataset bound + queryable).');
       step(false, 'No event has ever been recorded for this app — the loader script is probably missing from your HTML.');

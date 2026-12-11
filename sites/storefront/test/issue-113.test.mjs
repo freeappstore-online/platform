@@ -184,3 +184,33 @@ test("unavailable vote and live analytics data is visibly reported", () => {
   assert.match(storefrontSource, /Vote count unavailable\. You can still vote\./, "vote failure should not masquerade as zero");
   assert.match(analyticsSource, /Live analytics unavailable\./, "live analytics failure should be visible");
 });
+
+test("analytics diagnostics distinguishes unavailable queries from confirmed zero activity (#990)", () => {
+  const context = {
+    document: { getElementById: () => null, createElement: node, createTextNode: (value) => ({ textContent: value }) },
+  };
+  // Expose the existing renderer inside the VM; a missing page root skips
+  // dashboard startup while preserving its real DOM helper and closure.
+  runInNewContext(analyticsSource.replace(
+    "(function () {",
+    "(function () { globalThis.renderDiagnostics = renderDiagnostics;",
+  ), context);
+  const content = (value) => typeof value === "string"
+    ? value
+    : [value.textContent || "", ...(value.children || []).map(content)].join(" ");
+  const unavailable = node();
+  context.renderDiagnostics(unavailable, {
+    verdict: "query_unavailable", checks: {},
+  }, "page views", "in the last 7 days", false, "pageview");
+  const unknownText = content(unavailable);
+  assert.match(unknownText, /Analytics data is unavailable/);
+  assert.match(unknownText, /Visitor activity is unknown/);
+  assert.doesNotMatch(unknownText, /No page views|No event has ever|Paste this/);
+
+  const confirmedZero = node();
+  context.renderDiagnostics(confirmedZero, {
+    verdict: "never_seen_event", checks: {}, loader_url: "https://example.com/analytics.js",
+  }, "page views", "in the last 7 days", false, "pageview");
+  assert.match(content(confirmedZero), /No event has ever been recorded/);
+  assert.match(content(confirmedZero), /Paste this/);
+});
