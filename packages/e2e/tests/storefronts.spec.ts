@@ -17,8 +17,36 @@ test('freeappstore.online homepage renders the apps grid', async ({ page }) => {
   const meta = cards.first().locator('.app-meta');
   expect(await meta.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('0px');
   expect(await meta.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('0px');
-  const cardBox = await cards.first().boundingBox();
-  expect(cardBox?.height).toBeLessThan(110);
+  // Favourites add a third row with a 44px touch target (#862). Cards may
+  // grow with their content; check that their content fits instead of pinning
+  // a height from before that control existed (#988).
+  const favourite = cards.first().locator('.shortcut-star');
+  await expect(favourite).toBeVisible();
+  const favouriteBox = await favourite.boundingBox();
+  expect(favouriteBox?.width).toBeGreaterThanOrEqual(44);
+  expect(favouriteBox?.height).toBeGreaterThanOrEqual(44);
+  const overflowing = await cards.first().evaluate((card) => {
+    const bounds = card.getBoundingClientRect();
+    return Array.from(
+      card.querySelectorAll('.app-icon, .app-name, .app-meta, .shortcut-star, .vote-btn, .app-cta'),
+    )
+      .filter((element) => {
+        const rect = element.getBoundingClientRect();
+        return (
+          rect.left < bounds.left - 1 ||
+          rect.right > bounds.right + 1 ||
+          rect.top < bounds.top - 1 ||
+          rect.bottom > bounds.bottom + 1
+        );
+      })
+      .map((element) => element.className);
+  });
+  expect(overflowing).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+    ),
+  ).toBe(true);
   await expect(page.locator('#previewPane')).toBeHidden();
 
   // The footer must remain in normal flow, including at the mobile breakpoint.
