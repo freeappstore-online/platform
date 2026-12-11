@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { type BrowserContext, expect, type Page, test } from '@playwright/test';
 import type { ViewportReport } from '../../quality/src/index.js';
@@ -40,35 +40,44 @@ const FIXTURE_BASE = (
 const REPORTER_URL = 'https://esm.sh/@freeappstore/quality@0.1.0';
 
 /**
- * The repository-built reporter (packages/quality/dist/index.js, built by
- * e2e-live.yml before this suite runs). It is self-contained — zero
- * imports — so it can be served for REPORTER_URL without touching esm.sh.
- * It is also the version the ViewportReport type below comes from, so
- * measurement and assertions stay in lockstep.
+ * Serve the whole repository-built ESM tree, not just index.js: the reporter
+ * re-exports sibling modules. Map them to the URLs the browser resolves relative
+ * to the fixture's pinned entry, allowing only these exact local modules through
+ * the network isolation. e2e-live.yml builds this directory, and ViewportReport
+ * comes from the same source as these measurements.
  */
-const REPORTER_SOURCE = readFileSync(
-  fileURLToPath(new URL('../../quality/dist/index.js', import.meta.url)),
-  'utf8',
+const REPORTER_DIST = new URL('../../quality/dist/', import.meta.url);
+const REPORTER_MODULES = new Map(
+  readdirSync(fileURLToPath(REPORTER_DIST), { recursive: true })
+    .filter((name) => name.endsWith('.js') && !name.endsWith('.test.js'))
+    .map((name) => {
+      const relative = name.replaceAll('\\', '/');
+      return [
+        relative === 'index.js' ? REPORTER_URL : new URL(relative, REPORTER_URL).href,
+        readFileSync(new URL(relative, REPORTER_DIST), 'utf8'),
+      ] as const;
+    }),
 );
 
 const FIXTURE_ORIGIN = new URL(FIXTURE_BASE).origin;
 
 /**
  * Run the browser as if only the fixture host were reachable: the pinned
- * reporter is fulfilled from REPORTER_SOURCE and every other off-origin
+ * reporter modules are fulfilled from the local build and every other off-origin
  * request is aborted. The URL is unchanged, so the fixture's route-scoped
  * production CSP is still enforced on the import — no bypassCSP.
  */
 async function isolateNetwork(context: BrowserContext): Promise<void> {
   await context.route('**/*', (route) => {
     const url = route.request().url();
-    if (url === REPORTER_URL) {
+    const source = REPORTER_MODULES.get(url);
+    if (source !== undefined) {
       return route.fulfill({
         status: 200,
         contentType: 'text/javascript',
         // Cross-origin module scripts must pass CORS.
         headers: { 'access-control-allow-origin': '*' },
-        body: REPORTER_SOURCE,
+        body: source,
       });
     }
     if (new URL(url).origin === FIXTURE_ORIGIN) return route.continue();
