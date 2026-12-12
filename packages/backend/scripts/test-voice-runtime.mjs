@@ -175,7 +175,7 @@ try {
   assertCancelled('service binding abort', bindingDelta);
   if (process.env.VOICE_BROWSER_CHECK === 'true') {
     const e2eRequire = createRequire(new URL('../../e2e/package.json', import.meta.url));
-    const { chromium } = await import(pathToFileURL(e2eRequire.resolve('@playwright/test')).href);
+    const { chromium } = e2eRequire('@playwright/test');
     const browser = await chromium.launch({ headless: true });
     try {
       const page = await browser.newPage();
