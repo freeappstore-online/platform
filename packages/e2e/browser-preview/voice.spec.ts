@@ -35,7 +35,10 @@ for (const browserSpeech of [true, false]) {
       test.skip(!existsSync(resolve(assets, 'index.html')), 'Requires the Actions-built console.');
       await page.setViewportSize({ width, height: 900 });
       const errors: string[] = [];
-      const requests: Array<{ text: string; voice: string }> = [];
+      const requests: Array<{ text: string; voice: string; requestId: string }> = [];
+      const cancellations: string[] = [];
+      let holdNext = false;
+      let releasePending: (() => void) | undefined;
       page.on('pageerror', (error) => errors.push(error.message));
       const user = {
         id: 'voice-fixture-owner',
@@ -80,12 +83,41 @@ for (const browserSpeech of [true, false]) {
         if (url.origin === api) {
           if (route.request().method() === 'OPTIONS')
             return route.fulfill({ status: 204, headers });
+          if (url.pathname === '/v1/voice/speech/cancel') {
+            expect(route.request().method()).toBe('POST');
+            expect(route.request().headers().authorization).toBe('Bearer fixture-voice-token');
+            const body = route.request().postDataJSON() as { requestId: string };
+            expect(Object.keys(body)).toEqual(['requestId']);
+            cancellations.push(body.requestId);
+            releasePending?.();
+            releasePending = undefined;
+            return route.fulfill({ status: 204, headers });
+          }
           if (url.pathname === '/v1/voice/speech') {
             expect(route.request().method()).toBe('POST');
             expect(route.request().headers().authorization).toBe('Bearer fixture-voice-token');
-            const body = route.request().postDataJSON() as { text: string; voice: string };
+            const body = route.request().postDataJSON() as {
+              text: string;
+              voice: string;
+              requestId: string;
+            };
             expect(body.text.length).toBeLessThanOrEqual(1000);
+            expect(body.requestId).toMatch(
+              /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+            );
             requests.push(body);
+            if (holdNext) {
+              holdNext = false;
+              await new Promise<void>((resolve) => {
+                releasePending = resolve;
+              });
+              // The explicit cancel releases a deliberately late fixture response.
+              // Playwright may have already disposed its aborted browser request.
+              await route
+                .fulfill({ body: wave(), contentType: 'audio/wav', headers })
+                .catch(() => {});
+              return;
+            }
             return route.fulfill({ body: wave(), contentType: 'audio/wav', headers });
           }
           const body =
@@ -269,6 +301,20 @@ for (const browserSpeech of [true, false]) {
         )
         .toBe(2);
       expect(requests[1].text).toBe('The voice smoke fixture is ready.');
+      expect(cancellations).toEqual([]); // Completed generation needs no backend cancellation.
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      holdNext = true;
+      await page.getByRole('button', { name: 'Preview voice', exact: true }).click();
+      await expect.poll(() => requests.length).toBe(3);
+      await page.getByRole('button', { name: 'Stop voice', exact: true }).click();
+      await expect.poll(() => cancellations.length).toBe(1);
+      expect(cancellations).toEqual([requests[2].requestId]);
+      expect(new Set(requests.map((request) => request.requestId)).size).toBe(3);
+      expect(
+        await page.evaluate(
+          () => (window as unknown as { voiceSmoke: { started: number } }).voiceSmoke.started,
+        ),
+      ).toBe(2);
       await page.goto(`${origin}/build/profile`);
       await expect(page.getByRole('combobox', { name: 'Voice mode', exact: true })).toHaveValue(
         'api',

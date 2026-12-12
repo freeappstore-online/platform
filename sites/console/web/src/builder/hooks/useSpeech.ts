@@ -31,6 +31,7 @@ interface Playback {
   account: string | null;
   scope: string | null;
   abort: AbortController;
+  requestId?: string;
   source?: AudioBufferSourceNode;
   utterance?: SpeechSynthesisUtterance;
   finish?: () => void;
@@ -57,6 +58,21 @@ export interface SpeechState {
   cancel: () => void;
 }
 class PlaybackError extends Error {}
+
+/** HTTP/1 cancellation can be a half-close. Tell the owned backend request to stop too. */
+function cancelApiRequest(run: Playback | null) {
+  const requestId = run?.requestId;
+  if (!requestId || !run?.token) return;
+  delete run.requestId; // Stop, lifecycle cleanup and a late fetch rejection cancel at most once.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  try {
+    void fetch(`${API_URL}/v1/voice/speech/cancel`, {
+      method: "POST", headers: authHeaders(run.token), body: JSON.stringify({ requestId }),
+      signal: controller.signal, keepalive: true,
+    }).catch(() => {}).finally(() => clearTimeout(timer));
+  } catch { clearTimeout(timer); }
+}
 
 function speechError(code: unknown, status: number, message: unknown, retryAfter: string | null): string {
   if (status === 401) return "Sign in again to use API voice.";
@@ -97,6 +113,7 @@ export function useSpeech(accountId: string | null = null, scopeId: string | nul
     const previous = playback.current;
     playback.current = null;
     previous?.abort.abort();
+    cancelApiRequest(previous);
     if (previous?.utterance) { previous.utterance.onend = null; previous.utterance.onerror = null; }
     if (isSpeechSupported()) window.speechSynthesis.cancel();
     if (previous?.source) { previous.source.onended = null; try { previous.source.stop(); } catch { /* Already stopped. */ } previous.source.disconnect(); }
@@ -107,7 +124,9 @@ export function useSpeech(accountId: string | null = null, scopeId: string | nul
 
   useEffect(() => {
     mounted.current = true;
+    window.addEventListener("pagehide", cancel);
     return () => {
+      window.removeEventListener("pagehide", cancel);
       mounted.current = false;
       cancel();
       const audio = context.current;
@@ -205,9 +224,14 @@ export function useSpeech(accountId: string | null = null, scopeId: string | nul
         for (const chunk of chunks) {
           if (!current()) return;
           setLoading(true);
+          const requestId = crypto.randomUUID();
+          run.requestId = requestId;
           const response = await fetch(`${API_URL}/v1/voice/speech`, {
-            method: "POST", headers: authHeaders(token), body: JSON.stringify({ text: chunk, voice: chosenApiVoice }), signal: run.abort.signal,
+            method: "POST", headers: authHeaders(token), body: JSON.stringify({ text: chunk, voice: chosenApiVoice, requestId }), signal: run.abort.signal,
           });
+          // This endpoint buffers generation before sending headers. A response,
+          // including an error response, means no provider generation is pending.
+          if (run.requestId === requestId) delete run.requestId;
           if (!current()) { void response.body?.cancel().catch(() => {}); return; }
           if (!response.ok) {
             const body = await response.json().catch(() => null) as { error?: unknown; message?: unknown } | null;

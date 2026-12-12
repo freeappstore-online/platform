@@ -48,6 +48,10 @@ function Hook({ account = "one", project = "project", controls = false }: { acco
   return controls ? <MemoryRouter><VoiceSettings speech={speech} compact /></MemoryRouter> : null;
 }
 function session(token = "token-one", id = "one") { localStorage.setItem("fas:session", JSON.stringify({ token, user: { id } })); }
+const speechCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/v1/voice/speech"));
+const cancelCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/v1/voice/speech/cancel"));
+const jsonBody = (call: Parameters<typeof fetch>) => JSON.parse(String(call[1]?.body));
+const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const audioResponse = () => new Response(new Uint8Array([1, 2, 3, 4]), { headers: { "Content-Type": "audio/wav" } });
 async function apiMode() { act(() => speech.setMode("api")); await flush(); }
 beforeEach(async () => {
@@ -98,26 +102,57 @@ describe("selectable VibeCode speech", () => {
     act(() => speech.speak("api", "Hello API voice.")); await flush();
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/v1/voice/speech"), expect.objectContaining({
       headers: { Authorization: "Bearer token-one", "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Hello API voice.", voice: "marin" }),
     }));
+    expect(jsonBody(speechCalls()[0])).toEqual({ text: "Hello API voice.", voice: "marin", requestId: expect.stringMatching(requestIdPattern) });
     const output = AudioOutput.instances[0];
     expect(output.sources[0].start).toHaveBeenCalledOnce();
     act(() => output.sources[0].onended?.()); await flush();
     expect(speech.speakingId).toBeNull(); expect(output.suspend).toHaveBeenCalled();
   });
-  it.each(["mode", "project", "account", "disable", "unmount"])("aborts pending generation on %s and never plays a late response", async (change) => {
+  it.each(["stop", "mode", "project", "account", "disable", "unmount", "pagehide"])("explicitly cancels pending generation on %s and never plays a late response", async (change) => {
     let finish!: (value: Response) => void;
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
+    vi.stubGlobal("fetch", vi.fn((url) => String(url).endsWith("/cancel") ? Promise.resolve(new Response(null, { status: 204 })) : new Promise<Response>((resolve) => { finish = resolve; })));
     await apiMode(); act(() => speech.speak("pending", "Pending voice.")); await flush();
-    const signal = (vi.mocked(fetch).mock.calls[0][1] as RequestInit).signal!;
-    if (change === "mode") act(() => speech.setMode("browser"));
+    const request = speechCalls()[0];
+    const requestId = jsonBody(request).requestId;
+    const signal = (request[1] as RequestInit).signal!;
+    if (change === "stop") act(() => speech.cancel());
+    else if (change === "pagehide") act(() => window.dispatchEvent(new Event("pagehide")));
+    else if (change === "mode") act(() => speech.setMode("browser"));
     else if (change === "project") await act(async () => root.render(<Hook project="other" />));
     else if (change === "account") { session("token-two", "two"); await act(async () => root.render(<Hook account="two" />)); }
     else if (change === "disable") act(() => speech.setEnabled(false));
     else { act(() => root.unmount()); root = createRoot(container); }
     expect(signal.aborted).toBe(true);
+    expect(cancelCalls()).toHaveLength(1);
+    const cancel = cancelCalls()[0];
+    expect(jsonBody(cancel)).toEqual({ requestId });
+    expect(cancel[1]).toMatchObject({ headers: { Authorization: "Bearer token-one", "Content-Type": "application/json" }, keepalive: true });
+    expect(cancel[1]?.signal).not.toBe(signal);
+    expect(cancel[1]?.signal?.aborted).toBe(false);
     finish(audioResponse()); await flush();
+    act(() => speech.cancel());
+    expect(cancelCalls()).toHaveLength(1);
     expect(AudioOutput.instances[0].sources).toHaveLength(0);
+  });
+  it("bounds explicit cancellation when the cancel network request stalls", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    await apiMode(); act(() => speech.speak("pending", "Pending voice.")); await flush();
+    act(() => speech.cancel());
+    const signal = cancelCalls()[0][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(signal?.aborted).toBe(true);
+    expect(cancelCalls()).toHaveLength(1);
+    expect(speech.error).toBeNull();
+  });
+  it("cancels an unresolved request after a network failure without retrying speech", async () => {
+    vi.stubGlobal("fetch", vi.fn((url) => String(url).endsWith("/cancel") ? Promise.resolve(new Response(null, { status: 204 })) : Promise.reject(new TypeError("Network failed"))));
+    await apiMode(); act(() => speech.speak("failed", "No provider text in cancellation.")); await flush();
+    expect(speechCalls()).toHaveLength(1); expect(cancelCalls()).toHaveLength(1);
+    expect(jsonBody(cancelCalls()[0])).toEqual({ requestId: jsonBody(speechCalls()[0]).requestId });
+    expect(speech.error).toBe("Voice playback failed. Try again.");
   });
   it("does not start stale decoded audio or stop a newer message", async () => {
     await apiMode();
@@ -130,6 +165,7 @@ describe("selectable VibeCode speech", () => {
     expect(output.sources).toHaveLength(1);
     decode({ duration: 1 }); await flush();
     expect(output.sources).toHaveLength(1); expect(speech.speakingId).toBe("new");
+    expect(cancelCalls()).toHaveLength(0); // Both buffered responses finished generation before decoding.
   });
   it("waits for playback readiness and bounds a blocked resume before paid requests", async () => {
     vi.useFakeTimers(); await apiMode();
@@ -168,8 +204,10 @@ describe("selectable VibeCode speech", () => {
     const output = AudioOutput.instances[0];
     act(() => output.sources[0].onended?.()); await flush();
     expect(fetch).toHaveBeenCalledTimes(2);
+    expect(jsonBody(speechCalls()[0]).requestId).not.toBe(jsonBody(speechCalls()[1]).requestId);
     act(() => speech.cancel()); await flush();
     expect(output.sources[1].stop).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledTimes(2);
+    expect(cancelCalls()).toHaveLength(0);
   });
   it("rejects oversized paid playback before starting audio or calling the API", async () => {
     await apiMode(); act(() => speech.speak("long", "a".repeat(4001))); await flush();
