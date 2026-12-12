@@ -60,10 +60,16 @@ globalThis.fetch = async (input, init) => {
 };
 
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, _env: unknown, ctx: ExecutionContext): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === '/health') return Response.json({ ok: true });
     if (path === '/stats') return Response.json({ disconnects, cancels, closes, pending });
+    let completeCleanup!: () => void;
+    ctx.waitUntil(
+      new Promise<void>((resolve) => {
+        completeCleanup = resolve;
+      }),
+    );
     const controller = new AbortController();
     const disconnect = () => {
       disconnects++;
@@ -85,6 +91,7 @@ export default {
       pending--;
       clearTimeout(timer);
       request.signal.removeEventListener('abort', disconnect);
+      completeCleanup();
     }
   },
 };

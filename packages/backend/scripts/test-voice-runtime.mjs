@@ -1,5 +1,6 @@
 // Actions only: bundles an isolated fixture, never a production build.
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -54,15 +55,18 @@ try {
   const bytes = new Uint8Array(await response.arrayBuffer());
   assert.equal(new TextDecoder().decode(bytes.subarray(0, 4)), 'RIFF');
   assert.deepEqual([...bytes.subarray(44)], [1, 2, 3, 4]);
-  const controller = new AbortController();
-  const pending = fetch(url('/pending'), { signal: controller.signal }).catch(() => null);
+  // Destroy a dedicated TCP connection; no fetch pooling or proxy can retain it.
+  const pending = request(url('/pending'), { agent: false });
+  const disconnected = new Promise((resolve) => pending.once('close', resolve));
+  pending.on('error', () => {});
+  pending.end();
   const readStats = async () => {
     stats = await (await fetch(url('/stats'))).json();
     return stats;
   };
   await waitFor('request started', async () => (await readStats()).pending === 1);
-  controller.abort();
-  await pending;
+  pending.destroy();
+  await disconnected;
   await waitFor('client disconnect and provider cleanup', async () => {
     const current = await readStats();
     return (

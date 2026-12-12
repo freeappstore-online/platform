@@ -85,7 +85,12 @@ async function environment(withKey = true) {
 async function request(
   env: Env,
   body: unknown = { text: 'Read this.', voice: 'marin' },
-  options: { user?: string; aud?: string; signal?: AbortSignal } = {},
+  options: {
+    user?: string;
+    aud?: string;
+    signal?: AbortSignal;
+    lifetime?: Promise<unknown>[];
+  } = {},
 ) {
   const token = await signSession(options.user ?? 'gh:1', SIGNING_KEY, {
     aud: options.aud ?? 'console',
@@ -99,6 +104,13 @@ async function request(
       ...(options.signal ? { signal: options.signal } : {}),
     },
     env,
+    {
+      waitUntil: (promise) => {
+        options.lifetime?.push(promise);
+      },
+      passThroughOnException() {},
+      props: {},
+    },
   );
 }
 
@@ -199,10 +211,18 @@ describe.skipIf(!hasSqlite)('console voice route', () => {
     socket.mode = 'pending';
     const { fetcher } = upstream(socket);
     const controller = new AbortController();
-    const first = request(env, { text: 'First.' }, { signal: controller.signal });
+    const lifetime: Promise<unknown>[] = [];
+    const first = request(env, { text: 'First.' }, { signal: controller.signal, lifetime });
     await vi.waitFor(() =>
       expect(socket.sent.some((entry) => entry.type === 'response.create')).toBe(true),
     );
+    expect(lifetime).toHaveLength(1);
+    let cleanupComplete = false;
+    void lifetime[0]!.then(() => {
+      cleanupComplete = true;
+    });
+    await Promise.resolve();
+    expect(cleanupComplete).toBe(false);
     const second = await request(env);
     expect(second.status).toBe(429);
     expect(await second.json()).toMatchObject({ error: 'voice_busy' });
@@ -211,6 +231,8 @@ describe.skipIf(!hasSqlite)('console voice route', () => {
     expect((await first).status).toBe(499);
     expect(socket.sent.some((entry) => entry.type === 'response.cancel')).toBe(true);
     expect(socket.closes).toBe(1);
+    await Promise.all(lifetime);
+    expect(cleanupComplete).toBe(true);
     const next = upstream();
     expect((await request(env)).status).toBe(200);
     expect(next.fetcher).toHaveBeenCalledTimes(1);

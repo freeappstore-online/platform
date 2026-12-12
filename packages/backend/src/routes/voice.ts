@@ -17,6 +17,14 @@ export const voiceRoutes = new Hono<{ Bindings: Env }>();
 
 voiceRoutes.post('/voice/speech', async (c) => {
   const user = await requireConsoleUser(c);
+  // Keep cancellation and matching-lease cleanup alive when the HTTP client leaves.
+  // This does not detach generation: incoming abort still cancels the same work.
+  let completeCleanup!: () => void;
+  c.executionCtx.waitUntil(
+    new Promise<void>((resolve) => {
+      completeCleanup = resolve;
+    }),
+  );
   const controller = new AbortController();
   const abort = () =>
     controller.abort(new VoiceError('aborted', 499, 'Voice playback was cancelled.'));
@@ -70,5 +78,6 @@ voiceRoutes.post('/voice/speech', async (c) => {
     clearTimeout(timer);
     incoming.removeEventListener('abort', abort);
     if (reserved) await releaseVoice(c.env.DB, user.id, id).catch(() => {});
+    completeCleanup();
   }
 });
