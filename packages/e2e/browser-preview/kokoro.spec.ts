@@ -89,6 +89,17 @@ for (const width of [1280, 390]) {
           headers,
         });
       }
+      // Fonts/brand artwork are inert local fixtures, never external traffic.
+      // Keep the forbidden counter focused on model/provider/unknown I/O.
+      if (route.request().resourceType() === 'stylesheet')
+        return route.fulfill({ body: '', contentType: 'text/css' });
+      if (route.request().resourceType() === 'image')
+        return route.fulfill({
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10" fill="#2563eb"/></svg>',
+          contentType: 'image/svg+xml',
+        });
+      if (route.request().resourceType() === 'font')
+        return route.fulfill({ status: 404, body: 'No remote font fixture' });
       forbidden.push(`${url.origin}${url.pathname}`);
       return route.abort();
     });
@@ -178,7 +189,8 @@ for (const width of [1280, 390]) {
         const RealWorker = window.Worker;
         Object.defineProperty(window, 'Worker', {
           configurable: true,
-          value: (url: string | URL, options?: WorkerOptions) => {
+          value: function (url: string | URL, options?: WorkerOptions) {
+            if (!new.target) throw new TypeError('Worker must be constructed.');
             if (options?.name !== 'vibecode-kokoro') return new RealWorker(url, options);
             const worker = new FixtureWorker();
             fixtures.workers.push(worker);
