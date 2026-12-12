@@ -7,10 +7,14 @@ let closes = 0;
 let pending = 0;
 
 globalThis.fetch = async (input, init) => {
+  // Exercise actual workerd option validation even though no network is used.
+  const request = new Request(input, init);
   if (input !== 'https://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini')
     throw new Error('Unexpected fixture network destination');
-  const headers = new Headers(init?.headers);
-  if (headers.get('Authorization') !== 'Bearer fixture-not-a-real-key')
+  if (
+    request.headers.get('Authorization') !== 'Bearer fixture-not-a-real-key' ||
+    request.redirect !== 'manual'
+  )
     throw new Error('Unexpected fixture authentication');
   const pair = new WebSocketPair();
   const server = pair[1];

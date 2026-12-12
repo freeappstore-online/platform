@@ -227,7 +227,9 @@ export async function generateVoice(
     response = await fetch(`https://api.openai.com/v1/realtime?model=${VOICE_MODEL}`, {
       headers: { Upgrade: 'websocket', Authorization: `Bearer ${key}` },
       signal,
-      redirect: 'error',
+      // Reject non-upgrade responses ourselves; redirect:error needs a newer
+      // compatibility flag than this Worker, while manual never follows them.
+      redirect: 'manual',
     });
   } catch {
     if (signal.aborted) throw signal.reason;

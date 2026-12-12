@@ -124,7 +124,7 @@ describe.skipIf(!hasSqlite)('console voice route', () => {
     const [url, init] = fetcher.mock.calls[0]!;
     expect(url).toBe(`https://api.openai.com/v1/realtime?model=${VOICE_MODEL}`);
     expect(init.headers).toEqual({ Upgrade: 'websocket', Authorization: `Bearer ${VAULT_KEY}` });
-    expect(init.redirect).toBe('error');
+    expect(init.redirect).toBe('manual');
     expect(socket.sent[0]!.session).toMatchObject({
       tools: [],
       tool_choice: 'none',
@@ -268,7 +268,7 @@ describe.skipIf(!hasSqlite)('console voice route', () => {
     });
   });
 
-  it.each([401, 403, 429, 500])(
+  it.each([301, 302, 307, 308, 401, 403, 429, 500])(
     'safely handles upstream HTTP %s without leaking its body or the key',
     async (status) => {
       const { env } = await environment();
