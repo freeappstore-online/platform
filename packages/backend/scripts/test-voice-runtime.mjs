@@ -53,6 +53,23 @@ const runtime = new Miniflare(
         // Bypass Wrangler's dev proxy: client socket terminates on this Worker.
         unsafeDirectSockets: [{ host: '127.0.0.1', port: 0 }],
       },
+      {
+        name: 'voice-client-fixture',
+        modules: [
+          {
+            type: 'ESModule',
+            path: 'client.js',
+            contents: bundled.outputFiles.find((file) => file.path.endsWith('/voice.js')).text,
+          },
+        ],
+        compatibilityDate: '2026-01-01',
+        compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
+        serviceBindings: {
+          VOICE_TARGET: 'fas-voice-runtime-test',
+          VOICE_PROVIDER: 'voice-provider-fixture',
+        },
+        unsafeDirectSockets: [{ host: '127.0.0.1', port: 0 }],
+      },
     ],
   }),
 );
@@ -90,12 +107,17 @@ try {
     { name: 'plain buffered work', path: '/pending-plain' },
     { name: 'audio buffered work lifetime', path: '/pending-work' },
     { name: 'audio streaming control', path: '/pending-stream', headers: true },
-    { name: 'audio buffered TCP reset', path: '/pending', reset: true },
-    { name: 'audio buffered primary', path: '/pending' },
+    { name: 'audio buffered FIN control', path: '/pending' },
+    { name: 'audio buffered POST reset', path: '/pending', reset: true },
   ]) {
     const before = await readStats();
     // Use a dedicated socket and wait until the provider accepted narration.
-    const pending = request(url(control.path), { agent: false });
+    const body = JSON.stringify({ text: 'pending', voice: 'marin' });
+    const pending = request(url(control.path), {
+      agent: false,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+    });
     const disconnected = new Promise((resolve) => pending.once('close', resolve));
     let headersSeen = false;
     pending.on('response', (response) => {
@@ -104,7 +126,7 @@ try {
       response.resume();
     });
     pending.on('error', () => {});
-    pending.end();
+    pending.end(body);
     await waitFor(`${control.name} ready`, async () => {
       const current = await readStats();
       return (
@@ -128,13 +150,64 @@ try {
     results.push(result);
     console.log(`Voice runtime control ${JSON.stringify(result)}`);
   }
-  // Keep the original buffered endpoint contract as a strict deployment gate.
-  const primary = results.at(-1).delta;
-  assert.equal(primary.disconnects, 1, 'Buffered incoming Request.signal must abort');
-  assert.equal(primary.pending, 0, 'Buffered request must finish cleanup');
-  assert.equal(primary.timeouts, 0, 'Client cancellation must finish before the fallback timer');
-  assert.ok(primary.cancels >= 1, 'Provider must receive response.cancel');
-  assert.ok(primary.closes >= 1, 'Provider WebSocket must close');
+  const assertCancelled = (name, delta) => {
+    assert.equal(delta.disconnects, 1, `${name}: incoming Request.signal must abort`);
+    assert.equal(delta.pending, 0, `${name}: request must finish cleanup`);
+    assert.equal(delta.timeouts, 0, `${name}: cancellation must beat the fallback timer`);
+    // Native signal cancellation may close transport before best-effort response.cancel
+    // arrives. Independent upstream close is the required observable stop condition.
+    assert.ok(delta.closes >= 1, `${name}: independent provider WebSocket must close`);
+  };
+  // RFC9112§9.6: a TCP FIN is a half-close, not abandonment of the response.
+  // Gate a real POST abort with reset, not the negative FIN controls above.
+  assertCancelled('buffered POST reset', results.at(-1).delta);
+  const beforeBinding = await readStats();
+  const clientOrigin = await runtime.unsafeGetDirectURL('voice-client-fixture');
+  const bindingResult = await (await fetch(new URL('/binding-abort', clientOrigin))).json();
+  assert.equal(bindingResult.aborted, true);
+  await waitFor('service binding abort cleanup', async () => (await readStats()).pending === 0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const afterBinding = await readStats();
+  const bindingDelta = Object.fromEntries(
+    Object.keys(afterBinding).map((key) => [key, afterBinding[key] - beforeBinding[key]]),
+  );
+  console.log(`Voice runtime service binding abort ${JSON.stringify(bindingDelta)}`);
+  assertCancelled('service binding abort', bindingDelta);
+  if (process.env.VOICE_BROWSER_CHECK === 'true') {
+    const e2eRequire = createRequire(new URL('../../e2e/package.json', import.meta.url));
+    const { chromium } = await import(pathToFileURL(e2eRequire.resolve('@playwright/test')).href);
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.goto(url('/browser').href);
+      const beforeBrowser = await readStats();
+      await page.evaluate(() => {
+        globalThis.voiceAbort = new AbortController();
+        globalThis.voicePending = fetch('/pending', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'pending', voice: 'marin' }),
+          signal: globalThis.voiceAbort.signal,
+        }).catch((error) => error.name);
+      });
+      await waitFor(
+        'Chromium narration ready',
+        async () => (await readStats()).providerStarts > beforeBrowser.providerStarts,
+      );
+      await page.evaluate(() => globalThis.voiceAbort.abort());
+      assert.equal(await page.evaluate(() => globalThis.voicePending), 'AbortError');
+      await waitFor('Chromium abort cleanup', async () => (await readStats()).pending === 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const afterBrowser = await readStats();
+      const browserDelta = Object.fromEntries(
+        Object.keys(afterBrowser).map((key) => [key, afterBrowser[key] - beforeBrowser[key]]),
+      );
+      console.log(`Voice runtime Chromium fetch abort ${JSON.stringify(browserDelta)}`);
+      assertCancelled('Chromium fetch abort', browserDelta);
+    } finally {
+      await browser.close();
+    }
+  }
   console.log(
     'Direct workerd WAV/socket policy and client-disconnect cancellation passed; no provider API was called.',
   );

@@ -8,18 +8,40 @@ let streamCancels = 0;
 
 interface FixtureEnv {
   VOICE_PROVIDER: Fetcher;
+  VOICE_TARGET?: Fetcher;
 }
 
 export default {
   async fetch(request: Request, env: FixtureEnv, ctx: ExecutionContext): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === '/health') return Response.json({ ok: true });
+    if (path === '/browser')
+      return new Response('<!doctype html><title>Voice cancellation fixture</title>', {
+        headers: { 'Content-Type': 'text/html' },
+      });
+    if (path === '/binding-abort' && env.VOICE_TARGET) {
+      try {
+        await env.VOICE_TARGET.fetch('https://voice-fixture/pending', {
+          method: 'POST',
+          body: JSON.stringify({ text: 'pending', voice: 'marin' }),
+          signal: AbortSignal.timeout(500),
+        });
+        return Response.json({ aborted: false });
+      } catch (error) {
+        return Response.json({ aborted: error instanceof Error && error.name === 'TimeoutError' });
+      }
+    }
     if (path === '/stats') {
       const provider = await (await env.VOICE_PROVIDER.fetch('https://fixture/stats')).json<
         Record<string, number>
       >();
       return Response.json({ disconnects, pending, timeouts, streamCancels, ...provider });
     }
+    if (
+      !['/speak', '/pending', '/pending-work', '/pending-stream', '/pending-plain'].includes(path)
+    )
+      return new Response(null, { status: 404 });
+    if (request.method === 'POST') await request.arrayBuffer();
     // Validate workerd Request options, then substitute a separate local Worker.
     // There is never an external provider network request in this fixture.
     globalThis.fetch = async (input, init) => {

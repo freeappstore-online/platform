@@ -55,8 +55,14 @@ jobs:
       - name: Tests
         run: pnpm test
 
+      - name: Install Chromium for voice cancellation check
+        working-directory: packages/e2e
+        run: pnpm exec playwright install --with-deps chromium
+
       - name: Real Worker voice cancellation smoke
         run: node packages/backend/scripts/test-voice-runtime.mjs
+        env:
+          VOICE_BROWSER_CHECK: 'true'
 
       - name: Apply D1 migrations
         working-directory: packages/backend

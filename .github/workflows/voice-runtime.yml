@@ -31,5 +31,10 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        working-directory: packages/e2e
+        run: pnpm exec playwright install --with-deps chromium
       - name: Real Worker voice cancellation diagnostics
         run: node packages/backend/scripts/test-voice-runtime.mjs
+        env:
+          VOICE_BROWSER_CHECK: 'true'
