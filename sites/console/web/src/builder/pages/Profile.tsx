@@ -3,6 +3,7 @@ import { Nav } from "../components/Nav";
 import { AISettings } from "../components/AISettings";
 import { useAuth } from "../hooks/useAuth";
 import { useSpeech } from "../hooks/useSpeech";
+import { VoiceSettings } from "../components/VoiceSettings";
 import { VAPID_PUBLIC_KEY, urlBase64ToUint8Array } from "../lib/push";
 import { PROVIDERS, MODEL_OPTIONS, getDefaultProvider, getDefaultModel, fetchVaultUsage, type VaultUsage } from "../lib/ai-keys";
 import { useTheme } from "../lib/theme";
@@ -56,7 +57,7 @@ function useNotificationState() {
 export function Profile() {
   const { user, loading, signIn, signOut } = useAuth();
   const notif = useNotificationState();
-  const speech = useSpeech();
+  const speech = useSpeech(user?.id ?? null, "profile");
   const { pref: themePref, set: setThemePref } = useTheme();
   const { size: textSize, setSize: setTextSize } = useTextSize();
   const [provider, setProvider] = useState(getDefaultProvider);
@@ -215,53 +216,9 @@ export function Profile() {
       )}
 
       {/* Voice */}
-      {speech.supported && (
-        <Section title="Voice">
-          <div className="flex justify-between items-center mb-3">
-            <div>
-              <span className="text-sm font-medium">Tap-to-speak</span>
-              <p className="text-xs mt-0.5 text-muted">
-                Tap any chat message to hear it read aloud
-              </p>
-            </div>
-            <Toggle on={speech.enabled} onToggle={() => speech.setEnabled(!speech.enabled)} />
-          </div>
-          <div className="flex justify-between items-center mb-3">
-            <div>
-              <span className="text-sm font-medium">Auto-speak replies</span>
-              <p className="text-xs mt-0.5 text-muted">
-                Read each assistant reply automatically when it finishes
-              </p>
-            </div>
-            <Toggle on={speech.autoSpeak} onToggle={() => speech.setAutoSpeak(!speech.autoSpeak)} disabled={!speech.enabled} />
-          </div>
-          {speech.voices.length > 0 && (
-            <div>
-              <label className="text-xs font-semibold block mb-1 text-muted">Voice</label>
-              <select
-                value={speech.voiceURI ?? ""}
-                onChange={(e) => speech.setVoiceURI(e.target.value || null)}
-                className="w-full p-2.5 rounded-lg border text-sm bg-paper border-line text-ink"
-              >
-                <option value="">System default</option>
-                {speech.voices
-                  .filter((v) => v.lang.startsWith("en"))
-                  .map((v) => (
-                    <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>
-                  ))}
-              </select>
-              <button
-                onClick={() => speech.speak("preview", "Hi! This is how I'll read your messages.")}
-                disabled={!speech.enabled}
-                className={`mt-2 text-xs font-semibold ${(speech.enabled ? "text-accent" : "text-muted")} bg-transparent border-0 ${(speech.enabled ? "cursor-pointer" : "[cursor:default]")}`}
-
-              >
-                ▶ Preview voice
-              </button>
-            </div>
-          )}
-        </Section>
-      )}
+      <Section title="Voice">
+        <VoiceSettings speech={speech} />
+      </Section>
 
       {/* Notifications */}
       {notif.supported && (
@@ -324,22 +281,5 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       </h3>
       {children}
     </div>
-  );
-}
-
-function Toggle({ on, onToggle, disabled }: { on: boolean; onToggle: () => void; disabled?: boolean }) {
-  return (
-    <button
-      onClick={onToggle}
-      disabled={disabled}
-      className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${(on ? "bg-accent" : "bg-(--line-strong)")} border-0 ${(disabled ? "[cursor:not-allowed]" : "cursor-pointer")} ${(disabled ? "opacity-[0.5]" : "opacity-[1]")}`}
-
-      aria-pressed={on}
-    >
-      <span
-        className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform bg-white ${(on ? "left-[22px]" : "left-0.5")}`}
-
-      />
-    </button>
   );
 }

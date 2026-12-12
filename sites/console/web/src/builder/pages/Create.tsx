@@ -20,7 +20,7 @@ import { PROVIDERS, MODEL_OPTIONS, fetchVaultStatus, getKey, getDefaultProvider,
 export function Create() {
   const { user, loading, signIn } = useAuth();
   const agent = useAgent();
-  const speech = useSpeech();
+  const speech = useSpeech(user?.id ?? null, agent.currentProjectId);
   const navigate = useNavigate();
   const { id: routeId } = useParams();
   const [searchParams] = useSearchParams();
@@ -49,7 +49,7 @@ export function Create() {
   const [visibleCount, setVisibleCount] = useState(10);
   const [mobileTab, setMobileTab] = useState<"chat" | "preview">("chat");
   const [workspaceActive, setWorkspaceActive] = useState(false);
-  const wasStreamingRef = useRef(false);
+  const wasStreamingRef = useRef({ streaming: false, account: user?.id ?? null, project: agent.currentProjectId });
 
   // Sync the URL's app id into the selected project.
   useEffect(() => {
@@ -71,7 +71,8 @@ export function Create() {
   // Auto-speak: when a turn finishes (streaming true→false) and auto-speak is
   // on, read the latest assistant message aloud.
   useEffect(() => {
-    if (wasStreamingRef.current && !agent.isStreaming && speech.enabled && speech.autoSpeak) {
+    const previous = wasStreamingRef.current;
+    if (previous.account === (user?.id ?? null) && previous.project === agent.currentProjectId && previous.streaming && !agent.isStreaming && speech.enabled && speech.autoSpeak) {
       const msgs = agent.messages;
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i].role === "assistant" && msgs[i].content.trim()) {
@@ -80,8 +81,8 @@ export function Create() {
         }
       }
     }
-    wasStreamingRef.current = agent.isStreaming;
-  }, [agent.isStreaming, agent.messages, speech]);
+    wasStreamingRef.current = { streaming: agent.isStreaming, account: user?.id ?? null, project: agent.currentProjectId };
+  }, [agent.isStreaming, agent.messages, agent.currentProjectId, user?.id, speech]);
 
   // Refetch vault status whenever the signed-in user changes (including on
   // post-OAuth-redirect transitions, where the token arrives after Create
@@ -90,7 +91,6 @@ export function Create() {
     if (!user) { setVaultKeys([]); return; }
     fetchVaultStatus().then(setVaultKeys);
   }, [user?.id]);
-  useEffect(() => { speech.cancel(); }, [agent.currentProjectId]);
   useEffect(() => { setWorkspaceActive(false); }, [agent.currentProjectId]);
   useEffect(() => registerConsoleReloadGuard(() => {
     if (agent.isStreaming || workspaceActive) return "Wait for the current build to finish before updating.";
@@ -122,7 +122,7 @@ export function Create() {
   const settings: StudioSettings = {
     provider, setProvider, model, setModel, temperature, setTemperature,
     keyReady, keyStatus,
-    voiceEnabled: speech.enabled, voiceSupported: speech.supported, setVoiceEnabled: speech.setEnabled,
+    voice: speech,
   };
   useEffect(() => {
     const behavior = agent.messages.length <= 1 ? "instant" : "smooth";
@@ -244,6 +244,15 @@ export function Create() {
       </div>
       {/* Mobile settings (shared panel) */}
       <div className="md:hidden shrink-0">{settingsOpen && <SettingsPanel {...settings} />}</div>
+
+      {!settingsOpen && (speech.error || speech.speakingId) && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-panel px-3 py-2 text-xs">
+          <p role={speech.error ? "alert" : "status"} className={`m-0 flex-1 ${speech.error ? "text-danger" : "text-muted"}`}>
+            {speech.error || (speech.loading ? "Preparing voice…" : "Reading message…")}
+          </p>
+          {speech.speakingId && <button type="button" onClick={speech.cancel} className="min-h-9 rounded-control-sm border border-line bg-paper px-2 text-ink cursor-pointer">Stop voice</button>}
+        </div>
+      )}
 
       <div className="grid flex-1 min-h-0 grid-cols-1 md:grid-cols-2">
         {/* Chat */}

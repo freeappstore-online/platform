@@ -14,7 +14,7 @@ const ROLE_CLASSES: Record<string, string> = {
 interface Props {
   role: string;
   content: string;
-  canSpeak?: boolean;   // speechSynthesis available
+  canSpeak?: boolean;   // the selected speech mode is available
   speaking?: boolean;   // this message is currently being spoken
   onSpeak?: () => void;
 }

@@ -5,29 +5,46 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { SettingsPanel } from "./SettingsPanel";
 import type { StudioSettings } from "./types";
+import type { SpeechState } from "../../hooks/useSpeech";
 
 const noop = () => {};
 const settings: StudioSettings = {
   provider: "openai", model: "", temperature: 0.7,
   setProvider: noop, setModel: noop, setTemperature: noop,
   keyReady: false, keyStatus: { color: "var(--warning)", label: "No key — add one" },
-  voiceEnabled: false, voiceSupported: true, setVoiceEnabled: noop,
+  voice: {
+    enabled: false, supported: true, browserSupported: true, apiSupported: true,
+    mode: "browser", apiVoice: "marin", speakingId: null, loading: false, error: null,
+    autoSpeak: false, voices: [], voiceURI: null,
+    setMode: noop, setApiVoice: noop, setEnabled: noop, setAutoSpeak: noop, setVoiceURI: noop, speak: noop, cancel: noop,
+  } as SpeechState,
 };
 
 describe("SettingsPanel", () => {
-  it.each([false, true])("reflects voice enabled=%s in appearance and accessibility", (voiceEnabled) => {
-    const html = renderToStaticMarkup(<MemoryRouter><SettingsPanel {...settings} voiceEnabled={voiceEnabled} /></MemoryRouter>);
-    expect(html).toContain('aria-pressed="' + voiceEnabled + '"');
-    expect(html).toContain(voiceEnabled ? "bg-(--accent-soft) border-accent text-accent" : "bg-paper border-line text-ink");
+  it.each([false, true])("shows voice settings and explicit auto-speak=%s", (enabled) => {
+    const voice = { ...settings.voice, enabled, autoSpeak: enabled };
+    const html = renderToStaticMarkup(<MemoryRouter><SettingsPanel {...settings} voice={voice} /></MemoryRouter>);
+    expect(html).toContain('aria-label="Voice mode"');
+    expect(html).toContain('Browser voice · no API key');
+    expect(html).toContain('API voice · billed usage');
     expect(html).toContain('href="/profile"');
+    expect(html.includes('checked=""')).toBe(enabled);
     expect(html).toContain("text-warning");
   });
-  it("hides unsupported voice controls and the key link when a key is ready", () => {
-    const html = renderToStaticMarkup(<MemoryRouter><SettingsPanel {...settings} voiceSupported={false} keyReady keyStatus={{ color: "var(--success)", label: "Key in vault" }} /></MemoryRouter>);
-    expect(html).not.toContain("aria-pressed");
-    expect(html).not.toContain('href="/profile"');
-    expect(html).toContain("text-success");
+  it("keeps the mode selector available when browser speech is unavailable", () => {
+    const voice = { ...settings.voice, browserSupported: false, supported: false };
+    const html = renderToStaticMarkup(<MemoryRouter><SettingsPanel {...settings} voice={voice} keyReady keyStatus={{ color: "var(--success)", label: "Key in vault" }} /></MemoryRouter>);
+    expect(html).toContain('aria-label="Voice mode"');
+    expect(html).toContain("Browser speech is unavailable");
     expect(html).toContain("Key in vault");
+  });
+  it("explains API usage independently of the coding provider", () => {
+    const voice = { ...settings.voice, mode: "api" as const };
+    const html = renderToStaticMarkup(<MemoryRouter><SettingsPanel {...settings} provider="anthropic" voice={voice} /></MemoryRouter>);
+    expect(html).toContain("sends reply text to OpenAI");
+    expect(html).toContain("uses your OpenAI vault key");
+    expect(html).toContain("Manage voice key");
+    expect(html).toContain('aria-label="API voice"');
   });
 });
 

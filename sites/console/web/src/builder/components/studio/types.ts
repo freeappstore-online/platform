@@ -1,3 +1,5 @@
+import type { SpeechState } from "../../hooks/useSpeech";
+
 export interface KeyStatus {
   color: string;
   label: string;
@@ -13,7 +15,5 @@ export interface StudioSettings {
   setTemperature: (v: number) => void;
   keyReady: boolean;
   keyStatus: KeyStatus;
-  voiceEnabled: boolean;
-  voiceSupported: boolean;
-  setVoiceEnabled: (v: boolean) => void;
+  voice: SpeechState;
 }

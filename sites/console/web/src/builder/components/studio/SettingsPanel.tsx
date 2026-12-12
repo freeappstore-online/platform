@@ -1,11 +1,12 @@
 import { Link } from "react-router-dom";
 import { PROVIDERS, MODEL_OPTIONS } from "../../lib/ai-keys";
 import type { StudioSettings } from "./types";
+import { VoiceSettings } from "../VoiceSettings";
 
 /** Shared provider/model/voice/key settings — used by desktop Toolbar + mobile bar. */
 export function SettingsPanel({
   provider, setProvider, model, setModel, temperature, setTemperature,
-  keyReady, keyStatus, voiceEnabled, voiceSupported, setVoiceEnabled,
+  keyReady, keyStatus, voice,
 }: StudioSettings) {
   const sel = "min-h-[38px] py-[0.35rem] px-2 border rounded-control-sm font-[inherit] text-[0.85rem]";
   const keyClass = keyStatus.color === "var(--success)" ? "text-success" : "text-warning";
@@ -22,21 +23,13 @@ export function SettingsPanel({
       <select value={temperature} onChange={(e) => setTemperature(parseFloat(e.target.value))} className={`${sel} border-line bg-paper text-ink}`}>
         <option value={0}>Temp 0</option><option value={0.3}>Temp 0.3</option><option value={0.7}>Temp 0.7</option><option value={1}>Temp 1</option>
       </select>
-      {voiceSupported && (
-        <button
-          onClick={() => setVoiceEnabled(!voiceEnabled)}
-          aria-pressed={voiceEnabled}
-          className={`${sel} cursor-pointer inline-flex items-center gap-[0.35rem] ${voiceEnabled ? "bg-(--accent-soft) border-accent text-accent" : "bg-paper border-line text-ink"}`}
-        >
-          <span aria-hidden>{voiceEnabled ? "🔊" : "🔇"}</span> Voice {voiceEnabled ? "on" : "off"}
-        </button>
-      )}
       <span className={`text-xs ml-auto ${keyClass}`}>{keyStatus.label}</span>
       {!keyReady && (
         <Link to="/profile" className="text-xs font-semibold text-accent no-underline">
           Add key →
         </Link>
       )}
+      <VoiceSettings speech={voice} compact />
     </div>
   );
 }

@@ -1,134 +1,256 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { API_URL, authHeaders, getSession } from "../lib/api";
+import { API_VOICES, DEFAULT_API_VOICE, MAX_API_SPEECH_CHARACTERS, MAX_API_SPEECH_CHUNKS, speechChunks, stripForSpeech, type ApiVoice, type SpeechMode } from "../lib/speech-options";
 
 const ENABLED_KEY = "fas_voice_enabled";
 const VOICE_KEY = "fas_voice_uri";
 const AUTOSPEAK_KEY = "fas_voice_autospeak";
+const modeKey = (account: string | null) => `fas_voice_mode:${account ?? "signed-out"}`;
+const apiVoiceKey = (account: string | null) => `fas_api_voice:${account ?? "signed-out"}`;
+const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+const persist = (key: string, value: string | null) => { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* Preferences still work without storage. */ } };
+const currentToken = () => { try { return getSession()?.token ?? null; } catch { return null; } };
 
 export function isSpeechSupported(): boolean {
-  return typeof window !== "undefined" && "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+  return typeof window !== "undefined" && typeof window.speechSynthesis?.speak === "function" && typeof window.SpeechSynthesisUtterance === "function";
 }
-
+function audioContextConstructor(): typeof AudioContext | undefined {
+  if (typeof window === "undefined") return undefined;
+  const Constructor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  return typeof Constructor === "function" ? Constructor : undefined;
+}
+function apiVoice(account: string | null): ApiVoice {
+  const value = stored(apiVoiceKey(account));
+  return API_VOICES.includes(value as ApiVoice) ? value as ApiVoice : DEFAULT_API_VOICE;
+}
+interface Playback {
+  id: string;
+  token: string | null;
+  account: string | null;
+  scope: string | null;
+  abort: AbortController;
+  source?: AudioBufferSourceNode;
+  utterance?: SpeechSynthesisUtterance;
+  finish?: () => void;
+}
 export interface SpeechState {
   enabled: boolean;
   supported: boolean;
+  browserSupported: boolean;
+  apiSupported: boolean;
+  mode: SpeechMode;
+  apiVoice: ApiVoice;
   speakingId: string | null;
+  loading: boolean;
+  error: string | null;
   autoSpeak: boolean;
   voices: SpeechSynthesisVoice[];
   voiceURI: string | null;
+  setMode: (mode: SpeechMode) => void;
+  setApiVoice: (voice: string) => void;
   setEnabled: (v: boolean) => void;
   setAutoSpeak: (v: boolean) => void;
   setVoiceURI: (uri: string | null) => void;
   speak: (id: string, text: string) => void;
   cancel: () => void;
 }
+class PlaybackError extends Error {}
 
-export function useSpeech(): SpeechState {
-  const supported = isSpeechSupported();
-  const [enabled, setEnabledState] = useState<boolean>(() => supported && localStorage.getItem(ENABLED_KEY) === "1");
-  const [autoSpeak, setAutoSpeakState] = useState<boolean>(() => supported && localStorage.getItem(AUTOSPEAK_KEY) === "1");
-  const [voiceURI, setVoiceURIState] = useState<string | null>(() => localStorage.getItem(VOICE_KEY));
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const speakingIdRef = useRef<string | null>(null);
-  speakingIdRef.current = speakingId;
-  const primedRef = useRef(false);
-
-  // The voice list populates asynchronously in most browsers.
-  useEffect(() => {
-    if (!supported) return;
-    const load = () => setVoices(window.speechSynthesis.getVoices());
-    load();
-    window.speechSynthesis.addEventListener("voiceschanged", load);
-    return () => window.speechSynthesis.removeEventListener("voiceschanged", load);
-  }, [supported]);
-
-  const prime = useCallback(() => {
-    if (!supported || primedRef.current) return;
-    // iOS Safari blocks the FIRST speechSynthesis.speak() of a session unless
-    // it's initiated from a user gesture. A silent utterance inside the gesture
-    // handler unblocks the engine for later taps. Harmless elsewhere.
-    try {
-      const u = new SpeechSynthesisUtterance(" ");
-      u.volume = 0;
-      window.speechSynthesis.speak(u);
-      primedRef.current = true;
-    } catch {
-      // ignore — primed flag stays false, we'll try again next gesture
-    }
-  }, [supported]);
-
-  const setEnabled = useCallback((v: boolean) => {
-    setEnabledState(v);
-    if (supported) localStorage.setItem(ENABLED_KEY, v ? "1" : "0");
-    if (v && supported) prime();
-    if (!v && supported) {
-      window.speechSynthesis.cancel();
-      setSpeakingId(null);
-    }
-  }, [supported, prime]);
-
-  const setAutoSpeak = useCallback((v: boolean) => {
-    setAutoSpeakState(v);
-    if (supported) localStorage.setItem(AUTOSPEAK_KEY, v ? "1" : "0");
-  }, [supported]);
-
-  const setVoiceURI = useCallback((uri: string | null) => {
-    setVoiceURIState(uri);
-    if (uri) localStorage.setItem(VOICE_KEY, uri);
-    else localStorage.removeItem(VOICE_KEY);
-  }, []);
-
-  const cancel = useCallback(() => {
-    if (!supported) return;
-    window.speechSynthesis.cancel();
-    setSpeakingId(null);
-  }, [supported]);
-
-  // Stop any in-flight speech when the component tree unmounts.
-  useEffect(() => () => { if (supported) window.speechSynthesis.cancel(); }, [supported]);
-
-  // Explicit per-message speak: works on tap regardless of `enabled` (that flag
-  // gates only auto-speak-on-completion, checked by the caller).
-  const speak = useCallback((id: string, text: string) => {
-    if (!supported) return;
-    const clean = stripForSpeech(text);
-    if (!clean) return;
-    // Re-tapping the currently-speaking bubble cancels (toggle).
-    if (speakingIdRef.current === id) {
-      window.speechSynthesis.cancel();
-      setSpeakingId(null);
-      return;
-    }
-    if (!primedRef.current) prime();
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(clean);
-    const chosen = voiceURI ? window.speechSynthesis.getVoices().find((v) => v.voiceURI === voiceURI) : null;
-    if (chosen) utter.voice = chosen;
-    utter.lang = chosen?.lang || "en-US";
-    utter.rate = 1.05;
-    utter.onstart = () => setSpeakingId(id);
-    utter.onend = () => setSpeakingId((prev) => (prev === id ? null : prev));
-    utter.onerror = () => setSpeakingId((prev) => (prev === id ? null : prev));
-    window.speechSynthesis.speak(utter);
-  }, [supported, prime, voiceURI]);
-
-  return {
-    enabled, supported, speakingId, autoSpeak, voices, voiceURI,
-    setEnabled, setAutoSpeak, setVoiceURI, speak, cancel,
-  };
+function speechError(code: unknown, status: number, message: unknown, retryAfter: string | null): string {
+  if (status === 401) return "Sign in again to use API voice.";
+  if (code === "no_key") return "Add an OpenAI API key to your vault in Profile to use API voice.";
+  if (code === "key_rejected") return "OpenAI rejected your voice key. Update it in your Profile vault.";
+  const known = ["voice_busy", "rate_limited", "speech_timeout", "aborted", "invalid_request", "request_too_large", "speech_unavailable", "speech_failed", "speech_too_long"];
+  if (typeof code === "string" && known.includes(code) && typeof message === "string" && message.trim() && message.length <= 240 && !/[<>\u0000-\u001f\u007f]/.test(message)) {
+    const seconds = Number(retryAfter);
+    const retry = status === 429 && retryAfter && Number.isInteger(seconds) && seconds > 0 && seconds <= 86_400 && !/resets/i.test(message)
+      ? ` Try again in ${seconds} seconds.` : "";
+    return message.trim() + retry;
+  }
+  if (status === 429 || code === "rate_limited") return "API voice is busy or its usage limit was reached. Wait before trying again.";
+  return "API voice could not be generated. Try again or choose browser voice.";
 }
 
-/** Convert markdown to a plain-text form that reads naturally aloud. */
-function stripForSpeech(md: string): string {
-  return md
-    .replace(/```[\s\S]*?```/g, ". code block. ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^\s*[-*+]\s+/gm, "")
-    .replace(/\s+/g, " ")
-    .trim();
+export function useSpeech(accountId: string | null = null, scopeId: string | null = null): SpeechState {
+  const browserSupported = isSpeechSupported();
+  const apiSupported = !!audioContextConstructor();
+  const [mode, setModeState] = useState<SpeechMode>(() => stored(modeKey(accountId)) === "api" ? "api" : "browser");
+  const [chosenApiVoice, setApiVoiceState] = useState<ApiVoice>(() => apiVoice(accountId));
+  const [enabled, setEnabledState] = useState(() => stored(ENABLED_KEY) === "1");
+  const [autoSpeak, setAutoSpeakState] = useState(() => stored(AUTOSPEAK_KEY) === "1");
+  const [voiceURI, setVoiceURIState] = useState<string | null>(() => stored(VOICE_KEY));
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const playback = useRef<Playback | null>(null);
+  const context = useRef<AudioContext | null>(null);
+  const mounted = useRef(true);
+  const account = useRef(accountId);
+  account.current = accountId;
+  const scope = useRef(scopeId);
+  scope.current = scopeId;
+
+  const cancel = useCallback(() => {
+    const previous = playback.current;
+    playback.current = null;
+    previous?.abort.abort();
+    if (previous?.utterance) { previous.utterance.onend = null; previous.utterance.onerror = null; }
+    if (isSpeechSupported()) window.speechSynthesis.cancel();
+    if (previous?.source) { previous.source.onended = null; try { previous.source.stop(); } catch { /* Already stopped. */ } previous.source.disconnect(); }
+    previous?.finish?.();
+    if (context.current?.state === "running") void context.current.suspend().catch(() => {});
+    if (mounted.current) { setSpeakingId(null); setLoading(false); }
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      cancel();
+      const audio = context.current;
+      context.current = null;
+      if (audio) void audio.close().catch(() => {});
+    };
+  }, [cancel]);
+  useEffect(() => {
+    cancel(); setError(null);
+    setModeState(stored(modeKey(accountId)) === "api" ? "api" : "browser");
+    setApiVoiceState(apiVoice(accountId));
+  }, [accountId, cancel]);
+  useEffect(() => { cancel(); setError(null); }, [scopeId, cancel]);
+  useEffect(() => {
+    if (!browserSupported) return;
+    const synth = window.speechSynthesis;
+    const load = () => setVoices(synth.getVoices());
+    load();
+    synth.addEventListener("voiceschanged", load);
+    return () => synth.removeEventListener("voiceschanged", load);
+  }, [browserSupported]);
+
+  const primeApi = useCallback(() => {
+    const Constructor = audioContextConstructor();
+    if (!Constructor) return;
+    try {
+      const audio = context.current ?? new Constructor();
+      context.current = audio;
+      void audio.resume().then(() => {
+        if (!playback.current && context.current === audio) return audio.suspend();
+      }).catch(() => {});
+    } catch { /* Playback reports an actionable readiness error before charging. */ }
+  }, []);
+  const setMode = useCallback((value: SpeechMode) => {
+    cancel(); setError(null); setModeState(value); persist(modeKey(account.current), value);
+    if (value === "api") primeApi();
+  }, [cancel, primeApi]);
+  const setApiVoice = useCallback((value: string) => {
+    if (!API_VOICES.includes(value as ApiVoice)) return;
+    cancel(); setError(null); setApiVoiceState(value as ApiVoice); persist(apiVoiceKey(account.current), value);
+  }, [cancel]);
+  const setEnabled = useCallback((value: boolean) => {
+    setEnabledState(value); persist(ENABLED_KEY, value ? "1" : "0");
+    if (!value) { cancel(); setError(null); }
+    if (value && mode === "api") primeApi();
+    else if (value && isSpeechSupported()) {
+      try { const silent = new SpeechSynthesisUtterance(" "); silent.volume = 0; window.speechSynthesis.speak(silent); } catch { /* A later Play can retry. */ }
+    }
+  }, [mode, cancel, primeApi]);
+  const setAutoSpeak = useCallback((value: boolean) => { setAutoSpeakState(value); persist(AUTOSPEAK_KEY, value ? "1" : "0"); }, []);
+  const setVoiceURI = useCallback((uri: string | null) => {
+    cancel(); setError(null); setVoiceURIState(uri); persist(VOICE_KEY, uri);
+  }, [cancel]);
+
+  const speak = useCallback((id: string, text: string) => {
+    if (playback.current?.id === id) { cancel(); return; }
+    cancel(); setError(null);
+    const clean = stripForSpeech(text);
+    if (!clean) return;
+    const token = currentToken();
+    if (mode === "api" && !token) { setError("Sign in to use API voice."); return; }
+    const Constructor = audioContextConstructor();
+    if (mode === "api" && !Constructor) { setError("API audio playback is unavailable in this browser."); return; }
+    if (mode === "browser" && !isSpeechSupported()) { setError("Browser voice is unavailable. Choose API voice or another browser."); return; }
+    const chunks = speechChunks(clean);
+    if (mode === "api" && (clean.length > MAX_API_SPEECH_CHARACTERS || chunks.length > MAX_API_SPEECH_CHUNKS)) {
+      setError("This reply is too long for API voice. Choose a shorter message (up to 4,000 characters)."); return;
+    }
+    const run: Playback = { id, token, account: account.current, scope: scope.current, abort: new AbortController() };
+    playback.current = run;
+    setSpeakingId(id); setLoading(mode === "api");
+    const current = () => {
+      if (!mounted.current || playback.current !== run) return false;
+      if (run.account !== account.current || run.scope !== scope.current || currentToken() !== run.token) { cancel(); return false; }
+      return true;
+    };
+    const execute = async () => {
+      if (mode === "api") {
+        const audio = context.current ?? new Constructor!();
+        context.current = audio;
+        // A new page may need a Play tap. Check output before spending API usage.
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => finish(new PlaybackError("Tap Preview voice or a message's speaker button to enable audio in this page.")), 2000);
+          const aborted = () => finish(new PlaybackError("Playback stopped."));
+          const finish = (failure?: Error) => {
+            clearTimeout(timer); run.abort.signal.removeEventListener("abort", aborted);
+            if (failure) reject(failure); else resolve();
+          };
+          run.abort.signal.addEventListener("abort", aborted, { once: true });
+          audio.resume().then(() => {
+            if (!current() && !playback.current && audio.state === "running") void audio.suspend().catch(() => {});
+            if (audio.state === "running") finish(); else finish(new PlaybackError("Tap Preview voice or a message's speaker button to enable audio in this page."));
+          }, () => finish(new PlaybackError("Tap Preview voice or a message's speaker button to enable audio in this page.")));
+        });
+        for (const chunk of chunks) {
+          if (!current()) return;
+          setLoading(true);
+          const response = await fetch(`${API_URL}/v1/voice/speech`, {
+            method: "POST", headers: authHeaders(token), body: JSON.stringify({ text: chunk, voice: chosenApiVoice }), signal: run.abort.signal,
+          });
+          if (!current()) { void response.body?.cancel().catch(() => {}); return; }
+          if (!response.ok) {
+            const body = await response.json().catch(() => null) as { error?: unknown; message?: unknown } | null;
+            throw new PlaybackError(speechError(body?.error, response.status, body?.message, response.headers.get("Retry-After")));
+          }
+          if (!/^audio\/(?:wav|wave|x-wav|mpeg)(?:;|$)/i.test(response.headers.get("Content-Type") ?? "")) throw new PlaybackError("API voice returned an unsupported audio response.");
+          const bytes = await response.arrayBuffer();
+          if (!current()) return;
+          if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) throw new PlaybackError("API voice returned an invalid audio response.");
+          const buffer = await audio.decodeAudioData(bytes);
+          if (!current()) return;
+          const source = audio.createBufferSource();
+          source.buffer = buffer; source.connect(audio.destination); run.source = source;
+          setLoading(false);
+          await new Promise<void>((resolve) => {
+            run.finish = resolve; source.onended = () => resolve(); source.start();
+          });
+          source.disconnect(); run.source = undefined; run.finish = undefined;
+        }
+      } else {
+        for (const chunk of chunks) {
+          if (!current()) return;
+          const utter = new SpeechSynthesisUtterance(chunk);
+          run.utterance = utter;
+          const selected = voiceURI ? window.speechSynthesis.getVoices().find((voice) => voice.voiceURI === voiceURI) : null;
+          if (selected) utter.voice = selected;
+          utter.lang = selected?.lang || "en-US"; utter.rate = 1.05;
+          await new Promise<void>((resolve, reject) => {
+            run.finish = resolve; utter.onend = () => resolve();
+            utter.onerror = () => reject(new PlaybackError("Browser voice could not play. Try another voice or browser."));
+            window.speechSynthesis.speak(utter);
+          });
+          utter.onend = null; utter.onerror = null; run.finish = undefined;
+        }
+      }
+    };
+    void execute().catch((failure: unknown) => {
+      if (current() && !run.abort.signal.aborted) setError(failure instanceof PlaybackError ? failure.message : "Voice playback failed. Try again.");
+    }).finally(() => { if (current()) cancel(); });
+  }, [mode, chosenApiVoice, voiceURI, cancel]);
+
+  return {
+    enabled, supported: mode === "browser" ? browserSupported : apiSupported,
+    browserSupported, apiSupported, mode, apiVoice: chosenApiVoice,
+    speakingId, loading, error, autoSpeak, voices, voiceURI,
+    setMode, setApiVoice, setEnabled, setAutoSpeak, setVoiceURI, speak, cancel,
+  };
 }
