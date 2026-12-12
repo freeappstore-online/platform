@@ -90,10 +90,9 @@ describe("selectable VibeCode speech", () => {
     expect(fetch).not.toHaveBeenCalled();
     act(() => speech.cancel()); expect(speech.speakingId).toBeNull();
   });
-  it("plays API audio without browser speech synthesis or a browser API key", async () => {
-    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: undefined });
-    // The property must be absent to match browsers without this capability.
-    delete (window as unknown as Record<string, unknown>).speechSynthesis;
+  it.each(["absent", "present_undefined", "partial_polyfill"])("plays API audio with native speech %s", async (availability) => {
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: availability === "partial_polyfill" ? { speak: vi.fn() } : undefined });
+    if (availability === "absent") delete (window as unknown as Record<string, unknown>).speechSynthesis;
     await apiMode();
     expect(speech.browserSupported).toBe(false); expect(speech.supported).toBe(true);
     act(() => speech.speak("api", "Hello API voice.")); await flush();

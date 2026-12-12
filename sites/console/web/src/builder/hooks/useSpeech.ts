@@ -12,7 +12,9 @@ const persist = (key: string, value: string | null) => { try { if (value === nul
 const currentToken = () => { try { return getSession()?.token ?? null; } catch { return null; } };
 
 export function isSpeechSupported(): boolean {
-  return typeof window !== "undefined" && typeof window.speechSynthesis?.speak === "function" && typeof window.SpeechSynthesisUtterance === "function";
+  if (typeof window === "undefined") return false;
+  const synth = window.speechSynthesis;
+  return typeof synth?.speak === "function" && typeof synth.cancel === "function" && typeof synth.getVoices === "function" && typeof window.SpeechSynthesisUtterance === "function";
 }
 function audioContextConstructor(): typeof AudioContext | undefined {
   if (typeof window === "undefined") return undefined;
@@ -124,8 +126,8 @@ export function useSpeech(accountId: string | null = null, scopeId: string | nul
     const synth = window.speechSynthesis;
     const load = () => setVoices(synth.getVoices());
     load();
-    synth.addEventListener("voiceschanged", load);
-    return () => synth.removeEventListener("voiceschanged", load);
+    if (typeof synth.addEventListener === "function") synth.addEventListener("voiceschanged", load);
+    return () => { if (typeof synth.removeEventListener === "function") synth.removeEventListener("voiceschanged", load); };
   }, [browserSupported]);
 
   const primeApi = useCallback(() => {
