@@ -1,69 +1,37 @@
-// Hermetic workerd fixture: provider transport is a local WebSocketPair.
+// Hermetic workerd fixture: provider transport belongs to a separate Worker.
 import { generateVoice, VoiceError } from '../../src/lib/voice-speech.js';
 
 let disconnects = 0;
-let cancels = 0;
-let closes = 0;
 let pending = 0;
+let timeouts = 0;
+let streamCancels = 0;
 
-globalThis.fetch = async (input, init) => {
-  // Exercise actual workerd option validation even though no network is used.
-  const request = new Request(input, init);
-  if (input !== 'https://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini')
-    throw new Error('Unexpected fixture network destination');
-  if (
-    request.headers.get('Authorization') !== 'Bearer fixture-not-a-real-key' ||
-    request.redirect !== 'manual'
-  )
-    throw new Error('Unexpected fixture authentication');
-  const pair = new WebSocketPair();
-  const server = pair[1];
-  server.accept();
-  server.addEventListener('close', () => {
-    closes++;
-    try {
-      server.close();
-    } catch {
-      /* Peer already closed. */
-    }
-  });
-  server.addEventListener('message', (event) => {
-    const data = JSON.parse(String(event.data));
-    if (data.type === 'session.update') {
-      if (data.session.model !== undefined || data.session.tool_choice !== 'none')
-        throw new Error('Invalid narration session policy');
-      server.send(JSON.stringify({ type: 'session.updated' }));
-    } else if (data.type === 'response.cancel') cancels++;
-    else if (data.type === 'response.create') {
-      const text = JSON.parse(data.response.input[0].content[0].text).text_to_read;
-      server.send(
-        JSON.stringify({ type: 'response.created', response: { id: 'fixture-response' } }),
-      );
-      if (text === 'pending') return;
-      server.send(
-        JSON.stringify({
-          type: 'response.output_audio.delta',
-          response_id: 'fixture-response',
-          delta: 'AQIDBA==',
-        }),
-      );
-      server.send(
-        JSON.stringify({
-          type: 'response.done',
-          response: { id: 'fixture-response', status: 'completed' },
-        }),
-      );
-    }
-  });
-  server.send(JSON.stringify({ type: 'session.created' }));
-  return new Response(null, { status: 101, webSocket: pair[0] });
-};
+interface FixtureEnv {
+  VOICE_PROVIDER: Fetcher;
+}
 
 export default {
-  async fetch(request: Request, _env: unknown, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: FixtureEnv, ctx: ExecutionContext): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === '/health') return Response.json({ ok: true });
-    if (path === '/stats') return Response.json({ disconnects, cancels, closes, pending });
+    if (path === '/stats') {
+      const provider = await (await env.VOICE_PROVIDER.fetch('https://fixture/stats')).json<
+        Record<string, number>
+      >();
+      return Response.json({ disconnects, pending, timeouts, streamCancels, ...provider });
+    }
+    // Validate workerd Request options, then substitute a separate local Worker.
+    // There is never an external provider network request in this fixture.
+    globalThis.fetch = async (input, init) => {
+      const upstream = new Request(input, init);
+      if (
+        upstream.url !== 'https://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini' ||
+        upstream.headers.get('Authorization') !== 'Bearer fixture-not-a-real-key' ||
+        upstream.redirect !== 'manual'
+      )
+        throw new Error('Unexpected fixture network destination');
+      return env.VOICE_PROVIDER.fetch(upstream);
+    };
     let completeCleanup!: () => void;
     ctx.waitUntil(
       new Promise<void>((resolve) => {
@@ -76,22 +44,61 @@ export default {
       controller.abort(new VoiceError('aborted', 499, 'Cancelled'));
     };
     request.signal.addEventListener('abort', disconnect, { once: true });
-    const timer = setTimeout(() => controller.abort(new Error('Fixture deadline')), 5000);
+    const timer = setTimeout(() => {
+      timeouts++;
+      controller.abort(new Error('Fixture deadline'));
+    }, 1500);
     pending++;
-    try {
-      const bytes = await generateVoice(
-        'fixture-not-a-real-key',
-        { text: path === '/pending' ? 'pending' : 'Hello.', voice: 'marin' },
-        controller.signal,
+    const work = (async () => {
+      try {
+        if (path === '/pending-plain') {
+          await new Promise<void>((_resolve, reject) => {
+            controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {
+              once: true,
+            });
+          });
+          return new Response(null);
+        }
+        const bytes = await generateVoice(
+          'fixture-not-a-real-key',
+          { text: path.startsWith('/pending') ? 'pending' : 'Hello.', voice: 'marin' },
+          controller.signal,
+        );
+        return new Response(bytes.buffer as ArrayBuffer, {
+          headers: { 'Content-Type': 'audio/wav' },
+        });
+      } catch {
+        return new Response(null, { status: 499 });
+      } finally {
+        pending--;
+        clearTimeout(timer);
+        request.signal.removeEventListener('abort', disconnect);
+        completeCleanup();
+      }
+    })();
+    if (path !== '/pending') ctx.waitUntil(work.then(() => {}));
+    if (path === '/pending-stream') {
+      return new Response(
+        new ReadableStream({
+          start(stream) {
+            stream.enqueue(new Uint8Array([0]));
+            ctx.waitUntil(
+              work.then(() => {
+                try {
+                  stream.close();
+                } catch {
+                  /* Client already cancelled. */
+                }
+              }),
+            );
+          },
+          cancel() {
+            streamCancels++;
+            controller.abort(new VoiceError('aborted', 499, 'Stream cancelled'));
+          },
+        }),
       );
-      return new Response(bytes, { headers: { 'Content-Type': 'audio/wav' } });
-    } catch {
-      return new Response(null, { status: 499 });
-    } finally {
-      pending--;
-      clearTimeout(timer);
-      request.signal.removeEventListener('abort', disconnect);
-      completeCleanup();
     }
+    return work;
   },
 };
