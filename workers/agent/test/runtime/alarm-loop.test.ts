@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 
 const ALICE = { Authorization: "Bearer alice-session" };
 
-type Pending = { heartbeat: number; phase: string } | undefined;
+type Pending = { turnId: string; heartbeat: number; phase: string } | undefined;
 
 function stubFor(sessionId: string) {
   return env.SESSION.get(env.SESSION.idFromName(sessionId));
@@ -93,6 +93,7 @@ async function sessionRow(sessionId: string) {
 async function history(sessionId: string) {
   const res = await exports.default.fetch(new Request(`https://agent.freeappstore.online/session/${sessionId}/history`, { headers: ALICE }));
   return (await res.json()) as {
+    tasks: Array<{ id: string; status: string; reason?: string; completedAt?: number }>;
     messages: Array<{
       role: string;
       content: string;
@@ -181,37 +182,50 @@ describe("alarm loop on a real Durable Object (#41)", () => {
     expect(await pendingOf("alarm-overloaded")).toMatchObject({ phase: "main" });
   });
 
-  it("marks a turn stalled when its step was lost mid-flight, instead of hanging forever", async () => {
+  it("marks a persisted turn stalled after a simulated crash during an in-flight model step", async () => {
+    const id = "alarm-stalled";
     const script = "hold stalled build";
     try {
-      await startTurnAndLeave("alarm-stalled", script);
+      await startTurnAndLeave(id, script);
       await waitForHeldModel(script);
-      // A model request is observably in flight. Age its heartbeat and schedule
-      // the retry before losing the isolate, rather than racing the first alarm.
-      await runInDurableObject(stubFor("alarm-stalled"), async (_i, state) => {
+      // Capture the exact durable crash point while the provider is blocked.
+      const snapshot = await runInDurableObject(stubFor(id), async (_i, state) => {
         const pending = (await state.storage.get<NonNullable<Pending>>("pendingTurn"))!;
-        pending.heartbeat = Date.now() - 60 * 60 * 1000;
-        await state.storage.put("pendingTurn", pending);
+        return {
+          pending,
+          session: await state.storage.get("session"),
+          task: await state.storage.get(`promptTask:${pending.turnId}`),
+          log: await state.storage.get(`turnEvents:${pending.turnId}`),
+        };
+      });
+      expect(snapshot.task).toMatchObject({ id: snapshot.pending.turnId, status: "running" });
+      // The test pool's eviction is graceful: finish its held I/O before evicting,
+      // then restore the captured storage snapshot to simulate an abrupt crash.
+      expect(await releaseHeldModel(script)).toBe(1);
+      await waitForTurnEnd(id);
+      await evictDurableObject(stubFor(id));
+      const staleHeartbeat = Date.now() - 60 * 60 * 1000;
+      await runInDurableObject(stubFor(id), async (_i, state) => {
+        await state.storage.put("session", snapshot.session);
+        await state.storage.put("pendingTurn", { ...snapshot.pending, heartbeat: staleHeartbeat });
+        await state.storage.put(`promptTask:${snapshot.pending.turnId}`, snapshot.task);
+        await state.storage.put(`turnEvents:${snapshot.pending.turnId}`, snapshot.log);
         await state.storage.setAlarm(Date.now() + 60_000);
       });
-      // Begin isolate eviction before releasing the Node-side provider fixture.
-      // workerd can wait for outstanding outbound I/O during teardown, so awaiting
-      // eviction first deadlocks on the request this test deliberately held.
-      const eviction = evictDurableObject(stubFor("alarm-stalled"));
-      expect(await releaseHeldModel(script)).toBe(1);
-      await eviction;
-      // The old step must not have saved a reply or cleared the stale turn while
-      // teardown completed. The fresh isolate, not that old step, handles retry.
-      expect(await pendingOf("alarm-stalled")).toMatchObject({ phase: "main" });
-      expect((await pendingOf("alarm-stalled"))!.heartbeat).toBeLessThan(Date.now() - 60 * 60 * 1000 + 5000);
-      expect((await history("alarm-stalled")).messages.at(-1)?.content).toBe(script);
-      await runDurableObjectAlarm(stubFor("alarm-stalled"));
+      await evictDurableObject(stubFor(id));
+      expect(await pendingOf(id)).toMatchObject({ phase: "main", heartbeat: staleHeartbeat });
+      const before = await history(id);
+      expect(before.messages.at(-1)?.content).toBe(script);
+      expect(before.tasks).toContainEqual(expect.objectContaining({ id: snapshot.pending.turnId, status: "running" }));
+      await runDurableObjectAlarm(stubFor(id));
 
-      expect(await pendingOf("alarm-stalled")).toBeUndefined();
-      const errors = JSON.parse((await sessionRow("alarm-stalled"))!.errors ?? "[]") as Array<{ source: string; message: string }>;
+      expect(await pendingOf(id)).toBeUndefined();
+      const errors = JSON.parse((await sessionRow(id))!.errors ?? "[]") as Array<{ source: string; message: string }>;
       expect(errors.at(-1)).toMatchObject({ source: "alarm" });
       expect(errors.at(-1)?.message).toMatch(/stalled/i);
-      expect((await history("alarm-stalled")).messages.at(-1)?.content).toMatch(/^Error: Build stalled/);
+      const after = await history(id);
+      expect(after.messages.at(-1)?.content).toMatch(/^Error: Build stalled/);
+      expect(after.tasks).toContainEqual(expect.objectContaining({ id: snapshot.pending.turnId, status: "interrupted", reason: expect.stringMatching(/stalled/i), completedAt: expect.any(Number) }));
     } finally {
       await releaseHeldModel(script);
     }
