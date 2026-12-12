@@ -1,0 +1,529 @@
+{
+  "rawEvidenceSha256": "85ae04fe6850361d8b53423b38beeae979d7b0633edb81cc44bd0cc3573c8d95",
+  "canarySource": "6a992a3f5e39b832a45eeecf19446d291bb29627",
+  "collectorSource": "c0c294f720f288691b695f232a938b452b31ff92",
+  "collectedAt": "2026-12-12T01:18:29.253Z",
+  "readOnlyMeasurementStartedAt": "2026-12-12T01:18:29.251Z",
+  "readOnlyMeasurementFinishedAt": "2026-12-12T01:19:35.913Z",
+  "billingTotalsComplete": false,
+  "idleDurationEvidenceComplete": false,
+  "featureCostAccepted": false,
+  "billingSubscription": {
+    "status": "observed",
+    "plans": [
+      {
+        "name": "Workers Paid",
+        "plan": "workers_paid",
+        "state": "Paid",
+        "frequency": "monthly",
+        "currency": "USD",
+        "periodStart": "2026-12-11T00:00:00Z",
+        "periodEnd": "2027-01-11T00:00:00Z",
+        "contract": false
+      }
+    ],
+    "currentPeriod": {
+      "start": "2026-12-11T00:00:00Z",
+      "end": "2027-01-11T00:00:00Z"
+    },
+    "caveat": "Read-only subscription metadata is not an invoice or allowance calculation. Custom contracts, trial state and provider sampling still require review."
+  },
+  "meters": {
+    "workersInvocationsAdaptive": {
+      "status": "observed",
+      "rows": [
+        {
+          "sum": {
+            "cpuTimeUs": 735568,
+            "duration": 114.02182412500002,
+            "errors": 0,
+            "requests": 117,
+            "responseBodySize": 66052,
+            "subrequests": 163,
+            "wallTime": 1996084384
+          },
+          "avg": {
+            "sampleInterval": 1.0833333333333333
+          },
+          "quantiles": {
+            "cpuTimeP50": 5531,
+            "cpuTimeP99": 21748
+          },
+          "scriptAttribution": "unknown under the explicit recorded script-name filter"
+        }
+      ],
+      "attributionComplete": false,
+      "unknownDimensionRows": 1,
+      "missingExpectedResources": 2,
+      "collectorReportedBillingTotalComplete": false
+    },
+    "durableObjectsInvocationsAdaptiveGroups": {
+      "status": "observed",
+      "rows": [
+        {
+          "sum": {
+            "errors": 4,
+            "requests": 41,
+            "responseBodySize": 6024,
+            "wallTime": 254537538
+          },
+          "avg": {
+            "sampleInterval": 1
+          },
+          "quantiles": {
+            "cpuTimeP50": 1020,
+            "cpuTimeP99": 6417
+          },
+          "actor": "RuntimeRelay",
+          "scriptAttribution": "unknown under the explicit recorded script-name filter"
+        },
+        {
+          "sum": {
+            "errors": 0,
+            "requests": 92,
+            "responseBodySize": 0,
+            "wallTime": 1175459
+          },
+          "avg": {
+            "sampleInterval": 1.2602739726027397
+          },
+          "quantiles": {
+            "cpuTimeP50": 272,
+            "cpuTimeP99": 33001
+          },
+          "actor": "FasMcpAgent",
+          "scriptAttribution": "unknown under the explicit recorded script-name filter"
+        },
+        {
+          "sum": {
+            "errors": 0,
+            "requests": 9,
+            "responseBodySize": 547,
+            "wallTime": 214903
+          },
+          "avg": {
+            "sampleInterval": 1
+          },
+          "quantiles": {
+            "cpuTimeP50": 982,
+            "cpuTimeP99": 4283
+          },
+          "actor": "RuntimeAdmissions",
+          "scriptAttribution": "unknown under the explicit recorded script-name filter"
+        },
+        {
+          "sum": {
+            "errors": 44,
+            "requests": 66,
+            "responseBodySize": 36802,
+            "wallTime": 1767612807
+          },
+          "avg": {
+            "sampleInterval": 1
+          },
+          "quantiles": {
+            "cpuTimeP50": 3341,
+            "cpuTimeP99": 15531
+          },
+          "actor": "FasMcpAgent",
+          "scriptAttribution": "unknown under the explicit recorded script-name filter"
+        },
+        {
+          "sum": {
+            "errors": 0,
+            "requests": 44,
+            "responseBodySize": 0,
+            "wallTime": 148849
+          },
+          "avg": {
+            "sampleInterval": 1.1
+          },
+          "quantiles": {
+            "cpuTimeP50": 533,
+            "cpuTimeP99": 37875
+          },
+          "actor": "FasMcpAgent",
+          "scriptAttribution": "unknown under the explicit recorded script-name filter"
+        },
+        {
+          "sum": {
+            "errors": 0,
+            "requests": 21,
+            "responseBodySize": 0,
+            "wallTime": 85559
+          },
+          "avg": {
+            "sampleInterval": 1
+          },
+          "quantiles": {
+            "cpuTimeP50": 582,
+            "cpuTimeP99": 2036
+          },
+          "actor": "RuntimeRelay",
+          "scriptAttribution": "unknown under the explicit recorded script-name filter"
+        }
+      ],
+      "attributionComplete": true,
+      "unknownDimensionRows": 0,
+      "missingExpectedResources": 0,
+      "collectorReportedBillingTotalComplete": true
+    },
+    "durableObjectsPeriodicGroups": {
+      "status": "observed",
+      "rows": [
+        {
+          "sum": {
+            "activeTime": 21343508,
+            "cpuTime": 82972,
+            "duration": 2.731969024,
+            "inboundWebsocketMsgCount": 0,
+            "outboundWebsocketMsgCount": 30,
+            "rowsRead": 17,
+            "rowsWritten": 13,
+            "storageDeletes": 0,
+            "storageReadUnits": 0,
+            "storageWriteUnits": 0,
+            "subrequests": 9
+          },
+          "avg": {
+            "sampleInterval": 1
+          },
+          "actor": "RuntimeRelay"
+        },
+        {
+          "sum": {
+            "activeTime": 214347,
+            "cpuTime": 13825,
+            "duration": 0.027436415999999998,
+            "inboundWebsocketMsgCount": 0,
+            "outboundWebsocketMsgCount": 0,
+            "rowsRead": 8,
+            "rowsWritten": 8,
+            "storageDeletes": 0,
+            "storageReadUnits": 0,
+            "storageWriteUnits": 0,
+            "subrequests": 0
+          },
+          "avg": {
+            "sampleInterval": 1
+          },
+          "actor": "RuntimeAdmissions"
+        },
+        {
+          "sum": {
+            "activeTime": 24329779,
+            "cpuTime": 498512,
+            "duration": 3.1142117120000004,
+            "inboundWebsocketMsgCount": 0,
+            "outboundWebsocketMsgCount": 36,
+            "rowsRead": 1744,
+            "rowsWritten": 232,
+            "storageDeletes": 0,
+            "storageReadUnits": 0,
+            "storageWriteUnits": 0,
+            "subrequests": 30
+          },
+          "avg": {
+            "sampleInterval": 1
+          },
+          "actor": "FasMcpAgent"
+        }
+      ],
+      "attributionComplete": true,
+      "unknownDimensionRows": 0,
+      "missingExpectedResources": 0,
+      "collectorReportedBillingTotalComplete": true
+    },
+    "durableObjectsStorageGroups": {
+      "status": "not_applicable",
+      "rows": [],
+      "notApplicableReason": "The recorded canary resources explicitly attest storageBackend=sqlite. Legacy KV-backed Durable Object storage is not used; no numerical zero is inferred from absent samples.",
+      "collectorReportedBillingTotalComplete": false
+    },
+    "durableObjectsSqlStorageGroups": {
+      "status": "observed",
+      "rows": [
+        {
+          "max": {
+            "storedBytes": 540672
+          },
+          "actor": "FasMcpAgent"
+        },
+        {
+          "max": {
+            "storedBytes": 16384
+          },
+          "actor": "RuntimeRelay"
+        },
+        {
+          "max": {
+            "storedBytes": 16384
+          },
+          "actor": "RuntimeAdmissions"
+        }
+      ],
+      "attributionComplete": true,
+      "unknownDimensionRows": 0,
+      "missingExpectedResources": 0,
+      "collectorReportedBillingTotalComplete": true
+    },
+    "d1AnalyticsAdaptiveGroups": {
+      "status": "observed",
+      "rows": [
+        {
+          "sum": {
+            "queryBatchResponseBytes": 50138,
+            "readQueries": 109,
+            "rowsRead": 116,
+            "rowsWritten": 27,
+            "writeQueries": 13
+          },
+          "avg": {
+            "sampleInterval": 1
+          }
+        }
+      ],
+      "collectorReportedBillingTotalComplete": true
+    },
+    "d1QueriesAdaptiveGroups": {
+      "status": "observed",
+      "rows": [
+        {
+          "sum": {
+            "queryDurationMs": 19.0999,
+            "rowsRead": 119,
+            "rowsReturned": 116,
+            "rowsWritten": 25
+          },
+          "avg": {
+            "sampleInterval": 4.8076923076923075
+          },
+          "quantiles": {
+            "queryDurationMsP50": 0.13,
+            "queryDurationMsP99": 0.7
+          }
+        }
+      ],
+      "collectorReportedBillingTotalComplete": false
+    },
+    "d1StorageAdaptiveGroups": {
+      "status": "observed",
+      "rows": [
+        {
+          "max": {
+            "databaseSizeBytes": 36864
+          }
+        }
+      ],
+      "collectorReportedBillingTotalComplete": true
+    },
+    "kvOperationsAdaptiveGroups": {
+      "status": "unknown",
+      "rows": [],
+      "attributionComplete": false,
+      "unknownDimensionRows": 0,
+      "missingExpectedResources": 1,
+      "collectorReportedBillingTotalComplete": false
+    },
+    "kvStorageAdaptiveGroups": {
+      "status": "observed",
+      "rows": [
+        {
+          "max": {
+            "byteCount": 11920,
+            "keyCount": 12
+          }
+        }
+      ],
+      "attributionComplete": true,
+      "unknownDimensionRows": 0,
+      "missingExpectedResources": 0,
+      "collectorReportedBillingTotalComplete": true
+    }
+  },
+  "idleDurationEvidence": {
+    "dataset": "durableObjectsPeriodicGroups",
+    "units": "GB-s",
+    "actorMetadataComplete": true,
+    "requiredActors": [
+      "RuntimeRelay",
+      "FasMcpAgent"
+    ],
+    "idlePhases": [
+      "connected_idle",
+      "while_open_idle"
+    ],
+    "controlPhases": [
+      "active",
+      "slow_mutation"
+    ],
+    "phases": [
+      {
+        "name": "connected_idle",
+        "complete": false,
+        "missingActors": [
+          "RuntimeRelay",
+          "FasMcpAgent"
+        ]
+      },
+      {
+        "name": "while_open_idle",
+        "complete": false,
+        "missingActors": [
+          "RuntimeRelay",
+          "FasMcpAgent"
+        ]
+      },
+      {
+        "name": "active",
+        "complete": false,
+        "missingActors": [
+          "FasMcpAgent"
+        ]
+      },
+      {
+        "name": "slow_mutation",
+        "complete": false,
+        "missingActors": [
+          "RuntimeRelay",
+          "FasMcpAgent"
+        ]
+      }
+    ],
+    "unknownPhases": [
+      "connected_idle",
+      "while_open_idle",
+      "active",
+      "slow_mutation"
+    ],
+    "complete": false,
+    "caveat": "Requires numeric provider duration observations for both the relay and MCP actors in every idle and active/slow control window. Admission-counter samples cannot establish socket idle cost. Missing actors are unknown, not zero. Period boundaries, sampling and ingestion still require review; numeric samples alone do not prove a zero-cost idle interval."
+  },
+  "unknownMeasurementsCount": 38,
+  "errorDatasets": [
+    "kvOperationsAdaptiveGroups"
+  ],
+  "functionalPhases": [
+    {
+      "name": "active",
+      "start": "2026-12-12T00:08:41.400Z",
+      "end": "2026-12-12T00:08:42.921Z",
+      "wallMs": 1521
+    },
+    {
+      "name": "concurrent_account_calls",
+      "start": "2026-12-12T00:08:43.902Z",
+      "end": "2026-12-12T00:08:44.430Z",
+      "wallMs": 528
+    },
+    {
+      "name": "suspended_phone",
+      "start": "2026-12-12T00:08:44.431Z",
+      "end": "2026-12-12T00:08:55.819Z",
+      "wallMs": 11388
+    },
+    {
+      "name": "transport_disconnect",
+      "start": "2026-12-12T00:08:55.819Z",
+      "end": "2026-12-12T00:08:58.262Z",
+      "wallMs": 2443
+    },
+    {
+      "name": "connected_idle",
+      "start": "2026-12-12T00:08:58.262Z",
+      "end": "2026-12-12T00:10:03.262Z",
+      "wallMs": 65000
+    },
+    {
+      "name": "slow_mutation",
+      "start": "2026-12-12T00:10:04.035Z",
+      "end": "2026-12-12T00:10:14.249Z",
+      "wallMs": 10214
+    },
+    {
+      "name": "while_open_idle",
+      "start": "2026-12-12T00:10:19.755Z",
+      "end": "2026-12-12T00:12:24.755Z",
+      "wallMs": 125000
+    },
+    {
+      "name": "activation_burst",
+      "start": "2026-12-12T00:12:26.118Z",
+      "end": "2026-12-12T00:12:28.181Z",
+      "wallMs": 2063
+    }
+  ],
+  "functionalFinishedAt": "2026-12-12T00:12:28.181Z",
+  "functionalLimitations": [
+    "Chromium DevTools debugger suspension tests paused JavaScript, not physical iOS background suspension.",
+    "True slow-consumer streaming backpressure remains unverified: a bounded 12 KiB result can be buffered without blocking the server. No inference is made from simply leaving a fetch body unread."
+  ],
+  "retainedForMeasurement": {
+    "minutes": 70,
+    "clientsClosedAt": "2026-12-12T00:12:28.244Z",
+    "until": "2026-12-12T01:22:28.244Z"
+  },
+  "caveats": [
+    "Adaptive analytics may be sampled and delayed. Empty results mean unavailable evidence, not measured zero usage.",
+    "Datasets can overlap. Do not add Workers, Durable Object, D1 or KV request totals together as a single billing meter.",
+    "Per-phase windows do not imply event timestamps have finer resolution than the provider documents.",
+    "Shared usage is telemetry, not remaining invoice allowance. No headroom is assumed when shared-account queries fail.",
+    "New or deleted script names may be reported as __unknown__. Durable Object attribution prefers recorded immutable namespace IDs over script names.",
+    "A datetime filter selects provider event/period timestamps. Periodic duration and storage samples may span phase boundaries; short windows alone cannot prove per-second idle cost.",
+    "The 70-minute retention period kept closed disposable resources for hourly storage telemetry; it is not a 70-minute connected-idle measurement.",
+    "No full monthly runtime cost or per-user average is accepted from this sampled canary.",
+    "Resource identities, credentials and application content are omitted.",
+    "The later Actions snapshot observes one OAuth KV read; missing action categories are not evidence of zero writes, deletes or lists."
+  ],
+  "canaryRun": 48903191144,
+  "measurementMode": "Owner-approved read-only provider telemetry; no deployment, model call, app operation or activation repeated during collection.",
+  "cleanup": {
+    "workflowRun": 48903191144,
+    "jobId": 150430952661,
+    "jobUrl": "https://github.com/freeappstore-online/platform/actions/runs/48903191144/job/150430952661",
+    "status": "verified",
+    "jobConclusion": "success",
+    "verifiedAt": "2026-12-12T01:23:17.7713523Z",
+    "jobCompletedAt": "2026-12-12T01:23:20Z",
+    "scope": "Only this exact disposable canary workflow run, including its attempts.",
+    "verification": "Cleanup confirmed no remaining canary Workers, database or KV namespace; the cleanup script also asserts no matching Durable Object namespace remains.",
+    "rawCleanupLogSha256": "e7916b682827283c88426f6d4ca0f6e32396cfb0abe26a709d5d16a119ecd6bb"
+  },
+  "actionsMeasurement": {
+    "workflowRun": 48903191144,
+    "collectorSource": "6a992a3f5e39b832a45eeecf19446d291bb29627",
+    "collectedAt": "2026-12-12T01:22:28.289Z",
+    "completedAt": "2026-12-12T01:23:05Z",
+    "rawEvidenceSha256": "fc8ef332b930f01aeecbf6f378805c997b233a25a140bb86a4e2ff696c278fcb",
+    "measurementStepConclusion": "failure",
+    "reason": "The measurement completeness gate remained false; the artifact was retained.",
+    "billingTotalsComplete": false,
+    "idleDurationEvidenceComplete": false,
+    "oauthKvOperations": {
+      "status": "observed",
+      "rows": [
+        {
+          "sum": {
+            "objectBytes": 1081,
+            "requests": 1
+          },
+          "avg": {
+            "sampleInterval": 1
+          },
+          "operation": "read"
+        }
+      ],
+      "attributionComplete": true,
+      "unknownDimensionRows": 0,
+      "missingExpectedResources": 0,
+      "collectorReportedBillingTotalComplete": true,
+      "allOperationCategoriesObserved": false
+    },
+    "otherMeterObservations": "Unchanged apart from insignificant floating-point serialization differences.",
+    "billingSubscription": {
+      "status": "unknown",
+      "reason": "Actions credential receives HTTP 403 from subscriptions; separate owner-approved read-only snapshot above observed the period."
+    }
+  },
+  "meterFlagMeaning": "collectorReportedBillingTotalComplete reproduces the collector numeric-dataset coverage flag, not invoice completeness or proof that every operation category was observed. Global billingTotalsComplete and featureCostAccepted remain false; absent samples are unknown."
+}
