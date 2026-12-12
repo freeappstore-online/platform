@@ -52,8 +52,8 @@ import { secretsRoutes } from './routes/secrets.js';
 import { pruneSpeechRenditions, sharedSpeechRoutes } from './routes/shared-speech.js';
 import { translationRoutes } from './routes/translations.js';
 import { uptimeRoutes } from './routes/uptime.js';
-import { votesRoutes } from './routes/votes.js';
 import { voiceRoutes } from './routes/voice.js';
+import { votesRoutes } from './routes/votes.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import type { Env } from './types.js';
 
