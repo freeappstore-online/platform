@@ -36,6 +36,22 @@ const pendingOf = (sessionId: string) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Observes the scripted provider rather than assuming the first SSE event is model progress. */
+async function waitForHeldModel(script: string) {
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    const response = await fetch(`https://control.test/held?script=${encodeURIComponent(script)}`);
+    if (((await response.json()) as { held: number }).held === 1) return;
+    await sleep(20);
+  }
+  throw new Error(`The alarm did not reach its held model request: ${script}`);
+}
+
+async function releaseHeldModel(script: string) {
+  const response = await fetch(`https://control.test/release?script=${encodeURIComponent(script)}`);
+  return ((await response.json()) as { released: number }).released;
+}
+
 /** Read the turn and alarm state from the object's own storage. */
 const doState = (sessionId: string) =>
   runInDurableObject(stubFor(sessionId), async (_i, state) => ({
@@ -166,52 +182,51 @@ describe("alarm loop on a real Durable Object (#41)", () => {
   });
 
   it("marks a turn stalled when its step was lost mid-flight, instead of hanging forever", async () => {
-    await startTurnAndLeave("alarm-stalled", "hold this build");
-    // A step is now in flight, blocked on the model. Age its heartbeat past the
-    // stall budget, and schedule the next alarm the way a runtime retry would.
-    await runInDurableObject(stubFor("alarm-stalled"), async (_i, state) => {
-      const pending = (await state.storage.get<NonNullable<Pending>>("pendingTurn"))!;
-      pending.heartbeat = Date.now() - 60 * 60 * 1000;
-      await state.storage.put("pendingTurn", pending);
-      await state.storage.setAlarm(Date.now() + 60_000);
-    });
-    // The isolate running that step is lost.
-    await evictDurableObject(stubFor("alarm-stalled"));
-    await fetch("https://control.test/release");
+    const script = "hold stalled build";
+    try {
+      await startTurnAndLeave("alarm-stalled", script);
+      await waitForHeldModel(script);
+      // A model request is observably in flight. Age its heartbeat and schedule
+      // the retry before losing the isolate, rather than racing the first alarm.
+      await runInDurableObject(stubFor("alarm-stalled"), async (_i, state) => {
+        const pending = (await state.storage.get<NonNullable<Pending>>("pendingTurn"))!;
+        pending.heartbeat = Date.now() - 60 * 60 * 1000;
+        await state.storage.put("pendingTurn", pending);
+        await state.storage.setAlarm(Date.now() + 60_000);
+      });
+      await evictDurableObject(stubFor("alarm-stalled"));
+      await releaseHeldModel(script);
+      await runDurableObjectAlarm(stubFor("alarm-stalled"));
 
-    await runDurableObjectAlarm(stubFor("alarm-stalled"));
-
-    expect(await pendingOf("alarm-stalled")).toBeUndefined();
-    const errors = JSON.parse((await sessionRow("alarm-stalled"))!.errors ?? "[]") as Array<{ source: string; message: string }>;
-    expect(errors.at(-1)).toMatchObject({ source: "alarm" });
-    expect(errors.at(-1)?.message).toMatch(/stalled/i);
-    expect((await history("alarm-stalled")).messages.at(-1)?.content).toMatch(/^Error: Build stalled/);
+      expect(await pendingOf("alarm-stalled")).toBeUndefined();
+      const errors = JSON.parse((await sessionRow("alarm-stalled"))!.errors ?? "[]") as Array<{ source: string; message: string }>;
+      expect(errors.at(-1)).toMatchObject({ source: "alarm" });
+      expect(errors.at(-1)?.message).toMatch(/stalled/i);
+      expect((await history("alarm-stalled")).messages.at(-1)?.content).toMatch(/^Error: Build stalled/);
+    } finally {
+      await releaseHeldModel(script);
+    }
   });
 
   it("refuses a second turn while one is in flight, with Retry-After", async () => {
-    await startTurnAndLeave("alarm-busy", "hold this build");
-
-    const second = await exports.default.fetch(
-      new Request("https://agent.freeappstore.online/session/alarm-busy/chat", {
-        method: "POST",
-        headers: { ...ALICE, "Content-Type": "application/json" },
-        body: JSON.stringify({ message: "again", aiConfig: { provider: "anthropic", model: "claude-sonnet-4-6", apiKey: "sk-test" } }),
-      }),
-    );
-
-    expect(second.status).toBe(409);
-    expect(second.headers.get("Retry-After")).toBeTruthy();
-    // The alarm may not have reached the scripted model yet. Releasing once
-    // can release zero requests and leave the subsequent model call hung.
-    const deadline = Date.now() + 2000;
-    let released = 0;
-    while (!released && Date.now() < deadline) {
-      const response = await fetch("https://control.test/release");
-      released = ((await response.json()) as { released: number }).released;
-      if (!released) await sleep(20);
+    const script = "hold busy build";
+    try {
+      await startTurnAndLeave("alarm-busy", script);
+      await waitForHeldModel(script);
+      const second = await exports.default.fetch(
+        new Request("https://agent.freeappstore.online/session/alarm-busy/chat", {
+          method: "POST",
+          headers: { ...ALICE, "Content-Type": "application/json" },
+          body: JSON.stringify({ message: "again", aiConfig: { provider: "anthropic", model: "claude-sonnet-4-6", apiKey: "sk-test" } }),
+        }),
+      );
+      expect(second.status).toBe(409);
+      expect(second.headers.get("Retry-After")).toBeTruthy();
+      expect(await releaseHeldModel(script), "only this test's model request is released").toBe(1);
+      await waitForTurnEnd("alarm-busy");
+    } finally {
+      await releaseHeldModel(script);
     }
-    expect(released, "the alarm must reach and release the held model request").toBe(1);
-    await waitForTurnEnd("alarm-busy");
   });
 });
 

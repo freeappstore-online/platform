@@ -97,7 +97,7 @@ function anthropicSSE(blocks: Array<{ type: "text"; text: string } | { type: "to
  *   "hold ..."       → the first call doesn't answer until the test fetches
  *                      https://control.test/release, so a step is reliably in flight
  */
-const held: Array<() => void> = [];
+const held: Array<{ script: string; release: () => void }> = [];
 async function anthropic(req: Request): Promise<Response> {
   if (req.headers.get("x-api-key") !== "sk-test") return Response.json({ type: "error", error: { type: "authentication_error" } }, { status: 401 });
   const body = (await req.json()) as { messages: Array<{ role: string; content: unknown }> };
@@ -111,7 +111,7 @@ async function anthropic(req: Request): Promise<Response> {
   if (script.includes("truncated")) return new Response('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Now let me build"}}\n\n');
   if (script.includes("overloaded")) return Response.json({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, { status: 529 });
   const sawToolResult = JSON.stringify(body.messages.slice((latest?.i ?? -1) + 1)).includes("tool_result");
-  if (script.includes("hold") && !sawToolResult) await new Promise<void>((release) => held.push(release));
+  if (script.includes("hold") && !sawToolResult) await new Promise<void>((release) => held.push({ script, release }));
   if (script.includes("repair")) {
     const transcript = JSON.stringify(body.messages.slice((latest?.i ?? -1) + 1));
     if (!sawToolResult) return anthropicSSE([
@@ -155,10 +155,15 @@ async function anthropic(req: Request): Promise<Response> {
 async function internet(req: Request): Promise<Response> {
   const url = new URL(req.url);
   if (url.hostname === "api.anthropic.com" && url.pathname === "/v1/messages") return anthropic(req);
-  if (url.hostname === "control.test" && url.pathname === "/release") {
-    const n = held.length;
-    for (const release of held.splice(0)) release();
-    return Response.json({ released: n });
+  if (url.hostname === "control.test" && ["/held", "/release"].includes(url.pathname)) {
+    const script = url.searchParams.get("script");
+    const matches = held.filter((entry) => !script || entry.script.includes(script));
+    if (url.pathname === "/held") return Response.json({ held: matches.length });
+    for (const entry of matches) {
+      held.splice(held.indexOf(entry), 1);
+      entry.release();
+    }
+    return Response.json({ released: matches.length });
   }
   if (url.hostname === "api.github.com") {
     const pushed = await githubPush(req, url);
