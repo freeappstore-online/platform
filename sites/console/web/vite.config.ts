@@ -36,8 +36,8 @@ export default defineConfig({
         // Brand URLs carry a kit version; use their current precached bytes offline.
         ignoreURLParametersMatching: [/^v$/, /^utm_/, /^fbclid$/],
         globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2,wasm,json}'],
-        // The Generate page's model worker and its runtime (#795) are downloaded only by creators who generate.
-        globIgnores: ['assets/model.worker-*', 'assets/ort-wasm-*'],
+        // Local speech workers and ONNX are loaded only after an explicit download choice (#795, #998).
+        globIgnores: ['assets/model.worker-*', 'assets/kokoro.worker-*', 'assets/ort-wasm-*'],
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         runtimeCaching: [
           { urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i, handler: 'CacheFirst',

@@ -1,4 +1,4 @@
-export type SpeechMode = "browser" | "api";
+export type SpeechMode = "browser" | "api" | "kokoro";
 export const API_VOICES = ["marin", "cedar", "coral", "alloy", "ash", "ballad", "echo", "sage", "shimmer", "verse"] as const;
 export type ApiVoice = (typeof API_VOICES)[number];
 export const DEFAULT_API_VOICE: ApiVoice = "marin";
@@ -14,11 +14,11 @@ export function stripForSpeech(md: string): string {
 }
 
 /** Start with a short segment, then bounded sentence/word chunks. */
-export function speechChunks(text: string): string[] {
+export function speechChunks(text: string, maximum = 1000): string[] {
   const chunks: string[] = [];
   let remaining = text;
   while (remaining) {
-    const limit = chunks.length === 0 ? 220 : 1000;
+    const limit = chunks.length === 0 ? Math.min(220, maximum) : maximum;
     let end = Math.min(limit, remaining.length);
     if (end < remaining.length) {
       const candidate = remaining.slice(0, end);

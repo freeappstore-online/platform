@@ -14,6 +14,8 @@ const settings: StudioSettings = {
   keyReady: false, keyStatus: { color: "var(--warning)", label: "No key — add one" },
   voice: {
     enabled: false, supported: true, browserSupported: true, apiSupported: true,
+    kokoroSupported: true, kokoroGpuSupported: true, kokoro: { status: "idle", device: null, progress: null, voices: [] }, kokoroDevice: "webgpu", kokoroVoice: "af_heart", kokoroFirstAudioMs: null,
+    loadKokoro: async () => {}, setKokoroDevice: () => {}, setKokoroVoice: () => {},
     mode: "browser", apiVoice: "marin", speakingId: null, loading: false, error: null,
     autoSpeak: false, voices: [], voiceURI: null,
     setMode: noop, setApiVoice: noop, setEnabled: noop, setAutoSpeak: noop, setVoiceURI: noop, speak: noop, cancel: noop,

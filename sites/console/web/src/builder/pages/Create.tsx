@@ -73,7 +73,7 @@ export function Create() {
   // on, read the latest assistant message aloud.
   useEffect(() => {
     const previous = wasStreamingRef.current;
-    if (previous.account === (user?.id ?? null) && previous.project === agent.currentProjectId && previous.streaming && !agent.isStreaming && speech.enabled && speech.autoSpeak) {
+    if (previous.account === (user?.id ?? null) && previous.project === agent.currentProjectId && previous.streaming && !agent.isStreaming && speech.enabled && speech.autoSpeak && speech.supported) {
       const msgs = agent.messages;
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i].role === "assistant" && msgs[i].content.trim()) {
@@ -246,12 +246,12 @@ export function Create() {
       {/* Mobile settings (shared panel) */}
       <div className="md:hidden shrink-0">{settingsOpen && <SettingsPanel {...settings} />}</div>
 
-      {!settingsOpen && (speech.error || speech.speakingId) && (
+      {!settingsOpen && (speech.error || speech.speakingId || speech.kokoro.status === "loading") && (
         <div className="flex shrink-0 items-center gap-2 border-b border-line bg-panel px-3 py-2 text-xs">
           <p role={speech.error ? "alert" : "status"} className={`m-0 flex-1 ${speech.error ? "text-danger" : "text-muted"}`}>
-            {speech.error || (speech.loading ? "Preparing voice…" : "Reading message…")}
+            {speech.error || (speech.kokoro.status === "loading" ? `Loading local voice…${speech.kokoro.progress === null ? "" : ` ${Math.round(speech.kokoro.progress * 100)}%`}` : speech.loading ? "Preparing voice…" : "Reading message…")}
           </p>
-          {speech.speakingId && <button type="button" onClick={speech.cancel} className="min-h-9 rounded-control-sm border border-line bg-paper px-2 text-ink cursor-pointer">Stop voice</button>}
+          {(speech.speakingId || speech.kokoro.status === "loading") && <button type="button" onClick={speech.cancel} className="min-h-9 rounded-control-sm border border-line bg-paper px-2 text-ink cursor-pointer">Stop voice</button>}
         </div>
       )}
 

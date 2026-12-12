@@ -73,6 +73,21 @@ jobs:
           test -d ./web/dist || { echo "::error::No build output at web/dist"; exit 1; }
           test -n "$(ls -A ./web/dist)" || { echo "::error::web/dist is empty"; exit 1; }
 
+      - name: Verify local voice stays out of automatic downloads
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, readdirSync } from 'node:fs';
+          const assets = readdirSync('web/dist/assets');
+          const worker = assets.find(name => /^kokoro\.worker-.*\.js$/.test(name));
+          if (!worker) throw new Error('Missing built Kokoro voice worker');
+          const runtime = assets.filter(name => name.startsWith('ort-wasm-'));
+          if (!runtime.some(name => name.endsWith('.wasm'))) throw new Error('Missing local ONNX WASM asset');
+          const serviceWorker = readFileSync('web/dist/sw.js', 'utf8');
+          for (const file of [worker, ...runtime]) {
+            if (serviceWorker.includes(file)) throw new Error('Voice model runtime must not be precached: ' + file);
+          }
+          JS
+
       # Exercise the shipped browser compiler against both actual canonical
       # starters, with the host Worker's real preview CSP. No fake SDK/runtime.
       - name: Install browser verification tools
@@ -113,6 +128,15 @@ jobs:
           path: packages/e2e/test-results/**/restored-prompt-search-history.png
           if-no-files-found: ignore
           retention-days: 1
+
+      - name: Retain local voice browser checks
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kokoro-browser-checks
+          path: packages/e2e/test-results/**/kokoro-*
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -6,6 +6,18 @@ import { useSpeech, type SpeechState } from "./useSpeech";
 import { VoiceSettings } from "../components/VoiceSettings";
 import { MemoryRouter } from "react-router-dom";
 import { speechChunks, stripForSpeech } from "../lib/speech-options";
+import type { KokoroState } from "../lib/kokoro-client";
+const localFactory = vi.hoisted(() => ({ create: vi.fn() }));
+vi.mock("../lib/kokoro-client", () => ({ createKokoroClient: localFactory.create }));
+let localState: KokoroState;
+let localBusy = false;
+let localChanged: ((state: KokoroState) => void) | undefined;
+const emitLocal = (state: KokoroState) => { localState = state; localChanged?.(state); };
+const localVoices = [{ id: "af_heart", name: "Heart", language: "American English" }, { id: "bf_emma", name: "Emma", language: "British English" }];
+const localLoad = vi.fn();
+const localSynthesize = vi.fn();
+const localCancel = vi.fn();
+const localDispose = vi.fn();
 
 class Utterance {
   text: string;
@@ -35,6 +47,7 @@ class AudioOutput {
   suspend = vi.fn(async () => { this.state = "suspended"; });
   close = vi.fn(async () => { this.state = "closed"; });
   decodeAudioData = vi.fn(async (_bytes: ArrayBuffer) => ({ duration: 1 }));
+  createBuffer = vi.fn((_channels: number, _length: number, _rate: number) => ({ copyToChannel: vi.fn() }));
   createBufferSource = vi.fn(() => { const source = new Source(); this.sources.push(source); return source; });
   constructor() { AudioOutput.instances.push(this); }
 }
@@ -57,6 +70,21 @@ async function apiMode() { act(() => speech.setMode("api")); await flush(); }
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear(); session();
+  localState = { status: "idle", device: null, progress: null, voices: [] }; localBusy = false; localChanged = undefined;
+  localLoad.mockReset().mockImplementation(async (device) => {
+    localBusy = true; emitLocal({ status: "loading", device, progress: 0, voices: [] });
+    localBusy = false; emitLocal({ status: "ready", device, progress: 1, voices: localVoices });
+    return { device, voices: localVoices };
+  });
+  localSynthesize.mockReset().mockImplementation(async () => ({ audio: new Float32Array([0.1, -0.1]), sampleRate: 24000 }));
+  localCancel.mockReset().mockImplementation(() => { if (localBusy) { localBusy = false; emitLocal({ status: "idle", device: null, progress: null, voices: [] }); } });
+  localDispose.mockReset().mockImplementation(() => { localBusy = false; emitLocal({ status: "idle", device: null, progress: null, voices: [] }); });
+  localFactory.create.mockReset().mockImplementation(({ onState }) => {
+    localChanged = onState;
+    return { get state() { return localState; }, get ready() { return localState.status === "ready"; }, get busy() { return localBusy; }, load: localLoad, synthesize: localSynthesize, cancel: localCancel, dispose: localDispose };
+  });
+  vi.stubGlobal("Worker", class {});
+  Object.defineProperty(navigator, "gpu", { configurable: true, value: {} });
   AudioOutput.instances = [];
   AudioOutput.blockResume = false;
   Object.defineProperty(window, "AudioContext", { configurable: true, value: AudioOutput });
@@ -230,6 +258,120 @@ describe("selectable VibeCode speech", () => {
     expect(fetch).toHaveBeenCalledOnce();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("OpenAI API key");
     expect(container.querySelector('a[href="/profile"]')).not.toBeNull();
+  });
+});
+
+describe("opt-in local Kokoro speech", () => {
+  async function localMode() { act(() => speech.setMode("kokoro")); await flush(); }
+  async function readyLocal() { await localMode(); await act(async () => { await speech.loadKokoro(); }); }
+  it("restores local preferences without downloading and requires explicit loading", async () => {
+    localStorage.setItem("fas_voice_mode:two", "kokoro");
+    localStorage.setItem("fas_kokoro_device:two", "wasm");
+    localStorage.setItem("fas_kokoro_voice:two", "bf_emma");
+    await act(async () => root.render(<Hook account="two" controls />));
+    expect(speech.mode).toBe("kokoro"); expect(speech.kokoroDevice).toBe("wasm"); expect(speech.kokoroVoice).toBe("bf_emma");
+    act(() => { speech.setEnabled(true); speech.setAutoSpeak(true); }); await flush();
+    expect(localFactory.create).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+    expect(speech.supported).toBe(false);
+    act(() => speech.speak("not-ready", "Must not download implicitly.")); await flush();
+    expect(localFactory.create).not.toHaveBeenCalled(); expect(speech.error).toContain("Load the local voice model");
+    await act(async () => { await speech.loadKokoro(); });
+    expect(localLoad).toHaveBeenCalledWith("wasm"); expect(speech.supported).toBe(true);
+    expect(speech.kokoroVoice).toBe("bf_emma"); expect(fetch).not.toHaveBeenCalled();
+  });
+  it("shows explicit download progress and stops loading without a late error", async () => {
+    let loaded!: (value: { device: string; voices: typeof localVoices }) => void;
+    localLoad.mockImplementation((device) => {
+      localBusy = true; emitLocal({ status: "loading", device, progress: 0.4, voices: [] });
+      return new Promise((resolve) => { loaded = resolve; });
+    });
+    await act(async () => root.render(<Hook controls />)); await localMode();
+    let pending!: Promise<void>;
+    act(() => { pending = speech.loadKokoro(); }); await flush();
+    expect(container.querySelector('progress')?.value).toBe(0.4);
+    const stop = [...container.querySelectorAll("button")].find((button) => button.textContent === "Stop voice")!;
+    expect(stop.disabled).toBe(false); act(() => stop.click()); await flush();
+    expect(speech.kokoro.status).toBe("idle"); expect(speech.error).toBeNull();
+    loaded({ device: "webgpu", voices: localVoices }); await act(async () => { await pending; });
+    expect(speech.kokoro.status).toBe("idle"); expect(speech.error).toBeNull();
+  });
+  it("plays bounded PCM chunks locally, exposes first-audio time and keeps the loaded model warm", async () => {
+    await readyLocal();
+    const beforeDispose = localDispose.mock.calls.length;
+    const text = "A clear sentence with words. ".repeat(26).trim();
+    act(() => speech.speak("local", text)); await flush();
+    expect(localSynthesize).toHaveBeenCalledTimes(2); // One next chunk is prepared during playback.
+    expect(localSynthesize.mock.calls[0][0].length).toBeLessThanOrEqual(220);
+    const output = AudioOutput.instances[0];
+    expect(output.createBuffer).toHaveBeenCalledWith(1, 2, 24000);
+    expect(output.sources[0].start).toHaveBeenCalledOnce();
+    expect(speech.kokoroFirstAudioMs).toBeGreaterThanOrEqual(0);
+    let played = 0;
+    while (speech.speakingId) {
+      const source = output.sources[played++];
+      act(() => source.onended?.()); await flush();
+    }
+    expect(localSynthesize.mock.calls.every(([chunk]) => chunk.length <= 300)).toBe(true);
+    expect(localSynthesize.mock.calls.map(([chunk]) => chunk).join(" ")).toBe(text);
+    expect(localLoad).toHaveBeenCalledOnce(); expect(localDispose).toHaveBeenCalledTimes(beforeDispose);
+    expect(speech.kokoro.status).toBe("ready"); expect(fetch).not.toHaveBeenCalled();
+  });
+  it("prepares only the next local chunk during playback and cannot play it after Stop", async () => {
+    await readyLocal();
+    let generated!: (value: { audio: Float32Array; sampleRate: number }) => void;
+    localSynthesize.mockImplementationOnce(async () => ({ audio: new Float32Array([0.2]), sampleRate: 24000 }))
+      .mockImplementation(() => { localBusy = true; return new Promise((resolve) => { generated = resolve; }); });
+    act(() => speech.speak("prefetch", "A sentence for local narration. ".repeat(15))); await flush();
+    const output = AudioOutput.instances[0];
+    expect(output.sources).toHaveLength(1); expect(output.sources[0].start).toHaveBeenCalledOnce();
+    expect(localSynthesize).toHaveBeenCalledTimes(2);
+    act(() => speech.cancel()); await flush();
+    expect(output.sources[0].stop).toHaveBeenCalledOnce(); expect(localBusy).toBe(false);
+    generated({ audio: new Float32Array([0.1]), sampleRate: 24000 }); await flush();
+    expect(output.sources).toHaveLength(1); expect(localSynthesize).toHaveBeenCalledTimes(2);
+    expect(speech.speakingId).toBeNull(); expect(fetch).not.toHaveBeenCalled();
+  });
+  it("handles prefetched synthesis failure after the current audio finishes", async () => {
+    await readyLocal();
+    localSynthesize.mockImplementationOnce(async () => ({ audio: new Float32Array([0.2]), sampleRate: 24000 }))
+      .mockImplementation(async () => { throw new Error("failed local inference"); });
+    act(() => speech.speak("prefetch-failed", "A sentence for local narration. ".repeat(15))); await flush();
+    expect(speech.error).toBeNull();
+    const output = AudioOutput.instances[0]; act(() => output.sources[0].onended?.()); await flush();
+    expect(speech.error).toContain("Voice playback failed"); expect(speech.speakingId).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each(["stop", "mode", "project", "account"])("ignores late local PCM after %s", async (change) => {
+    await readyLocal();
+    let generated!: (value: { audio: Float32Array; sampleRate: number }) => void;
+    localSynthesize.mockImplementation(() => { localBusy = true; return new Promise((resolve) => { generated = resolve; }); });
+    act(() => speech.speak("stale", "Do not play late.")); await flush();
+    if (change === "stop") act(() => speech.cancel());
+    else if (change === "mode") act(() => speech.setMode("browser"));
+    else if (change === "project") await act(async () => root.render(<Hook project="elsewhere" />));
+    else { session("token-two", "two"); await act(async () => root.render(<Hook account="two" />)); }
+    generated({ audio: new Float32Array([0.2]), sampleRate: 24000 }); await flush();
+    expect(AudioOutput.instances[0].sources).toHaveLength(0);
+    expect(speech.speakingId).toBeNull(); expect(fetch).not.toHaveBeenCalled();
+    expect(localCancel).toHaveBeenCalled();
+    if (change === "account" || change === "mode") expect(localDispose).toHaveBeenCalled();
+  });
+  it("checks local audio readiness before starting inference", async () => {
+    await readyLocal(); vi.useFakeTimers(); AudioOutput.blockResume = true;
+    act(() => speech.speak("blocked-local", "Do not use local compute yet."));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(localSynthesize).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+    expect(speech.error).toContain("Tap Preview voice"); expect(speech.kokoro.status).toBe("ready");
+  });
+  it("changes device explicitly, preserves voice preference and offers recoverable errors without API fallback", async () => {
+    await readyLocal(); act(() => speech.setKokoroVoice("bf_emma")); await flush();
+    expect(localStorage.getItem("fas_kokoro_voice:one")).toBe("bf_emma");
+    act(() => speech.setKokoroDevice("wasm")); await flush();
+    expect(speech.kokoro.status).toBe("idle"); expect(localLoad).toHaveBeenCalledOnce();
+    expect(localStorage.getItem("fas_kokoro_device:one")).toBe("wasm");
+    localLoad.mockImplementation(async () => { emitLocal({ status: "error", device: "wasm", progress: null, voices: [] }); throw new Error("runtime failure"); });
+    await act(async () => { await speech.loadKokoro(); });
+    expect(speech.error).toContain("could not load"); expect(fetch).not.toHaveBeenCalled(); expect(native.speak).not.toHaveBeenCalled();
   });
 });
 
