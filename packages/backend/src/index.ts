@@ -53,6 +53,7 @@ import { pruneSpeechRenditions, sharedSpeechRoutes } from './routes/shared-speec
 import { translationRoutes } from './routes/translations.js';
 import { uptimeRoutes } from './routes/uptime.js';
 import { votesRoutes } from './routes/votes.js';
+import { voiceRoutes } from './routes/voice.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import type { Env } from './types.js';
 
@@ -172,6 +173,7 @@ v1.route('/', deployRoutes);
 v1.route('/', fleetAuditRoutes);
 v1.route('/', qualityRoutes);
 v1.route('/', votesRoutes);
+v1.route('/', voiceRoutes);
 v1.route('/', ideaBuildersRoutes);
 v1.route('/', pushRoutes);
 v1.route('/', photoRoutes);

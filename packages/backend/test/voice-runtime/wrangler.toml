@@ -1,0 +1,4 @@
+name = "fas-voice-runtime-test"
+main = "entry.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat", "enable_request_signal"]

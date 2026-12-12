@@ -1,7 +1,9 @@
 name = "freeappstore-api"
 main = "src/index.ts"
 compatibility_date = "2026-01-01"
-compatibility_flags = ["nodejs_compat"]
+# This compatibility date predates incoming disconnect signals being default.
+# Voice closes upstream work on client disconnect: https://developers.cloudflare.com/workers/configuration/compatibility-flags/#enable-requestsignal-for-incoming-requests
+compatibility_flags = ["nodejs_compat", "enable_request_signal"]
 # Serve only on the custom domain below. The key-resolve endpoints trust the
 # service-binding host, so no other public hostname may reach this Worker (#427).
 workers_dev = false
