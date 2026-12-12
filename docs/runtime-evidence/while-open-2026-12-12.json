@@ -345,64 +345,37 @@
     "dataset": "durableObjectsPeriodicGroups",
     "units": "GB-s",
     "actorMetadataComplete": true,
-    "requiredActors": [
-      "RuntimeRelay",
-      "FasMcpAgent"
-    ],
-    "idlePhases": [
-      "connected_idle",
-      "while_open_idle"
-    ],
-    "controlPhases": [
-      "active",
-      "slow_mutation"
-    ],
+    "requiredActors": ["RuntimeRelay", "FasMcpAgent"],
+    "idlePhases": ["connected_idle", "while_open_idle"],
+    "controlPhases": ["active", "slow_mutation"],
     "phases": [
       {
         "name": "connected_idle",
         "complete": false,
-        "missingActors": [
-          "RuntimeRelay",
-          "FasMcpAgent"
-        ]
+        "missingActors": ["RuntimeRelay", "FasMcpAgent"]
       },
       {
         "name": "while_open_idle",
         "complete": false,
-        "missingActors": [
-          "RuntimeRelay",
-          "FasMcpAgent"
-        ]
+        "missingActors": ["RuntimeRelay", "FasMcpAgent"]
       },
       {
         "name": "active",
         "complete": false,
-        "missingActors": [
-          "FasMcpAgent"
-        ]
+        "missingActors": ["FasMcpAgent"]
       },
       {
         "name": "slow_mutation",
         "complete": false,
-        "missingActors": [
-          "RuntimeRelay",
-          "FasMcpAgent"
-        ]
+        "missingActors": ["RuntimeRelay", "FasMcpAgent"]
       }
     ],
-    "unknownPhases": [
-      "connected_idle",
-      "while_open_idle",
-      "active",
-      "slow_mutation"
-    ],
+    "unknownPhases": ["connected_idle", "while_open_idle", "active", "slow_mutation"],
     "complete": false,
     "caveat": "Requires numeric provider duration observations for both the relay and MCP actors in every idle and active/slow control window. Admission-counter samples cannot establish socket idle cost. Missing actors are unknown, not zero. Period boundaries, sampling and ingestion still require review; numeric samples alone do not prove a zero-cost idle interval."
   },
   "unknownMeasurementsCount": 38,
-  "errorDatasets": [
-    "kvOperationsAdaptiveGroups"
-  ],
+  "errorDatasets": ["kvOperationsAdaptiveGroups"],
   "functionalPhases": [
     {
       "name": "active",
