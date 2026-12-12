@@ -191,7 +191,7 @@ export interface BacklogFilters {
   appId?: string;
   query?: string;
   size?: 'all' | 'short' | 'medium' | 'long';
-  sort?: 'oldest' | 'newest' | 'shortest' | 'longest';
+  sort?: 'next' | 'oldest' | 'newest' | 'shortest' | 'longest';
 }
 export async function fetchBacklog(
   token: string,
@@ -207,7 +207,7 @@ export async function fetchBacklog(
     (filters.query !== undefined &&
       (typeof filters.query !== 'string' || filters.query.length > 120)) ||
     !['all', 'short', 'medium', 'long'].includes(filters.size ?? 'all') ||
-    !['oldest', 'newest', 'shortest', 'longest'].includes(filters.sort ?? 'oldest')
+    !['next', 'oldest', 'newest', 'shortest', 'longest'].includes(filters.sort ?? 'next')
   )
     throw new Error('Invalid queue filters.');
   const appIds = [...new Set(selectedApps)].filter((id) => !filters.appId || id === filters.appId);
@@ -217,7 +217,7 @@ export async function fetchBacklog(
   for (const appId of appIds) params.append('appId', appId);
   params.set('q', filters.query?.trim() ?? '');
   params.set('size', filters.size ?? 'all');
-  params.set('sort', filters.sort ?? 'oldest');
+  params.set('sort', filters.sort ?? 'next');
   const response = await fetch(`${api}/generation/backlog?${params}`, {
     redirect: 'error',
     signal: AbortSignal.timeout(20_000),

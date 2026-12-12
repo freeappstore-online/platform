@@ -1361,7 +1361,7 @@ function GenerationBacklog({ state }: { state: DesktopContribute }) {
   const [appId, setAppId] = useState('');
   const [query, setQuery] = useState('');
   const [size, setSize] = useState<BacklogFilters['size']>('all');
-  const [sort, setSort] = useState<BacklogFilters['sort']>('oldest');
+  const [sort, setSort] = useState<BacklogFilters['sort']>('next');
   const selected = [...new Set(state.optedIn)].sort();
   const activeApp = selected.includes(appId) ? appId : '';
   useEffect(() => {
@@ -1407,7 +1407,7 @@ function GenerationBacklog({ state }: { state: DesktopContribute }) {
   }, [requestKey]);
   const current = result?.key === requestKey ? result : null;
   const loading = selected.length > 0 && !current;
-  const filtered = Boolean(activeApp || query.trim() || size !== 'all' || sort !== 'oldest');
+  const filtered = Boolean(activeApp || query.trim() || size !== 'all' || sort !== 'next');
   const selectStyle =
     'min-w-0 max-w-full rounded-control border border-line bg-panel px-3 py-2 text-sm text-ink';
   return (
@@ -1480,6 +1480,7 @@ function GenerationBacklog({ state }: { state: DesktopContribute }) {
                 value={sort}
                 onChange={(e) => setSort(e.target.value as BacklogFilters['sort'])}
               >
+                <option value="next">Next first</option>
                 <option value="oldest">Oldest first</option>
                 <option value="newest">Newest first</option>
                 <option value="shortest">Shortest first</option>
@@ -1495,7 +1496,7 @@ function GenerationBacklog({ state }: { state: DesktopContribute }) {
                 setAppId('');
                 setQuery('');
                 setSize('all');
-                setSort('oldest');
+                setSort('next');
               }}
             >
               Reset queue filters

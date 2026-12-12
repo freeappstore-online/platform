@@ -266,7 +266,7 @@ private struct GenerationBacklogView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Up next · awaiting generation").font(.headline)
-                Text("Up to 100 jobs available to your account, oldest first. Only enabled apps run; other devices may take these jobs, so the order can change.").font(.footnote).foregroundStyle(.secondary)
+                Text("Up to 100 jobs available to your account, next first. Only enabled apps run; other devices may take these jobs, so the order can change.").font(.footnote).foregroundStyle(.secondary)
                 Text("The text is written by each app's publisher. Report anything offensive or harmful: it goes to the publisher and to FreeAppStore's moderators (\(ContributeText.moderationEmail)), and this phone skips that job.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if let reported { Text(reported).font(.footnote).foregroundStyle(.green) }

@@ -76,6 +76,8 @@ describe('selected-app queue', () => {
     expect(url.searchParams.get('q')).toBe('hello & goodbye');
     expect(url.searchParams.get('size')).toBe('short');
     expect(url.searchParams.get('sort')).toBe('newest');
+    await fetchBacklog('ndev_x', {}, ['books']);
+    expect(new URL(String(fetch.mock.calls[1]![0])).searchParams.get('sort')).toBe('next');
     await expect(fetchBacklog('ndev_x', {}, ['books'], { query: 'x'.repeat(121) })).rejects.toThrow(
       'Invalid',
     );
