@@ -471,7 +471,7 @@ generationRoutes.post('/apps/:appId/generation/sets/:setId/jobs', async (c) => {
   if (!Array.isArray(jobs) || !jobs.length || jobs.length > GENERATION_LIMITS.jobsPerRequest)
     throw new HttpError(400, `send 1 to ${GENERATION_LIMITS.jobsPerRequest} jobs`);
   const keys = new Set<string>();
-  const wanted: { id: string; key: string; input: string }[] = [];
+  const wanted: { id: string; key: string; input: string; priority: number | null }[] = [];
   for (const j of jobs) {
     const text = j?.input?.text;
     if (
@@ -480,7 +480,9 @@ generationRoutes.post('/apps/:appId/generation/sets/:setId/jobs', async (c) => {
       keys.has(j.key) ||
       typeof text !== 'string' ||
       !text.trim() ||
-      text.length > GENERATION_LIMITS.textChars
+      text.length > GENERATION_LIMITS.textChars ||
+      (j.priority !== undefined &&
+        !(Number.isSafeInteger(j.priority) && j.priority >= 0 && j.priority <= 1000))
     ) {
       throw new HttpError(400, `invalid job ${JSON.stringify(j?.key ?? null)}`);
     }
@@ -489,14 +491,14 @@ generationRoutes.post('/apps/:appId/generation/sets/:setId/jobs', async (c) => {
     const id = await nativeHash(
       JSON.stringify([set.id, j.key, input, set.model, set.model_version, set.params]),
     );
-    wanted.push({ id, key: j.key, input });
+    wanted.push({ id, key: j.key, input, priority: j.priority ?? null });
   }
   const existing = () =>
     c.env.DB.prepare(
-      'SELECT id, key, status FROM generation_jobs WHERE set_id = ? AND key IN (SELECT value FROM json_each(?))',
+      'SELECT id, key, status, priority FROM generation_jobs WHERE set_id = ? AND key IN (SELECT value FROM json_each(?))',
     )
       .bind(set.id, JSON.stringify([...keys]))
-      .all<{ id: string; key: string; status: string }>();
+      .all<{ id: string; key: string; status: string; priority: number }>();
   const conflicts = (rows: { id: string; key: string }[]) =>
     rows.filter((r) => wanted.find((w) => w.key === r.key)?.id !== r.id).map((r) => r.key);
   let changed = conflicts((await existing()).results);
@@ -513,15 +515,23 @@ generationRoutes.post('/apps/:appId/generation/sets/:setId/jobs', async (c) => {
       chunks.at(-1)!.push(w);
     }
     const now = Date.now();
-    await c.env.DB.batch(
-      chunks.map((chunk) =>
+    const priorities = wanted.flatMap((w) => (w.priority === null ? [] : [[w.id, w.priority]]));
+    await c.env.DB.batch([
+      ...chunks.map((chunk) =>
         c.env.DB.prepare(
-          `INSERT INTO generation_jobs (id, set_id, app_id, key, input, status, created_at)
-           SELECT json_extract(value, '$.id'), ?, ?, json_extract(value, '$.key'), json_extract(value, '$.input'), 'open', ?
+          `INSERT INTO generation_jobs (id, set_id, app_id, key, input, status, created_at, priority)
+           SELECT json_extract(value, '$.id'), ?, ?, json_extract(value, '$.key'), json_extract(value, '$.input'), 'open', ?,
+             coalesce(json_extract(value, '$.priority'), 0)
            FROM json_each(?) WHERE true ON CONFLICT DO NOTHING`,
         ).bind(set.id, appId, now, JSON.stringify(chunk)),
       ),
-    );
+      // A job sent again takes the priority it is given, and changes in nothing else (#1000)
+      c.env.DB.prepare(
+        `UPDATE generation_jobs SET priority = p.priority
+         FROM (SELECT json_extract(value, '$[0]') AS id, json_extract(value, '$[1]') AS priority FROM json_each(?)) p
+         WHERE generation_jobs.id = p.id AND generation_jobs.priority <> p.priority`,
+      ).bind(JSON.stringify(priorities)),
+    ]);
   }
   const rows = (await existing()).results;
   // A concurrent request may have taken a key with another input.
@@ -529,11 +539,10 @@ generationRoutes.post('/apps/:appId/generation/sets/:setId/jobs', async (c) => {
   if (changed.length)
     return c.json({ error: 'a key already exists with a different input', keys: changed }, 409);
   return c.json({
-    jobs: wanted.map((w) => ({
-      id: w.id,
-      key: w.key,
-      status: rows.find((r) => r.key === w.key)!.status,
-    })),
+    jobs: wanted.map((w) => {
+      const { status, priority } = rows.find((r) => r.key === w.key)!;
+      return { id: w.id, key: w.key, status, priority };
+    }),
   });
 });
 
@@ -851,7 +860,7 @@ generationRoutes.post('/apps/:appId/generation/claim', async (c) => {
          AND json_extract(m.value, '$.modelVersion') = s.model_version)
        AND NOT EXISTS (SELECT 1 FROM generation_leases l WHERE l.user_id = ?1 AND l.runner = ?8 AND l.state = 'open' AND l.expires_at > ?4)
        AND (SELECT COUNT(*) FROM generation_leases l WHERE l.user_id = ?1 AND l.state = 'open' AND l.expires_at > ?4) < ?9
-     ORDER BY j.created_at, j.rowid LIMIT 1
+     ORDER BY j.priority DESC, j.created_at, j.rowid LIMIT 1
      ON CONFLICT (job_id, user_id) DO UPDATE SET token_hash = excluded.token_hash, state = 'open',
        submission_id = NULL, created_at = excluded.created_at, expires_at = excluded.expires_at,
        runner = excluded.runner, retry_epoch = excluded.retry_epoch,
@@ -1542,13 +1551,15 @@ generationRoutes.get('/generation/backlog', async (c) => {
     long: [5000, null],
   };
   const orders: Record<string, string> = {
+    // As claims take them
+    next: 'j.priority DESC, j.created_at, j.rowid',
     oldest: 'j.created_at, j.rowid',
     newest: 'j.created_at DESC, j.rowid DESC',
     shortest: 'chars, j.created_at, j.rowid',
     longest: 'chars DESC, j.created_at, j.rowid',
   };
   const size = c.req.query('size') ?? 'all';
-  const sort = c.req.query('sort') ?? 'oldest';
+  const sort = c.req.query('sort') ?? 'next';
   if (!Object.hasOwn(sizes, size) || !Object.hasOwn(orders, sort))
     throw new HttpError(400, 'invalid backlog filter');
   // A session scoped to one app cannot broaden its access by supplying multiple app IDs.

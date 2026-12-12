@@ -30,7 +30,7 @@ export function GenerationBacklog({ token }: { token: string | null }) {
       <h3 className="font-semibold">Up next · awaiting generation</h3>
       <button type="button" disabled={loading} onClick={() => setRefresh(n => n + 1)} className="max-w-full rounded-lg border border-line px-4 py-2 min-h-[44px] disabled:opacity-50">Refresh backlog</button>
     </div>
-    <p className="text-sm text-muted my-3">Up to 100 jobs available to your account, oldest first. Only enabled apps run; other devices may take these jobs, so the order can change.</p>
+    <p className="text-sm text-muted my-3">Up to 100 jobs available to your account, next first. Only enabled apps run; other devices may take these jobs, so the order can change.</p>
     {loading && <p role="status">Loading awaiting jobs…</p>}
     {error && <p role="alert">{error}</p>}
     {!loading && !error && value && <>

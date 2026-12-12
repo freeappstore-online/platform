@@ -257,7 +257,7 @@ pinned to. A repository is pinned by the app's first keyless deploy.
 | Call | Body | Result |
 |---|---|---|
 | `POST /apps/:appId/generation/sets` | `{ kind: 'tts', model, modelVersion, params, formats, maxBytes, replicas, requireAttestation?, language?, minCharsPerSecond?, maxCharsPerSecond? }`; `model`, `modelVersion`, `params.voice` and `language` must be in the [catalogue](#model-catalogue) | `201 { set }`; `400 { error: 'unknown_model' \| 'unsupported_voice' \| 'unsupported_language' }` |
-| `POST /apps/:appId/generation/sets/:setId/jobs` | `{ jobs: [{ key, input: { text } }] }`, 1-500 | `{ jobs: [{ id, key, status }] }`; `409 { error, keys }` if a key exists with another input |
+| `POST /apps/:appId/generation/sets/:setId/jobs` | `{ jobs: [{ key, input: { text }, priority? }] }`, 1-500 | `{ jobs: [{ id, key, status, priority }] }`; `409 { error, keys }` if a key exists with another input |
 | `DELETE /apps/:appId/generation/artifacts/:jobId` | | `{ withdrawn: 1 }`; the job reopens |
 | `POST /apps/:appId/generation/jobs/:jobId/reopen` | | `{ reopened: true }`; reset exhausted retries for an open job after fixing its runner; `409` while it has an artifact, active lease or pending upload |
 | `PUT /apps/:appId/generation/artifacts/:jobId/review` | `{ submissionId, status: 'reviewed' \| 'needs_changes', note? }`; console session of the owner only | `{ review: { status, note, by, at } }`; `409` when `submissionId` is no longer the job's artifact |
@@ -276,7 +276,11 @@ characters. `language` is an optional BCP 47 tag of the input text (`en`, `es`, 
 discovery echo it, `null` when the set has none. Verification thresholds default to the language's
 characters-per-second band (`zh` and `yue` 2-9, `ja` 3-15, anything else or no language 8-30; see
 [Verification](#verification)); `minCharsPerSecond` and `maxCharsPerSecond` override them. Re-sending a job with the same key and input is a no-op that returns its status
-(`open` or `accepted`).
+(`open` or `accepted`), except that a `priority` sent with it replaces the job's.
+
+`priority` is an integer from 0 to 1000, 0 by default: an app's jobs are claimed highest priority first, then
+oldest first, so the owner decides what is generated next
+([#1000](https://github.com/freeappstore-online/platform/issues/1000)). It orders jobs within the app only.
 
 Set counts: `open` and `accepted` count jobs by status, `leased` live leases, and `pending`, `rejected`
 and `withdrawn` submissions (`withdrawn`: rejected because the owner withdrew the artifact or blocked
@@ -350,8 +354,8 @@ credential (`Bearer ndev_…`). Blocked contributors get `403`.
   work this account can claim; default discovery remains eligible-only for older clients.
 - Backlog: `GET /generation/backlog` → `{ jobs: [{ id, appId, key, createdAt, inputPreview,
   inputChars, model, modelVersion }], hasMore }`. Uses discovery's authentication, optional
-  `?appId=`, and claim eligibility. Returns at most 100 jobs, oldest first (creation time then
-  insertion order), with a 160-character text preview; `hasMore` indicates additional eligible
+  `?appId=`, and claim eligibility. Returns at most 100 jobs in the order claims
+  take them (highest priority, then oldest), with a 160-character text preview; `hasMore` indicates additional eligible
   jobs. Reading never claims work. Responses are private and not cached. **Up next** on desktop,
   iOS, Android and the console's Generate status page shows this list with manual refresh.
   It includes apps the user has not enabled and models this device may not support; runners still

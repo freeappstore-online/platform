@@ -336,6 +336,42 @@ describe.skipIf(!hasSqlite)('community generation jobs API', () => {
     ).toBe(400);
   });
 
+  it('claims take the highest priority first, then the oldest; re-sending a job can change it (#1000)', async () => {
+    const s = await setup();
+    const setId = await s.createSet();
+    const job = (key: string, priority?: unknown) => ({
+      key,
+      input: { text: `${key}.` },
+      priority,
+    });
+    expect((await s.addJobs(setId, [job('novel'), job('story', 5)])).status).toBe(200);
+    for (const bad of [-1, 1001, 1.5, '5', null])
+      expect((await s.addJobs(setId, [job('bad', bad)])).status).toBe(400);
+    // Left alone without a priority, changed with one
+    const r = await s.addJobs(setId, [job('story'), job('tale', 5), job('late', 9)]);
+    expect(await r.json()).toMatchObject({
+      jobs: [
+        { key: 'story', status: 'open', priority: 5 },
+        { key: 'tale', priority: 5 },
+        { key: 'late', priority: 9 },
+      ],
+    });
+    await s.addJobs(setId, [job('novel', 7)]);
+    const token = await signSession('u2', KEY, { aud: 'console' });
+    const backlog = async (query = '') => {
+      const res = await app.request(
+        `/v1/generation/backlog${query}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+        s.env,
+      );
+      return ((await res.json()) as { jobs: { key: string }[] }).jobs.map((j) => j.key);
+    };
+    const order = ['late', 'novel', 'story', 'tale'];
+    expect(await backlog()).toEqual(order);
+    expect(await backlog('?sort=oldest')).toEqual(['novel', 'story', 'tale', 'late']);
+    for (const key of order) expect((await s.claim('u2'))?.key).toBe(key);
+  });
+
   it('claims: one open lease per runner, never the same job twice, matching models only', async () => {
     const s = await setup();
     const setId = await s.createSet();
