@@ -6,6 +6,45 @@ const write = { id: 'w1', name: 'write_file', input: { path: 'web/src/App.tsx', 
 const scope = new Set(['turn-1']);
 
 describe('specific safe agent activity', () => {
+  it('keeps counted searches consistent across live updates, replay and rich/flat history', () => {
+    const call = { id: 's1', name: 'search_files', input: { pattern: 'PageHeader' }, turnId: 'turn-1' };
+    const result = { id: 's1', tool: 'search_files', isError: false, turnId: 'turn-1', searchResult: {
+      matchCount: 72, fileCount: 3, references: [{ path: 'web/src/App.tsx', line: 8 }], referencesLimited: true,
+    } };
+    let live: ActivityMessage[] = [];
+    for (const phase of ['preparing', 'queued', 'running'] as const) live = applyActivity(live, activityFromEvent('tool_call', { ...call, phase }, 'fallback', live)!);
+    expect(live[0]?.content).toContain('Searching project files for “PageHeader”');
+    live = applyActivity(live, activityFromEvent('tool_result', result, 'fallback', live)!);
+    expect(live[0]?.content).toContain('72 matches in 3 files');
+    const restored = restoreMessages([
+      { role: 'assistant', turnId: 'turn-1', toolCalls: [call] },
+      { role: 'tool_result', turnId: 'turn-1', toolResults: [{ ...result, content: 'PRIVATE SOURCE' }] },
+    ]);
+    expect(restored).toEqual(live);
+    expect(restoreMessages(restored)).toEqual(live);
+    live = applyActivity(live, activityFromEvent('tool_call', { ...call, phase: 'running' }, 'fallback', live)!);
+    expect(live[0]?.content).toContain('72 matches in 3 files');
+    live = applyActivity(live, activityFromEvent('tool_result', { ...result, searchResult: undefined }, 'fallback', live)!);
+    expect(live[0]?.content).toContain('result details unavailable');
+    expect(live[0]?.activity?.searchResult).toBeUndefined();
+    live = applyActivity(live, activityFromEvent('tool_result', { ...result, isError: true, queryRedacted: true }, 'fallback', live)!);
+    expect(live[0]?.content).toBe('Could not search project files (query hidden)');
+    expect(live[0]?.activity?.query).toBeUndefined();
+    expect(live[0]?.activity?.searchResult).toBeUndefined();
+  });
+
+  it('preserves explicit prompt turn IDs without assigning IDs to legacy conversation messages', () => {
+    expect(restoreMessages([
+      { role: 'user', content: 'New task', turnId: 'task-1' },
+      { role: 'assistant', content: 'Done', turnId: 'task-1' },
+      { role: 'user', content: 'Legacy task' },
+    ])).toEqual([
+      { role: 'user', content: 'New task', turnId: 'task-1' },
+      { role: 'assistant', content: 'Done', turnId: 'task-1' },
+      { role: 'user', content: 'Legacy task' },
+    ]);
+  });
+
   it('names the actual file through preparation, execution and confirmed completion', () => {
     let messages: ActivityMessage[] = [];
     for (const phase of ['preparing', 'queued', 'running'] as const) {

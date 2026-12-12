@@ -21,6 +21,41 @@ describe("MCP agent status formatting", () => {
 });
 
 describe("MCP agent activity formatting", () => {
+  it("shows counted search observations and safe locations without raw output", () => {
+    const rendered = formatAgentActivity("session", [
+      { role: "assistant", toolCalls: [{ id: "s1", name: "search_files", input: { pattern: "PageHeader" } }] },
+      {
+        role: "tool_result",
+        toolResults: [
+          {
+            id: "s1",
+            isError: false,
+            content: "PRIVATE SOURCE",
+            searchResult: {
+              matchCount: 19,
+              fileCount: 2,
+              references: [
+                { path: ".env", line: 1 },
+                { path: "web/src/App.tsx", line: 8 },
+              ],
+              referencesLimited: true,
+            },
+          },
+        ],
+      },
+      { role: "assistant", toolCalls: [{ id: "s2", name: "search_files", input: { pattern: "password:private-value" } }] },
+      { role: "tool_result", toolResults: [{ id: "s2", isError: true, phase: "completed", content: "PRIVATE ERROR" }] },
+      { role: "assistant", toolCalls: [{ id: "old", name: "search_files" }] },
+      { role: "tool_result", toolResults: [{ id: "old", isError: false }] },
+    ]);
+    expect(rendered).toContain("Searching project files for “PageHeader”…");
+    expect(rendered).toContain("19 matches in 2 files");
+    expect(rendered).toContain("web/src/App.tsx:8");
+    expect(rendered).toContain("Could not search project files (query hidden)");
+    expect(rendered).toContain("result details unavailable");
+    for (const hidden of ["PRIVATE SOURCE", "PRIVATE ERROR", ".env", "password:private-value"]) expect(rendered).not.toContain(hidden);
+  });
+
   it("summarizes actual tool_result rows without exposing result payloads", () => {
     const rendered = formatAgentActivity("session", [
       {

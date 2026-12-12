@@ -1,3 +1,4 @@
+import { safeSearchReferencePath } from "../../../packages/cli/src/lib/agent-activity";
 import { registry, resolveCapabilities } from "../../../packages/cli/src/lib/capability-definitions";
 import { checksFromReport } from "./check-diagnostics";
 import { runComplianceCheck } from "./compliance";
@@ -370,18 +371,29 @@ export async function executeTool(
     }
 
     case "search_files": {
-      const pattern = ((input.pattern as string) || "").toLowerCase();
+      const pattern = typeof input.pattern === "string" ? input.pattern.toLowerCase() : "";
       if (!pattern) return { id, content: "Error: pattern is required", isError: true };
       const matches: string[] = [];
+      let matchCount = 0;
+      const matchingFiles = new Set<string>();
+      const references: Array<{ path: string; line: number }> = [];
       for (const [path, content] of files) {
         const lines = content.split("\n");
         for (let i = 0; i < lines.length; i++) {
           if (lines[i].toLowerCase().includes(pattern)) {
-            matches.push(`${path}:${i + 1}: ${lines[i].trim()}`);
+            matchCount++;
+            if (matches.length < 50) matches.push(`${path}:${i + 1}: ${lines[i].trim()}`);
+            matchingFiles.add(path);
+            const safePath = safeSearchReferencePath(path);
+            if (safePath && references.length < 10) references.push({ path: safePath, line: i + 1 });
           }
         }
       }
-      return { id, content: matches.length ? matches.slice(0, 50).join("\n") : `No matches for "${pattern}"` };
+      return {
+        id,
+        content: matchCount ? matches.join("\n") : `No matches for "${pattern}"`,
+        searchResult: { matchCount, fileCount: matchingFiles.size, references, referencesLimited: matchCount > references.length },
+      };
     }
 
     case "run_compliance_check": {

@@ -45,7 +45,10 @@ export function failedToolResult(name: string, result: Pick<ToolResult, "content
 }
 
 export function toolResultEvent(call: ToolCall, result: ToolResult) {
-  const activity = readActivity(call, failedToolResult(call.name, result) ? "failed" : "completed");
+  const activity = readActivity(
+    { ...call, searchResult: result.searchResult },
+    failedToolResult(call.name, result) ? "failed" : "completed",
+  );
   if (!activity) return { id: call.id, tool: "unknown", isError: true, phase: "failed" };
   const { name, ...safe } = activityPayload(activity);
   return { ...safe, tool: name, isError: activity.phase === "failed" };
@@ -68,7 +71,10 @@ export function publicHistory(messages: Message[]) {
       toolResults: message.toolResults?.flatMap((result) => {
         const call = calls.get(result.id);
         if (!call) return [];
-        const activity = readActivity(call, failedToolResult(call.name, result) ? "failed" : "completed");
+        const activity = readActivity(
+          { ...call, searchResult: result.searchResult },
+          failedToolResult(call.name, result) ? "failed" : "completed",
+        );
         if (!activity) return [];
         const diagnostics = readCheckDiagnostic(result.diagnostics);
         return [
@@ -77,6 +83,7 @@ export function publicHistory(messages: Message[]) {
             isError: activity.phase === "failed",
             phase: activity.phase,
             content: activityLabel(activity),
+            ...(activity.searchResult ? { searchResult: activity.searchResult } : {}),
             ...(diagnostics ? { diagnostics } : {}),
           },
         ];

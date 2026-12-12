@@ -1,5 +1,6 @@
 /** Unified types across AI providers */
 
+import type { SearchActivityResult } from "../../../../packages/cli/src/lib/agent-activity";
 import type { CheckDiagnostic } from "../check-diagnostics";
 
 export type Provider = "anthropic" | "openai" | "google" | "github" | "openrouter";
@@ -35,6 +36,8 @@ export interface ToolCall {
 export interface ToolResult {
   /** Bounded platform-authored check evidence, retained without the rich tool body. */
   diagnostics?: CheckDiagnostic;
+  /** Exact search counts and bounded safe references, never source snippets. */
+  searchResult?: SearchActivityResult;
   id: string;
   content: string;
   isError?: boolean;

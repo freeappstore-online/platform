@@ -1,8 +1,37 @@
 import { describe, expect, it } from "vitest";
-import { failedToolResult, publicHistory, safeToolEvent } from "./activity";
+import { failedToolResult, publicHistory, safeToolEvent, toolResultEvent } from "./activity";
+import { getConfig } from "./config";
 import { ToolCallBuffer } from "./providers/tool-progress";
+import { executeTool } from "./tools";
 
 describe("public activity boundary", () => {
+  it("records exact search counts and bounded references without public source snippets", async () => {
+    const call = { id: "search-1", name: "search_files", input: { pattern: "PageHeader" } };
+    const files = new Map([
+      ["web/src/App.tsx", Array.from({ length: 70 }, () => "PageHeader PRIVATE-SOURCE-MARKER").join("\n")],
+      [".env", "PageHeader PRIVATE-SECRET-MARKER"],
+      ["web/src/other.tsx", "nothing"],
+    ]);
+    const result = await executeTool(call, files, getConfig("apps"));
+    expect(result.content.split("\n")).toHaveLength(50);
+    expect(result.searchResult).toMatchObject({ matchCount: 71, fileCount: 2, referencesLimited: true });
+    expect(result.searchResult?.references).toHaveLength(10);
+    const emitted = toolResultEvent(call, result);
+    const event = safeToolEvent("tool_result", JSON.stringify(emitted), "turn-search")!;
+    const history = publicHistory([
+      { role: "assistant", content: "", turnId: "turn-search", toolCalls: [call] },
+      { role: "tool_result", content: "", turnId: "turn-search", toolResults: [result] },
+    ]);
+    expect(JSON.parse(event)).toMatchObject({ searchResult: result.searchResult });
+    expect(history[1]?.toolResults?.[0]?.searchResult).toEqual(result.searchResult);
+    expect(history[1]?.toolResults?.[0]?.content).toContain("71 matches in 2 files");
+    expect(JSON.stringify({ event, history })).not.toMatch(/PRIVATE-SOURCE|PRIVATE-SECRET|\.env/);
+    const zero = await executeTool({ ...call, input: { pattern: "absent" } }, files, getConfig("apps"));
+    expect(toolResultEvent({ ...call, input: { pattern: "absent" } }, zero)).toMatchObject({
+      searchResult: { matchCount: 0, fileCount: 0, references: [] },
+    });
+    expect((await executeTool({ ...call, input: { pattern: 5 } }, files, getConfig("apps"))).isError).toBe(true);
+  });
   it("strips full arguments from new and legacy replay events", () => {
     const raw = {
       id: "w1",

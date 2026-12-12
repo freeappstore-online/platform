@@ -16,6 +16,17 @@ export interface ToolActivity {
   appId?: string;
   turnId?: string;
   preview?: boolean;
+  query?: string;
+  queryRedacted?: boolean;
+  searchResult?: SearchActivityResult;
+}
+
+/** Search observations contain routing references, never matching source lines. */
+export interface SearchActivityResult {
+  matchCount: number;
+  fileCount: number;
+  references: Array<{ path: string; line: number }>;
+  referencesLimited: boolean;
 }
 
 const PHASES = new Set<ActivityPhase>([
@@ -47,6 +58,73 @@ const TOOLS = new Set([
 ]);
 const FILE_TOOLS = new Set(['write_file', 'read_file', 'delete_file']);
 const CREDENTIAL = /(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9]+|github_pat_|bearer\s)/i;
+
+/** Search text is useful context, but source-sized or secret-like queries stay private. */
+export function safeActivityQuery(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim() || value.length > 160) return;
+  if (
+    CREDENTIAL.test(value) ||
+    /(?:AIza[A-Za-z0-9_-]{20,}|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|-----BEGIN|\b[A-Za-z0-9_-]{32,}\b)/.test(
+      value,
+    ) ||
+    /(?:api[_-]?key|password|secret|token)\s*[:=]\s*\S+/i.test(value) ||
+    /(?:^|[\s/"'`])(?:\.env(?:\.[\w.-]+)?|\.git|credentials?\.(?:json|ya?ml|toml)|id_(?:rsa|ecdsa))(?:$|[\s/"'`])/i.test(
+      value,
+    ) ||
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject invisible characters in search labels.
+    /[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(value)
+  )
+    return;
+  return value.trim();
+}
+
+export function safeSearchReferencePath(value: unknown): string | undefined {
+  const path = safeActivityPath(value);
+  if (
+    !path ||
+    path
+      .split('/')
+      .some(
+        (part) =>
+          part.startsWith('.') ||
+          /^(?:node_modules|credentials?|secrets?|id_rsa|id_ecdsa)(?:\.|$)/i.test(part),
+      ) ||
+    /\.(?:pem|p8|key)$/i.test(path)
+  )
+    return;
+  return path;
+}
+
+export function readSearchResult(value: unknown): SearchActivityResult | undefined {
+  if (!value || typeof value !== 'object') return;
+  const row = value as Record<string, unknown>;
+  const count = (n: unknown): n is number =>
+    Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 10_000_000;
+  if (
+    !count(row.matchCount) ||
+    !count(row.fileCount) ||
+    row.fileCount > row.matchCount ||
+    (row.matchCount > 0 && row.fileCount === 0) ||
+    !Array.isArray(row.references)
+  )
+    return;
+  const references = row.references.slice(0, 10).flatMap((value) => {
+    if (!value || typeof value !== 'object') return [];
+    const ref = value as Record<string, unknown>;
+    const path = safeSearchReferencePath(ref.path);
+    return path && count(ref.line) && ref.line > 0 ? [{ path, line: ref.line }] : [];
+  });
+  if (references.length > row.matchCount) return;
+  return {
+    matchCount: row.matchCount,
+    fileCount: row.fileCount,
+    references,
+    referencesLimited:
+      row.referencesLimited === true ||
+      row.references.length > references.length ||
+      row.matchCount > references.length,
+  };
+}
 
 function identifier(value: unknown): string | undefined {
   return typeof value === 'string' && /^[\w-]{1,160}$/.test(value) && !CREDENTIAL.test(value)
@@ -89,6 +167,15 @@ export function readActivity(
   if (path) activity.path = path;
   if (typeof appId === 'string' && /^[a-z][a-z0-9-]{0,30}$/.test(appId)) activity.appId = appId;
   if (turnId) activity.turnId = turnId;
+  if (name === 'search_files') {
+    const rawQuery = input.pattern ?? row.query;
+    const query = row.queryRedacted === true ? undefined : safeActivityQuery(rawQuery);
+    if (query) activity.query = query;
+    else if (row.queryRedacted === true || (typeof rawQuery === 'string' && rawQuery.length > 0))
+      activity.queryRedacted = true;
+    const result = readSearchResult(row.searchResult);
+    if (result && phase === 'completed') activity.searchResult = result;
+  }
   if (name === 'install_capabilities' && (input.dryRun === true || row.preview === true))
     activity.preview = true;
   return activity;
@@ -102,13 +189,16 @@ export function activityPayload(activity: ToolActivity) {
       ...(activity.path ? { path: activity.path } : {}),
       ...(activity.appId ? { id: activity.appId } : {}),
       ...(activity.preview ? { dryRun: true } : {}),
+      ...(activity.query ? { pattern: activity.query } : {}),
     },
     phase: activity.phase,
     ...(activity.turnId ? { turnId: activity.turnId } : {}),
+    ...(activity.queryRedacted ? { queryRedacted: true } : {}),
+    ...(activity.searchResult ? { searchResult: activity.searchResult } : {}),
   };
 }
 
-/** Only a complete leading path/id string is inspected. Partial content is never parsed or exposed. */
+/** Only a complete leading path/id/pattern string is inspected. Partial text is never exposed. */
 export function preparingActivity(
   id: string,
   name: string,
@@ -117,7 +207,7 @@ export function preparingActivity(
   const input: Record<string, unknown> = {};
   const match = argumentsPrefix
     .slice(0, 4096)
-    .match(/^\s*\{\s*"(path|id)"\s*:\s*("(?:[^"\\]|\\.)*")\s*[,}]/);
+    .match(/^\s*\{\s*"(path|id|pattern)"\s*:\s*("(?:[^"\\]|\\.)*")\s*[,}]/);
   if (match) {
     try {
       input[match[1]!] = JSON.parse(match[2]!);
@@ -140,6 +230,22 @@ const ACTIONS: Record<string, [string, string, string]> = {
 };
 
 export function activityLabel(activity: ToolActivity): string {
+  if (activity.name === 'search_files') {
+    const query = activity.query
+      ? ` for “${activity.query}”`
+      : activity.queryRedacted
+        ? ' (query hidden)'
+        : '';
+    const action = `search project files${query}`;
+    if (activity.phase === 'failed') return `Could not ${action}`;
+    if (activity.phase === 'preparing') return `Preparing to ${action}…`;
+    if (activity.phase === 'queued') return `Queued: ${action}`;
+    if (activity.phase === 'unconfirmed' || activity.phase === 'interrupted')
+      return `Result unconfirmed: ${action}`;
+    if (activity.phase !== 'completed') return `Searching project files${query}…`;
+    const result = activity.searchResult;
+    return `Searched project files${query} — ${result ? `${result.matchCount} ${result.matchCount === 1 ? 'match' : 'matches'} in ${result.fileCount} ${result.fileCount === 1 ? 'file' : 'files'}` : 'result details unavailable'}`;
+  }
   const file = ACTIONS[activity.name];
   const target = activity.path || 'a project file';
   if (file) {

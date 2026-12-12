@@ -1,3 +1,5 @@
+import { activityLabel, readActivity } from "../../../packages/cli/src/lib/agent-activity.js";
+
 type AgentStatus = {
   appId?: string | null;
   appUrl?: string | null;
@@ -32,13 +34,20 @@ type AgentStatus = {
   devStatus?: { state?: string; detail?: string } | null;
 };
 
-type ActivityToolResult = { id: string; content?: string; isError?: boolean };
+type ActivityToolResult = { id: string; content?: string; isError?: boolean; phase?: string; searchResult?: unknown };
+type ActivityToolCall = {
+  id?: string;
+  name: string;
+  input?: { path?: string; id?: string; pattern?: string };
+  phase?: string;
+  queryRedacted?: boolean;
+};
 
 type ActivityMessage = {
   role: string;
   internal?: boolean;
   content?: string;
-  toolCalls?: Array<{ id?: string; name: string; input?: { path?: string; id?: string } }>;
+  toolCalls?: ActivityToolCall[];
   toolResults?: ActivityToolResult[];
 };
 
@@ -99,12 +108,29 @@ function isReportedError(result: ActivityToolResult): boolean {
   );
 }
 
-function renderToolResults(message: ActivityMessage, callsById: Map<string, string>): string {
+function renderToolResults(message: ActivityMessage, callsById: Map<string, ActivityToolCall>): string {
   const results = message.toolResults ?? [];
   if (!results.length) return "[tool result] No result details recorded.";
   return results
     .map((result) => {
-      const name = callsById.get(result.id);
+      const call = callsById.get(result.id);
+      const name = call?.name;
+      if (name === "search_files") {
+        const phase = isReportedError(result) ? "failed" : result.isError === false ? "completed" : "unconfirmed";
+        const search = readActivity(
+          {
+            ...call,
+            id: result.id,
+            phase: isReportedError(result) ? "failed" : (result.phase ?? phase),
+            searchResult: result.searchResult,
+          },
+          phase,
+        );
+        if (search) {
+          const references = search.searchResult?.references.slice(0, 3).map((ref) => `${ref.path}:${ref.line}`) ?? [];
+          return `[tool result] ${activityLabel(search)}${references.length ? `\n[matching project locations] ${references.join(", ")}` : ""}`;
+        }
+      }
       const outcome = isReportedError(result) ? "reported an error" : "completed";
       return `[tool result] ${name ?? "Tool"}: ${outcome}`;
     })
@@ -117,15 +143,19 @@ export function formatAgentActivity(sessionId: string, messages: ActivityMessage
   messages = messages.filter((message) => !message.internal || message.toolCalls?.length || message.toolResults?.length);
   if (!messages.length) return `Session **${sessionId}**: no messages yet.`;
   const recent = messages.slice(-limit);
-  const callsById = new Map<string, string>();
+  const callsById = new Map<string, ActivityToolCall>();
   for (const message of messages) {
-    for (const call of message.toolCalls ?? []) if (call.id) callsById.set(call.id, call.name);
+    for (const call of message.toolCalls ?? []) if (call.id) callsById.set(call.id, call);
   }
   const rendered = recent
     .map((message) => {
       if (message.toolCalls?.length) {
         const calls = message.toolCalls
           .map((call) => {
+            if (call.name === "search_files") {
+              const search = readActivity({ ...call, phase: "running" });
+              if (search) return activityLabel(search);
+            }
             const target = call.input?.path ?? call.input?.id;
             return `${call.name}${target ? `(${safeSummary(target, 120)})` : ""}`;
           })

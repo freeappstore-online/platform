@@ -4,6 +4,7 @@ export interface ActivityMessage {
   role: 'user' | 'assistant' | 'tool' | 'system';
   content: string;
   activity?: ToolActivity;
+  turnId?: string;
 }
 
 const RANK: Record<ActivityPhase, number> = { preparing: 0, queued: 1, running: 2, unconfirmed: 3, interrupted: 3, completed: 4, failed: 5 };
@@ -12,7 +13,12 @@ export function applyActivity(messages: ActivityMessage[], activity: ToolActivit
   const index = messages.findIndex((message) => message.activity?.id === activity.id && message.activity.turnId === activity.turnId);
   if (index < 0) return [...messages, { role: 'tool', activity, content: activityLabel(activity) }];
   const previous = messages[index]!.activity!;
-  const merged = { ...previous, ...activity, phase: RANK[previous.phase] > RANK[activity.phase] ? previous.phase : activity.phase };
+  const stale = RANK[previous.phase] > RANK[activity.phase];
+  const merged = readActivity({ ...previous, ...activity, phase: stale ? previous.phase : activity.phase,
+    // A lower-phase replay cannot erase a confirmed result. A fresh terminal observation
+    // must carry its own counts; missing metadata is unknown rather than the last result.
+    ...(activity.name === 'search_files' ? { searchResult: stale ? previous.searchResult : activity.searchResult } : {}),
+  })!;
   if (JSON.stringify(previous) === JSON.stringify(merged)) return messages;
   return messages.map((message, i) => i === index ? { ...message, activity: merged, content: activityLabel(merged) } : message);
 }
@@ -27,6 +33,7 @@ export function activityFromEvent(type: string, value: unknown, turnId: string, 
     : type === 'tool_progress' ? 'preparing' : 'queued';
   return readActivity({
     ...previous, ...row, name: row.name ?? row.tool ?? previous?.name, turnId: scope,
+    ...(type === 'tool_result' ? { searchResult: row.searchResult } : {}),
     phase: row.isError === true ? 'failed' : row.phase ?? fallback,
   }, fallback);
 }
@@ -61,10 +68,10 @@ export function restoreMessages(serverMessages: unknown[]): ActivityMessage[] {
     const content = typeof message.content === 'string' ? message.content : '';
     const turnId = typeof message.turnId === 'string' ? message.turnId : legacyTurn;
     if (message.role === 'user') {
-      if (!message.internal) restored.push({ role: 'user', content });
+      if (!message.internal) restored.push({ role: 'user', content, ...(typeof message.turnId === 'string' ? { turnId: message.turnId } : {}) });
       legacyTurn = `history-${index}`;
     } else if (message.role === 'assistant') {
-      if (content) restored.push({ role: 'assistant', content });
+      if (content) restored.push({ role: 'assistant', content, ...(typeof message.turnId === 'string' ? { turnId: message.turnId } : {}) });
       for (const call of Array.isArray(message.toolCalls) ? message.toolCalls : []) {
         const activity = activityFromEvent('history', call, typeof message.turnId === 'string' ? turnId : legacyTurn, restored);
         if (activity) restored = applyActivity(restored, { ...activity, phase: 'unconfirmed' });

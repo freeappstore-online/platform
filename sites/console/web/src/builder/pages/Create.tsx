@@ -305,6 +305,7 @@ export function Create() {
                           key={id}
                           role={m.role}
                           content={m.content}
+                          activity={m.activity}
                           canSpeak={speech.supported}
                           speaking={speech.speakingId === id}
                           onSpeak={() => speech.speak(id, m.content)}
