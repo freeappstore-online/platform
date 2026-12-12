@@ -613,7 +613,6 @@ export class AgentSession implements DurableObject {
     const pending = await this.state.storage.get<PendingTurn>("pendingTurn");
     if (!pending) return null;
     if (Date.now() - pending.heartbeat > INFRA_STALL_THRESHOLD_MS) {
-      await this.load();
       await this.failTurn(pending, `Build stalled — no progress for >${INFRA_STALL_THRESHOLD_MS / 1000}s`, "alarm", true);
       return null;
     }
@@ -796,9 +795,10 @@ export class AgentSession implements DurableObject {
   }
 
   /** Emits provider stream events plus session events (deploy_status). */
-  private emitter(pending: PendingTurn): (event: TurnEvent) => Promise<void> {
+  private emitter(pending: PendingTurn, terminal = false): (event: TurnEvent) => Promise<void> {
     const scrub = scrubber(pending.aiConfig);
     return async (event) => {
+      if (!terminal && this.abandonedTurns.has(pending.turnId)) return;
       this.lastProgressAt = Date.now();
       const projected = publicEvent(event, pending.turnId);
       if (!projected) return;
@@ -870,7 +870,7 @@ export class AgentSession implements DurableObject {
       ...(pending.failureReason ? { reason: taskText(scrub(pending.failureReason), 500) } : {}),
     });
     await this.storeTask(finished);
-    await this.emitter(pending)({ type: "task", data: JSON.stringify(finished) });
+    await this.emitter(pending, true)({ type: "task", data: JSON.stringify(finished) });
   }
 
   /** Write the current LLM phase's messages into session.messages. */
@@ -1239,11 +1239,12 @@ export class AgentSession implements DurableObject {
 
   /** End a turn with an error that is durable in session.errors and D1. */
   private async failTurn(pending: PendingTurn, message: string, source: string, stalled: boolean): Promise<void> {
+    if (stalled) this.abandonedTurns.add(pending.turnId);
     const safe = scrubber(pending.aiConfig)(message);
     pending.failureReason = safe;
     const session = await this.load();
     this.logError(source, safe);
-    await this.emitter(pending)({ type: "error", data: safe });
+    await this.emitter(pending, true)({ type: "error", data: safe });
     // A turn that failed before its first save gets the error
     // appended to the saved user message. A stall always gets one, so the chat
     // shows why the build stopped instead of just going quiet.

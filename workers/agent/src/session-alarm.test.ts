@@ -665,6 +665,55 @@ describe("turn-loop robustness (#599)", () => {
     expect(store.has("pendingTurn")).toBe(false);
   });
 
+  it("a stale-turn read abandons the held provider before a new prompt starts", async () => {
+    const { session, store } = await started();
+    const oldTurnId = (await pendingOf(store))!.turnId;
+    let release!: (outcome: StepOutcome) => void;
+    let files!: Map<string, string>;
+    let emit!: (event: { type: string; data: string }) => Promise<void>;
+    let modelStarted!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      modelStarted = resolve;
+    });
+    stepMock.mockImplementation((_config, _prepared, workingFiles, _store, send) => {
+      files = workingFiles;
+      emit = send;
+      modelStarted();
+      return new Promise<StepOutcome>((resolve) => {
+        release = resolve;
+      });
+    });
+    const running = session.alarm();
+    await entered;
+    const pending = (await pendingOf(store))!;
+    pending.heartbeat = Date.now() - INFRA_STALL_THRESHOLD_MS - 1000;
+    store.set("pendingTurn", pending);
+    const workspace = await session.fetch(new Request("https://agent/workspace", { headers: { Authorization: "Bearer tok" } }));
+    expect(workspace.status).toBe(200);
+    expect(store.has("pendingTurn")).toBe(false);
+    const stopped = structuredClone(store.get(`promptTask:${oldTurnId}`));
+    expect(stopped).toMatchObject({ status: "interrupted", reason: expect.stringMatching(/stalled/i) });
+    const next = await session.fetch(chatRequest("New prompt after the stale run"));
+    await next.body?.cancel();
+    const newTurnId = (await pendingOf(store))!.turnId;
+    expect(newTurnId).not.toBe(oldTurnId);
+    files.set("web/src/late.ts", "old provider must not save this");
+    await emit({ type: "text", data: "old provider late reply" });
+    await emit({
+      type: "tool_result",
+      data: JSON.stringify({ id: "late-write", tool: "write_file", phase: "completed", path: "web/src/late.ts" }),
+    });
+    release({ kind: "final", appended: [assistant("old provider late reply")] });
+    await running;
+    expect((store.get("session") as any).files["web/src/late.ts"]).toBeUndefined();
+    expect(JSON.stringify((store.get("session") as any).messages)).not.toContain("old provider late reply");
+    expect(store.get(`promptTask:${oldTurnId}`)).toEqual(stopped);
+    expect(store.get(`promptTask:${newTurnId}`)).toMatchObject({ status: "running" });
+    expect((await pendingOf(store))!.turnId).toBe(newTurnId);
+    expect(store.get("latestTurnId")).toBe(newTurnId);
+    expect(JSON.stringify(latestTurnLog(store))).not.toMatch(/old provider late reply|late-write/);
+  });
+
   it("a step that returns after /reset does not bring the turn back", async () => {
     const { session, store } = await started();
     let release!: (o: StepOutcome) => void;
