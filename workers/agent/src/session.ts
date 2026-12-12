@@ -2,6 +2,7 @@
  *  Stores conversation history, virtual filesystem, token usage, deploy status. */
 
 import { activityPayload, readActivity } from "../../../packages/cli/src/lib/agent-activity";
+import { boundPromptTask } from "../../../packages/cli/src/lib/prompt-tasks";
 import { failedToolResult, publicEvent, publicHistory, toolResultEvent } from "./activity";
 import {
   addUsage,
@@ -21,6 +22,7 @@ import {
   UNFINISHED_VISIBLE_ERROR,
   unfinishedTask,
 } from "./agent";
+import { explainChecks, readCheckDiagnostic } from "./check-diagnostics";
 import type { StoreConfig } from "./config";
 import { getConfig } from "./config";
 import { corsHeaders, json } from "./cors";
@@ -28,6 +30,7 @@ import type { DeployEnv, DeployStatus } from "./deploy";
 import { sessionDiagnostics } from "./diagnostics";
 import type { Env } from "./index";
 import { editAccess, executeInfraTool, readAppOwner } from "./infra-exec";
+import { MAX_PROMPT_TASKS, type PromptTask, TASK_IDS_KEY, taskChanges, taskEvents, taskKey, taskText } from "./prompt-tasks";
 import { AI_SOURCES, type AIConfig, type AiSource, type Message, type TokenUsage, type ToolCall, type ToolResult } from "./providers/types";
 import { type PushSubscription, sendWebPush } from "./push";
 import {
@@ -191,6 +194,7 @@ export interface PendingTurn {
   /** Date.now() at the last completed step. */
   heartbeat: number;
   startedAt: number;
+  failureReason?: string;
 }
 
 interface TurnEventLog {
@@ -632,13 +636,14 @@ export class AgentSession implements DurableObject {
     const session = await this.load();
     const previewErrors = session.previewDiagnostics?.errors;
     const history = session.messages.slice();
-    session.messages.push({ role: "user", content: body.message });
+    const turnId = crypto.randomUUID();
+    session.messages.push({ role: "user", content: body.message, turnId });
     capMessages(session);
     await this.save();
 
     const now = Date.now();
     const pending: PendingTurn = {
-      turnId: crypto.randomUUID(),
+      turnId,
       message: body.message,
       aiConfig: body.aiConfig,
       authHeader: request.headers.get("Authorization") || undefined,
@@ -647,7 +652,7 @@ export class AgentSession implements DurableObject {
       retries: 0,
       messagesCursor: session.messages.length - 1,
       prepared: prepareTurn(body.aiConfig, history, body.message, this.config, { ...this.sessionContext(session), previewErrors }),
-      newMessages: [{ role: "user", content: body.message }],
+      newMessages: [{ role: "user", content: body.message, turnId }],
       anyToolCalls: false,
       infraQueue: [],
       infraResults: [],
@@ -666,6 +671,16 @@ export class AgentSession implements DurableObject {
       events: [],
     } satisfies TurnEventLog);
     await this.state.storage.delete("turnEvents"); // pre-#43 compatibility key; do not replay stale turns.
+    await this.storeTask({
+      id: turnId,
+      prompt: taskText(scrubber(body.aiConfig)(body.message)),
+      status: "running",
+      startedAt: now,
+      activities: [],
+      changedFiles: [],
+    });
+    await this.emitter(pending)({ type: "task", data: JSON.stringify(await this.state.storage.get(taskKey(turnId))) });
+    await this.flushEvents();
     await this.state.storage.setAlarm(now);
     await this.syncToD1();
 
@@ -812,11 +827,58 @@ export class AgentSession implements DurableObject {
     if (log.events.length > MAX_TURN_EVENTS) log.events = log.events.slice(-MAX_TURN_EVENTS);
     await this.state.storage.put(LATEST_TURN_ID_KEY, log.turnId);
     await this.putTurnLog(log);
+    const task = await this.state.storage.get<PromptTask>(taskKey(buf.turnId));
+    if (task) await this.storeTask(taskEvents(task, pending));
+  }
+
+  private async readTasks(): Promise<PromptTask[]> {
+    const ids = (await this.state.storage.get<string[]>(TASK_IDS_KEY)) ?? [];
+    const rows = await Promise.all(ids.map((id) => this.state.storage.get<PromptTask>(taskKey(id))));
+    return rows.filter((row): row is PromptTask => !!row);
+  }
+
+  private async storeTask(task: PromptTask): Promise<void> {
+    const ids = (await this.state.storage.get<string[]>(TASK_IDS_KEY)) ?? [];
+    if (!ids.includes(task.id)) {
+      ids.push(task.id);
+      const removed = ids.splice(0, Math.max(0, ids.length - MAX_PROMPT_TASKS));
+      if (removed.length) await this.state.storage.delete(removed.map(taskKey));
+      await this.state.storage.put(TASK_IDS_KEY, ids);
+    }
+    await this.state.storage.put(taskKey(task.id), boundPromptTask(task));
+  }
+
+  private async recordTaskChanges(pending: PendingTurn, before: Record<string, string>, after: Map<string, string>): Promise<void> {
+    const task = await this.state.storage.get<PromptTask>(taskKey(pending.turnId));
+    if (task) await this.storeTask(taskChanges(task, before, after));
+  }
+
+  private async finishTask(pending: PendingTurn, interrupted = false): Promise<void> {
+    await this.flushEvents();
+    const task = await this.state.storage.get<PromptTask>(taskKey(pending.turnId));
+    if (!task) return; // Older running turns have no retained task record.
+    const session = await this.load();
+    const result = [...session.messages]
+      .reverse()
+      .find((message) => message.turnId === pending.turnId && message.role === "assistant" && !message.internal && message.content.trim());
+    const scrub = scrubber(pending.aiConfig);
+    const finished: PromptTask = boundPromptTask({
+      ...task,
+      status: interrupted ? "interrupted" : pending.failureReason ? "failed" : "completed",
+      completedAt: Date.now(),
+      ...(result ? { result: taskText(scrub(result.content)) } : {}),
+      ...(pending.failureReason ? { reason: taskText(scrub(pending.failureReason), 500) } : {}),
+    });
+    await this.storeTask(finished);
+    await this.emitter(pending)({ type: "task", data: JSON.stringify(finished) });
   }
 
   /** Write the current LLM phase's messages into session.messages. */
   private commitPhaseMessages(session: SessionState, pending: PendingTurn): void {
-    session.messages = [...session.messages.slice(0, pending.messagesCursor), ...pending.newMessages];
+    session.messages = [
+      ...session.messages.slice(0, pending.messagesCursor),
+      ...pending.newMessages.map((message) => ({ ...message, turnId: pending.turnId })),
+    ];
     pending.messagesCursor = Math.max(0, pending.messagesCursor - capMessages(session));
   }
 
@@ -941,14 +1003,25 @@ export class AgentSession implements DurableObject {
     }
 
     pending.retries = 0;
-    const appended = step.appended.map((message) =>
-      message.toolCalls?.length || message.role === "tool_result" ? { ...message, turnId: pending.turnId } : message,
-    );
+    const appended = step.appended.map((message) => ({ ...message, turnId: pending.turnId }));
+    const diagnostics = appended
+      .flatMap((message) => message.toolResults ?? [])
+      .flatMap((result) => {
+        const diagnostic = readCheckDiagnostic(result.diagnostics);
+        return diagnostic ? [diagnostic] : [];
+      });
+    const latestDiagnostic = diagnostics.at(-1);
+    if (latestDiagnostic) {
+      const task = await this.state.storage.get<PromptTask>(taskKey(pending.turnId));
+      if (task)
+        await this.storeTask({ ...task, checks: explainChecks(latestDiagnostic.checks).map(({ name, status }) => ({ name, status })) });
+    }
     pending.prepared.messages.push(...appended);
     pending.newMessages.push(...appended);
     const filesChanged =
       files.size !== Object.keys(session.files).length ||
       Object.entries(session.files).some(([path, content]) => files.get(path) !== content);
+    await this.recordTaskChanges(pending, session.files, files);
     session.files = Object.fromEntries(files);
     delete session.previewDiagnostics;
     if (step.kind === "final") return this.finishFinalStep(session, pending, pending.prepared, step.appended.length === 0);
@@ -1004,7 +1077,7 @@ export class AgentSession implements DurableObject {
       const message = unfinished ? UNFINISHED_VISIBLE_ERROR : STALL_VISIBLE_ERROR;
       await emit({ type: "error", data: message });
       pending.newMessages.push({ role: "assistant", content: message });
-      if (unfinished) return this.finishLlmPhase(session, pending, `incomplete-task: ${message}`);
+      return this.finishLlmPhase(session, pending, `incomplete-task: ${message}`);
     } else if (empty && pending.phase === "main") {
       // Nothing came back at all. A missing follow-up summary needs no notice.
       await emit({ type: "error", data: EMPTY_REPLY_ERROR });
@@ -1024,6 +1097,7 @@ export class AgentSession implements DurableObject {
         pending.infraQueue.map((toolCall) => ({ toolCall })),
         pending.anyToolCalls,
       );
+    if (terminal) pending.failureReason = terminal;
     if (terminal)
       this.logError(
         terminal.startsWith("empty-no-output")
@@ -1042,7 +1116,8 @@ export class AgentSession implements DurableObject {
 
     if (pending.infraQueue.length === 0) return "done";
     if (!this.deployEnv()) {
-      await this.emitter(pending)({ type: "error", data: "Server configuration error: deploy environment not available." });
+      pending.failureReason = "Server configuration error: deploy environment not available.";
+      await this.emitter(pending)({ type: "error", data: pending.failureReason });
       return "done";
     }
     pending.phase = pending.phase === "main" ? "main-infra" : "followup-infra";
@@ -1104,6 +1179,7 @@ export class AgentSession implements DurableObject {
         toolResult = `Tool ${tc.name} threw an error: ${String(err)}`;
       }
       if (this.abandonedTurns.has(pending.turnId)) return "done";
+      await this.recordTaskChanges(pending, session.files, files);
       session.files = Object.fromEntries(files);
       delete session.previewDiagnostics;
       session.baselineFiles = Object.fromEntries(baselineFiles);
@@ -1142,9 +1218,10 @@ export class AgentSession implements DurableObject {
   }
 
   private async stopIncompleteTurn(session: SessionState, pending: PendingTurn, message: string): Promise<"done"> {
+    pending.failureReason = message;
     this.logError("agent-incomplete", `incomplete-task: ${message}`);
     await this.emitter(pending)({ type: "error", data: message });
-    session.messages.push({ role: "assistant", content: message });
+    session.messages.push({ role: "assistant", content: message, turnId: pending.turnId });
     capMessages(session);
     await this.save();
     await this.syncToD1();
@@ -1152,6 +1229,7 @@ export class AgentSession implements DurableObject {
   }
 
   private async completeTurn(pending: PendingTurn): Promise<void> {
+    await this.finishTask(pending);
     await this.emitter(pending)({ type: "done", data: "" });
     await this.flushEvents();
     await this.clearPendingTurn(pending.turnId);
@@ -1162,6 +1240,7 @@ export class AgentSession implements DurableObject {
   /** End a turn with an error that is durable in session.errors and D1. */
   private async failTurn(pending: PendingTurn, message: string, source: string, stalled: boolean): Promise<void> {
     const safe = scrubber(pending.aiConfig)(message);
+    pending.failureReason = safe;
     const session = await this.load();
     this.logError(source, safe);
     await this.emitter(pending)({ type: "error", data: safe });
@@ -1170,9 +1249,10 @@ export class AgentSession implements DurableObject {
     // shows why the build stopped instead of just going quiet.
     if (stalled || !pending.turnSaved) {
       if (pending.phase === "main" && !pending.turnSaved) this.commitPhaseMessages(session, pending);
-      session.messages.push({ role: "assistant", content: `Error: ${safe}` });
+      session.messages.push({ role: "assistant", content: `Error: ${safe}`, turnId: pending.turnId });
       capMessages(session);
     }
+    await this.finishTask(pending, stalled);
     await this.flushEvents();
     await this.clearPendingTurn(pending.turnId);
     await this.save();
@@ -1403,6 +1483,7 @@ export class AgentSession implements DurableObject {
     return json(
       {
         messages: history,
+        tasks: await this.readTasks(),
         appId: session.appId,
         appName: session.appName,
         deployStatus: session.deployStatus,
@@ -1497,7 +1578,10 @@ export class AgentSession implements DurableObject {
     const running = await this.state.storage.get<PendingTurn>("pendingTurn");
     if (running) this.abandonedTurns.add(running.turnId);
     const latestTurnId = await this.state.storage.get<string>(LATEST_TURN_ID_KEY);
+    const taskIds = (await this.state.storage.get<string[]>(TASK_IDS_KEY)) ?? [];
     await this.state.storage.delete([
+      TASK_IDS_KEY,
+      ...taskIds.map(taskKey),
       "pendingTurn",
       "turnEvents",
       LATEST_TURN_ID_KEY,

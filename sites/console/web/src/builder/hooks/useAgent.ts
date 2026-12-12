@@ -11,6 +11,9 @@ import {
 import { useProjects, type Project } from "./useProjects";
 import { activityFromEvent, activitySummary, applyActivity, finishActivities, restoreMessages, type ActivityMessage } from "../lib/agent-progress";
 
+import { readPromptTask, upsertPromptTask, type PromptTask } from "../../../../../../packages/cli/src/lib/prompt-tasks";
+import { useAuth } from "./useAuth";
+
 export type { Project };
 
 /** The full shape returned by useAgent — for typing components that receive it. */
@@ -41,13 +44,18 @@ interface AgentStreamEvent {
 const DEFAULT_MSG: ChatMessage[] = [{ role: "system", content: "Describe the app you want to build." }];
 
 export function useAgent() {
+  const { user } = useAuth();
+  const accountIdRef = useRef(user?.id);
+  accountIdRef.current = user?.id;
   const projectsMgr = useProjects();
   const sessionId = projectsMgr.currentId;
+  const [tasks, setTasks] = useState<PromptTask[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>(DEFAULT_MSG);
   const [isStreaming, setIsStreaming] = useState(false);
   // Waiting turns are intentionally UI-local: unlike messages, they have not
   // been sent to the agent and must remain editable/removable until they are.
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage<AIConfig>[]>([]);
+  const [queueScope, setQueueScope] = useState<string | null>(null);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const [tokensIn, setTokensIn] = useState(0);
@@ -122,7 +130,7 @@ export function useAgent() {
   // that finished while this device was backgrounded), falls back to D1 if the
   // DO has evicted (24h idle). Stable across renders; keyed off sessionId only.
   const loadHistory = useCallback(async () => {
-    if (!sessionId) { setMessages(DEFAULT_MSG); setDeployState(null); return; }
+    if (!sessionId) { setMessages(DEFAULT_MSG); setTasks([]); setDeployState(null); return; }
     if (isStreamingRef.current) return; // never clobber a live stream
     lastLoadRef.current = Date.now();
     const s = getSession();
@@ -131,7 +139,8 @@ export function useAgent() {
     setHistoryError(false);
     // The user may switch project while this load is in flight: its result
     // then belongs to a project no longer on screen and must not land (#755).
-    const stale = () => sessionIdRef.current !== sessionId;
+    const accountId = accountIdRef.current;
+    const stale = () => sessionIdRef.current !== sessionId || accountIdRef.current !== accountId;
     let d1Ok = false;
     try {
       // 1. Durable Object — authoritative + freshest.
@@ -139,7 +148,8 @@ export function useAgent() {
       if (stale()) return;
       if (doRes.ok) {
         const data = await doRes.json();
-        if (stale()) return;
+        if (stale() || isStreamingRef.current) return;
+        setTasks((Array.isArray(data.tasks) ? data.tasks : []).flatMap((row: unknown) => { const task = readPromptTask(row); return task ? [task] : []; }).slice(-50));
         const restored = restoreMessages(data.messages || []);
         if (restored.length > 0) {
           if (messagesRef.current.some((m) => m.role === "user") && isStreamingRef.current) return;
@@ -157,6 +167,7 @@ export function useAgent() {
           return;
         }
       }
+      setTasks([]); // Task outcomes are authoritative only in the owned DO ledger.
       // 2. D1 fallback — survives DO eviction.
       const d1Res = await fetch(`${API_URL}/v1/agent/sessions/${sessionId}`, { headers: authHeaders(s.token) });
       if (stale()) return;
@@ -182,7 +193,7 @@ export function useAgent() {
     }
     // markDeployed/rename are useCallback-stable; depending on the whole
     // projectsMgr object would change identity every render and loop.
-  }, [sessionId, projectsMgr.markDeployed, projectsMgr.rename]);
+  }, [sessionId, user?.id, projectsMgr.markDeployed, projectsMgr.rename]);
 
   // Reload on project switch.
   useEffect(() => { loadHistory(); }, [loadHistory]);
@@ -212,10 +223,14 @@ export function useAgent() {
     setIsStreaming(false);
     setMessages(DEFAULT_MSG);
     setQueuedMessages([]);
+    setQueueScope(null);
+    setTasks([]);
     setDeployState(null);
     setTokensIn(0);
     setTokensOut(0);
   }, []);
+
+  useEffect(() => { resetUI(); }, [user?.id, resetUI]);
 
   const createProject = useCallback((name: string) => {
     const id = projectsMgr.create(name);
@@ -284,13 +299,15 @@ export function useAgent() {
     setIsStreaming(true);
     const ctrl = new AbortController();
     streamAbortRef.current = ctrl;
-    const following = () => streamAbortRef.current === ctrl;
-    setMessages((prev) => [...prev, { role: "user", content: message }, { role: "assistant", content: "" }]);
+    const accountId = accountIdRef.current;
+    const following = () => streamAbortRef.current === ctrl && accountIdRef.current === accountId;
+    const localTurnId = crypto.randomUUID();
+    let activeTurnId: string = localTurnId;
+    setMessages((prev) => [...prev, { role: "user", content: message, turnId: localTurnId }, { role: "assistant", content: "", turnId: localTurnId }]);
     let assistantText = "";
     let lastEventId: string | null = null;
     // What the turn did, for when it ends without any reply text (#965).
     let deployPhase: string | null = null;
-    const localTurnId = crypto.randomUUID();
     const turnIds = new Set<string>([localTurnId]);
     let turnActivity: ActivityMessage[] = [];
     const noTextSummary = () =>
@@ -304,11 +321,12 @@ export function useAgent() {
       setMessages((prev) => {
         const updated = [...prev];
         for (let i = updated.length - 1; i >= 0; i--) {
-          if (updated[i].role === "assistant") {
-            updated[i] = { role: "assistant", content };
-            break;
+          if (updated[i].role === "assistant" && (updated[i].turnId === activeTurnId || updated[i].turnId === localTurnId)) {
+            updated[i] = { ...updated[i], content, turnId: activeTurnId };
+            return updated;
           }
         }
+        updated.push({ role: "assistant", content, turnId: activeTurnId });
         return updated;
       });
     };
@@ -316,6 +334,17 @@ export function useAgent() {
     const handleStreamEvent = (evt: AgentStreamEvent) => {
       if (!following()) return;
       switch (evt.type) {
+        case "task": {
+          let value: unknown;
+          try { value = JSON.parse(evt.data); } catch { break; }
+          const task = readPromptTask(value);
+          if (!task) break;
+          activeTurnId = task.id;
+          turnIds.add(task.id);
+          setTasks((previous) => upsertPromptTask(previous, task));
+          setMessages((previous) => previous.map((row) => row.turnId === localTurnId ? { ...row, turnId: task.id } : row));
+          break;
+        }
         case "text":
           assistantText += evt.data;
           updateAssistant(assistantText);
@@ -325,7 +354,7 @@ export function useAgent() {
         case "tool_result": {
           let value: unknown;
           try { value = JSON.parse(evt.data); } catch { break; }
-          const activity = activityFromEvent(evt.type, value, localTurnId, turnActivity);
+          const activity = activityFromEvent(evt.type, value, activeTurnId, turnActivity);
           if (!activity) break;
           if (activity.turnId) turnIds.add(activity.turnId);
           turnActivity = applyActivity(turnActivity, activity);
@@ -414,6 +443,11 @@ export function useAgent() {
       });
       if (!res.ok) {
         if (res.status === 409) {
+          // This request was explicitly not accepted. Keep it editable locally,
+          // follow the existing run, then submit it once that run finishes.
+          setQueueScope(`${accountId}:${sessionId}`);
+          setQueuedMessages((queue) => [{ id: localTurnId, content: message, config: aiConfig }, ...queue]);
+          setMessages((previous) => previous.filter((row) => row.turnId !== localTurnId));
           await reconnectLive();
           return;
         }
@@ -466,6 +500,7 @@ export function useAgent() {
   const sendMessage = useCallback(async (message: string, aiConfig: AIConfig) => {
     if (!sessionId || !message.trim()) return;
     if (isStreamingRef.current) {
+      setQueueScope(`${accountIdRef.current}:${sessionId}`);
       setQueuedMessages((queue) => addQueuedMessage(queue, {
         id: crypto.randomUUID(),
         content: message,
@@ -480,12 +515,12 @@ export function useAgent() {
   // remaining items stay visible and editable while that newly-started run is
   // in flight, then this effect advances the next one in FIFO order.
   useEffect(() => {
-    if (isStreamingRef.current || queuedMessages.length === 0) return;
+    if (isStreamingRef.current || queuedMessages.length === 0 || queueScope !== `${accountIdRef.current}:${sessionId}`) return;
     const { next, remaining } = takeNextQueuedMessage(queuedMessages);
     if (!next) return;
     setQueuedMessages(remaining);
     if (next.content.trim()) void streamMessage(next.content, next.config);
-  }, [queuedMessages, streamMessage]);
+  }, [queuedMessages, queueScope, sessionId, streamMessage]);
 
   const editQueuedMessage = useCallback((id: string, content: string) => {
     setQueuedMessages((queue) => editQueueItem(queue, id, content));
@@ -496,7 +531,7 @@ export function useAgent() {
   }, []);
 
   return {
-    messages, queuedMessages, isStreaming, isLoadingHistory, historyError, tokensIn, tokensOut, deployState,
+    messages, tasks, queuedMessages, isStreaming, isLoadingHistory, historyError, tokensIn, tokensOut, deployState,
     projects: projectsMgr.projects, currentProjectId: projectsMgr.currentId,
     projectsLoading: projectsMgr.loading, projectsError: projectsMgr.loadError, reloadProjects: projectsMgr.reload,
     sendMessage, editQueuedMessage, deleteQueuedMessage,

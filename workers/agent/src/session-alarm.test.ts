@@ -257,7 +257,7 @@ describe("/chat", () => {
     const body = (await second.json()) as any;
     expect(second.status).toBe(409);
     expect(second.headers.get("Retry-After")).toBe("2");
-    expect(second.headers.get("Last-Event-ID")).toBe("0");
+    expect(second.headers.get("Last-Event-ID")).toBe("1");
     expect(body).toMatchObject({
       error: "A build is already in progress.",
       turnId: (store.get("pendingTurn") as PendingTurn).turnId,
@@ -288,12 +288,12 @@ describe("/chat", () => {
 
     scriptSteps({ kind: "rate_limited" });
     await session.alarm();
-    expect(latestTurnLog(store).events).toHaveLength(1);
+    expect(latestTurnLog(store).events).toHaveLength(2);
 
     const second = await new AgentSession(state, env).fetch(chatRequest("again"));
     const body = (await second.json()) as any;
     expect(second.status).toBe(409);
-    expect(second.headers.get("Last-Event-ID")).toBe("1");
+    expect(second.headers.get("Last-Event-ID")).toBe("2");
     expect(body.turnId).toBe((store.get("pendingTurn") as PendingTurn).turnId);
   });
 });
@@ -484,9 +484,9 @@ describe("alarm()", () => {
     await drain(session, store);
 
     const events = parseSSE(await res.text());
-    expect(events.map((e) => e.id)).toEqual(["1", "2", "3"]);
-    expect(events.map((e) => e.data.type)).toEqual(["text", "text", "done"]);
-    expect(latestTurnLog(store).events.map((e: any) => e.seq)).toEqual([1, 2, 3]);
+    expect(events.map((e) => e.id)).toEqual(["1", "2", "3", "4", "5"]);
+    expect(events.map((e) => e.data.type)).toEqual(["task", "text", "text", "task", "done"]);
+    expect(latestTurnLog(store).events.map((e: any) => e.seq)).toEqual([1, 2, 3, 4, 5]);
   });
 
   it("reconnects with Last-Event-ID and replays only missed events", async () => {
@@ -504,14 +504,14 @@ describe("alarm()", () => {
 
     const live = await session.fetch(
       new Request("https://agent/live", {
-        headers: { Authorization: "Bearer tok", "Last-Event-ID": "1" },
+        headers: { Authorization: "Bearer tok", "Last-Event-ID": "2" },
       }),
     );
 
     const events = parseSSE(await live.text());
     expect(live.status).toBe(200);
-    expect(events.map((e) => e.id)).toEqual(["2", "3"]);
-    expect(events.map((e) => e.data.type)).toEqual(["text", "done"]);
+    expect(events.map((e) => e.id)).toEqual(["3", "4", "5"]);
+    expect(events.map((e) => e.data.type)).toEqual(["text", "task", "done"]);
     expect(events[0]!.data.data).toBe("two");
   });
 
@@ -530,9 +530,9 @@ describe("alarm()", () => {
     const live = await session.fetch(new Request("https://agent/live", { headers: { Authorization: "Bearer tok" } }));
     const events = parseSSE(await live.text());
     expect(live.status).toBe(200);
-    expect(events.map((e) => e.id)).toEqual(["1", "2"]);
-    expect(events.map((e) => e.data.type)).toEqual(["text", "done"]);
-    expect(events[0]!.data.data).toBe("complete");
+    expect(events.map((e) => e.id)).toEqual(["1", "2", "3", "4"]);
+    expect(events.map((e) => e.data.type)).toEqual(["task", "text", "task", "done"]);
+    expect(events[1]!.data.data).toBe("complete");
   });
 
   it("keeps tool arguments and results out of live events, legacy replay, history and D1", async () => {
@@ -550,7 +550,7 @@ describe("alarm()", () => {
       async (_files, emit) => {
         await emit({ type: "tool_progress", data: JSON.stringify({ ...call, phase: "preparing" }) });
         // Progress is durable before the model has finished generating the write.
-        expect(latestTurnLog(store).events[0].data).toContain("web/src/App.tsx");
+        expect(latestTurnLog(store).events.find((event: any) => event.type === "tool_progress").data).toContain("web/src/App.tsx");
         expect(JSON.stringify(latestTurnLog(store))).not.toContain("private-body-marker");
         await emit({ type: "tool_call", data: JSON.stringify(call) });
         await emit({
@@ -598,7 +598,7 @@ describe("alarm()", () => {
     expect(body).toContain("[REDACTED]");
     expect(body).not.toContain(API_KEY);
     const events = parseSSE(body);
-    expect(events.at(-1)).toMatchObject({ id: "2", data: { type: "done", data: "" } });
+    expect(events.at(-1)).toMatchObject({ id: "4", data: { type: "done", data: "" } });
   });
 
   it("reset cancels a persisted turn and its alarm", async () => {
@@ -643,7 +643,7 @@ describe("turn-loop robustness (#599)", () => {
     await running;
 
     expect(saved(store).errors).toEqual([]);
-    expect(saved(store).messages.at(-1)).toEqual(assistant("a long answer"));
+    expect(saved(store).messages.at(-1)).toMatchObject(assistant("a long answer"));
   });
 
   it("a step that returns after its turn stalled writes nothing", async () => {
@@ -700,7 +700,7 @@ describe("turn-loop robustness (#599)", () => {
     await drain(session, store);
 
     expect(stepMock).toHaveBeenCalledTimes(4);
-    expect(saved(store).messages.at(-1)).toEqual(assistant("Fixed and live"));
+    expect(saved(store).messages.at(-1)).toMatchObject(assistant("Fixed and live"));
   });
 
   it("stops with a notice after the follow-up limit when the build still fails", async () => {
@@ -833,7 +833,7 @@ describe("turn-loop robustness (#599)", () => {
     scriptSteps({ kind: "threw", message: `TypeError: fetch failed for ${API_KEY}` });
     await drain(session, store);
 
-    expect(saved(store).messages.at(-1)).toEqual({ role: "assistant", content: "Error: TypeError: fetch failed for [REDACTED]" });
+    expect(saved(store).messages.at(-1)).toMatchObject({ role: "assistant", content: "Error: TypeError: fetch failed for [REDACTED]" });
     expect(saved(store).errors.at(-1)).toMatchObject({ source: "agent-stream" });
     expect(JSON.stringify(d1Writes)).not.toContain(API_KEY);
   });
@@ -918,7 +918,7 @@ describe("read-only stall nudge (#37)", () => {
     expect(sent[2].at(-1)).toMatchObject({ role: "user", content: STALL_NUDGE });
     const saved = store.get("session") as any;
     expect(saved.files["web/src/App.tsx"]).toBe("<main/>");
-    expect(saved.messages).toContainEqual({ role: "user", content: STALL_NUDGE, internal: true });
+    expect(saved.messages).toContainEqual(expect.objectContaining({ role: "user", content: STALL_NUDGE, internal: true }));
     expect(saved.errors.some((e: any) => e.source === "agent-empty")).toBe(false);
     expect(latestTurnLog(store).events.some((e: any) => e.type === "error")).toBe(false);
   });
@@ -935,8 +935,8 @@ describe("read-only stall nudge (#37)", () => {
 
     expect(sent).toHaveLength(3); // exactly one nudge, no loop
     const saved = store.get("session") as any;
-    expect(saved.messages.at(-1)).toEqual({ role: "assistant", content: STALL_VISIBLE_ERROR });
-    expect(saved.errors.at(-1)).toMatchObject({ source: "agent-empty" });
+    expect(saved.messages.at(-1)).toMatchObject({ role: "assistant", content: STALL_VISIBLE_ERROR });
+    expect(saved.errors.at(-1)).toMatchObject({ source: "agent-incomplete" });
     const events = latestTurnLog(store).events;
     expect(events).toContainEqual(expect.objectContaining({ type: "error", data: STALL_VISIBLE_ERROR }));
     expect(store.has("pendingTurn")).toBe(false);
@@ -1250,5 +1250,60 @@ describe("connected starter session selection (#368)", () => {
     const next = await new AgentSession(state, env).fetch(new Request("https://agent/files", { headers }));
     await next.body?.cancel();
     expect((store.get("session") as any).files["web/src/App.tsx"]).toBe("// customized app");
+  });
+});
+
+describe("durable per-prompt task history (#996)", () => {
+  const headers = { Authorization: "Bearer tok", "X-Session-Id": "sess-1" };
+  it("retains independent outcomes after later turns replace the event log and a cold start", async () => {
+    const { state, store } = fakeState();
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    const first = await session.fetch(chatRequest(`Summarize this project ${API_KEY}`));
+    await first.body?.cancel();
+    scriptSteps({ kind: "final", appended: [assistant("Here is the project summary.")] });
+    await drain(session, store);
+    const firstId = store.get("latestTurnId") as string;
+    const second = await session.fetch(chatRequest("Fix wrapping"));
+    await second.body?.cancel();
+    scriptSteps({ kind: "stream_error", message: `Upstream failed ${API_KEY}` });
+    await drain(session, store);
+    const body = (await (await new AgentSession(state, env).fetch(new Request("https://agent/history", { headers }))).json()) as any;
+    expect(body.tasks).toHaveLength(2);
+    expect(body.tasks[0]).toMatchObject({ id: firstId, status: "completed", result: "Here is the project summary." });
+    expect(body.tasks[1]).toMatchObject({ prompt: "Fix wrapping", status: "failed" });
+    expect(body.tasks.every((task: any) => task.completedAt >= task.startedAt)).toBe(true);
+    expect(store.has(`turnEvents:${firstId}`)).toBe(false);
+    expect(body.messages.filter((message: any) => !message.internal).every((message: any) => message.turnId)).toBe(true);
+    const ledger = JSON.stringify(body.tasks);
+    expect(ledger).not.toContain(API_KEY);
+    expect(ledger).not.toMatch(/aiConfig|authHeader|Bearer tok|apiKey/);
+    await session.fetch(new Request("https://agent/reset", { method: "POST", headers }));
+    expect([...store.keys()].some((key) => key.startsWith("promptTask:"))).toBe(false);
+  });
+  it("keeps an unfinished search loop failed even when the app was already live", async () => {
+    const { state, store } = fakeState();
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    const res = await session.fetch(chatRequest("Fix all wrapping"));
+    await res.body?.cancel();
+    const saved = store.get("session") as any;
+    saved.appId = "existing";
+    saved.deployStatus = { phase: "live", appUrl: "https://existing.freeappstore.online" };
+    store.set("session", saved);
+    scriptSteps(
+      ...Array.from({ length: 8 }, (_, i) => ({
+        kind: "continue" as const,
+        appended: [
+          assistant("", [{ id: `search-${i}`, name: "search_files", input: { query: "missing wrapping" } }]),
+          { role: "tool_result" as const, content: "", toolResults: [{ id: `search-${i}`, content: "No matches for wrapping" }] },
+        ],
+      })),
+    );
+    await drain(new AgentSession(state, env), store);
+    const body = (await (await new AgentSession(state, env).fetch(new Request("https://agent/history", { headers }))).json()) as any;
+    expect(body.tasks[0]).toMatchObject({ status: "failed", reason: SEARCH_PROGRESS_ERROR });
+    expect(body.tasks[0].deployment).toBeUndefined();
+    expect(body.deployStatus.phase).toBe("live");
   });
 });

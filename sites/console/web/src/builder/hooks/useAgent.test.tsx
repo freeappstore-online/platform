@@ -130,3 +130,109 @@ it('restores file-specific results from the rich D1 fallback without source bodi
   expect(agent.messages.map((message) => message.content)).toEqual(['Read web/src/App.tsx'])
   expect(JSON.stringify(agent.messages)).not.toMatch(/key-marker|source-body-marker/)
 })
+
+const taskId = '00000000-0000-0000-0000-000000000001'
+const promptTask = { id: taskId, prompt: 'Fix wrapping', status: 'running', startedAt: 100, activities: [], changedFiles: [] }
+it('loads authoritative tasks and maps streamed prompt and reply to their own task', async () => {
+  await mount((url) => {
+    if (url.endsWith('/chat')) return sse([
+      { type: 'task', data: promptTask },
+      { type: 'text', data: 'Updated wrapping' },
+      { type: 'task', data: { ...promptTask, status: 'completed', completedAt: 200, result: 'Updated wrapping' } },
+    ])
+    return history('older prompt')
+  })
+  expect(agent.tasks).toEqual([]) // Legacy history never invents success.
+  await act(async () => agent.sendMessage('Fix wrapping', config))
+  expect(agent.tasks).toHaveLength(1)
+  expect(agent.tasks[0]).toMatchObject({ id: taskId, status: 'completed' })
+  expect(agent.messages.filter((m) => m.turnId === taskId).map((m) => m.content)).toEqual(['Fix wrapping', 'Updated wrapping'])
+  act(() => agent.switchProject('B'))
+  expect(agent.tasks).toEqual([])
+  await flush()
+})
+it('drops stale task history after switching projects and never sends local queued prompts on refresh', async () => {
+  const slowA = deferred()
+  const fetchMock = await mount((url) => {
+    if (url.endsWith('/session/A/history')) return slowA.promise
+    if (url.endsWith('/session/B/history')) return history('Beta')
+    return json({})
+  })
+  act(() => agent.switchProject('B'))
+  await flush()
+  slowA.resolve(json({ tasks: [promptTask], messages: [{ role: 'user', content: 'A' }] }))
+  await flush()
+  expect(agent.tasks).toEqual([])
+  expect(agent.queuedMessages).toEqual([])
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/chat'))).toBe(false)
+})
+it('keeps an explicitly rejected prompt in the local queue and never attaches it to the active task', async () => {
+  let chatCount = 0
+  let finishLive!: () => void
+  const liveGate = new Promise<void>((resolve) => { finishLive = resolve })
+  const fetchMock = await mount((url) => {
+    if (url.endsWith('/history')) return history('older prompt')
+    if (url.endsWith('/chat')) {
+      chatCount++
+      if (chatCount === 1) return json({ error: 'A build is already in progress.' }, 409)
+      return sse([{ type: 'task', data: promptTask }, { type: 'text', data: 'Updated wrapping' }, { type: 'task', data: { ...promptTask, status: 'completed', completedAt: 200 } }])
+    }
+    if (url.endsWith('/live')) return new Response(new ReadableStream({ async start(controller) {
+      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'task', data: JSON.stringify({ ...promptTask, id: '00000000-0000-0000-0000-000000000002', prompt: 'Other active prompt' }) })}\n\n`))
+      await liveGate
+      controller.close()
+    } }))
+    return json({})
+  })
+  let sending!: Promise<void>
+  act(() => { sending = agent.sendMessage('Fix wrapping', config) })
+  await flush()
+  expect(agent.queuedMessages.map((message) => message.content)).toEqual(['Fix wrapping'])
+  expect(agent.messages.some((message) => message.role === 'user' && message.content === 'Fix wrapping')).toBe(false)
+  expect(chatCount).toBe(1)
+  finishLive()
+  await act(async () => { await sending })
+  await flush()
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/chat'))).toHaveLength(2)
+  expect(agent.queuedMessages).toEqual([])
+  expect(agent.messages.filter((message) => message.role === 'user' && message.content === 'Fix wrapping')).toHaveLength(1)
+})
+it('clears task history and rejects late responses when the signed-in account changes', async () => {
+  const old = deferred()
+  let loads = 0
+  await mount((url) => url.endsWith('/history') ? (++loads === 1 ? old.promise : history('New account')) : json({}))
+  const other = { ...user, id: 'u2' }
+  localStorage.setItem('fas:session', JSON.stringify({ token: 'other', user: other }))
+  await act(async () => root.render(<AuthContext.Provider value={{ user: other, loading: false, signIn: () => {}, signOut: () => {} }}><Probe /></AuthContext.Provider>))
+  old.resolve(json({ tasks: [promptTask], messages: [{ role: 'user', content: 'Private old prompt' }] }))
+  await flush()
+  expect(agent.tasks).toEqual([])
+  expect(agent.messages.some((message) => message.content === 'Private old prompt')).toBe(false)
+})
+it('does not submit an old account or project queue after switching while a run is active', async () => {
+  let finish!: () => void
+  const gate = new Promise<void>((resolve) => { finish = resolve })
+  let chats = 0
+  await mount((url) => {
+    if (url.endsWith('/history')) return history('Owned history')
+    if (url.endsWith('/chat')) {
+      chats++
+      return new Response(new ReadableStream({ async start(controller) { await gate; controller.close() } }))
+    }
+    return json({})
+  })
+  let sending!: Promise<void>
+  act(() => { sending = agent.sendMessage('First prompt', config) })
+  await flush()
+  await act(async () => { await agent.sendMessage('Never submit after switching', config) })
+  expect(agent.queuedMessages).toHaveLength(1)
+  const other = { ...user, id: 'u2' }
+  localStorage.setItem('fas:session', JSON.stringify({ token: 'other', user: other }))
+  await act(async () => root.render(<AuthContext.Provider value={{ user: other, loading: false, signIn: () => {}, signOut: () => {} }}><Probe /></AuthContext.Provider>))
+  await flush()
+  expect(agent.queuedMessages).toEqual([])
+  expect(chats).toBe(1)
+  finish()
+  await act(async () => { await sending })
+  expect(chats).toBe(1)
+})

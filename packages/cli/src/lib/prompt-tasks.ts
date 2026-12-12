@@ -1,0 +1,113 @@
+import { readActivity, safeActivityPath, type ToolActivity } from './agent-activity.js';
+
+/** A server-recorded prompt execution, independent of an app's deployment badge. */
+export interface PromptTask {
+  id: string;
+  prompt: string;
+  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  startedAt: number;
+  completedAt?: number;
+  result?: string;
+  reason?: string;
+  activities: ToolActivity[];
+  changedFiles: string[];
+  deployment?: string;
+  truncated?: boolean;
+  checks?: Array<{ name: string; status: 'pass' | 'fail' }>;
+}
+
+export const MAX_PROMPT_TASKS = 50;
+export const MAX_TASK_ACTIVITIES = 40;
+export const MAX_TASK_BYTES = 64 * 1024;
+
+/** Leave ample room below a Durable Object storage value's byte limit. */
+export function boundPromptTask(task: PromptTask): PromptTask {
+  const bounded = {
+    ...task,
+    activities: task.activities.slice(-MAX_TASK_ACTIVITIES),
+    changedFiles: task.changedFiles.slice(0, 50),
+    ...(task.checks ? { checks: task.checks.slice(0, 20) } : {}),
+  };
+  const bytes = () => new TextEncoder().encode(JSON.stringify(bounded)).byteLength;
+  while (bytes() > MAX_TASK_BYTES && bounded.activities.length) {
+    bounded.activities.shift();
+    bounded.truncated = true;
+  }
+  while (bytes() > MAX_TASK_BYTES && bounded.changedFiles.length) {
+    bounded.changedFiles.shift();
+    bounded.truncated = true;
+  }
+  while (bytes() > MAX_TASK_BYTES && bounded.checks?.length) {
+    bounded.checks.pop();
+    bounded.truncated = true;
+  }
+  if (bytes() > MAX_TASK_BYTES) {
+    bounded.prompt = bounded.prompt.slice(0, 4000);
+    if (bounded.result) bounded.result = bounded.result.slice(0, 4000);
+    if (bounded.reason) bounded.reason = bounded.reason.slice(0, 500);
+    bounded.truncated = true;
+  }
+  return bounded;
+}
+
+export function readPromptTask(value: unknown): PromptTask | null {
+  if (!value || typeof value !== 'object') return null;
+  const task = value as Record<string, unknown>;
+  if (
+    typeof task.id !== 'string' ||
+    !/^[a-f0-9-]{36}$/.test(task.id) ||
+    typeof task.prompt !== 'string' ||
+    !['running', 'completed', 'failed', 'interrupted'].includes(String(task.status)) ||
+    typeof task.startedAt !== 'number' ||
+    !Number.isFinite(task.startedAt)
+  )
+    return null;
+  return boundPromptTask({
+    id: task.id,
+    prompt: task.prompt.slice(0, 4000),
+    status: task.status as PromptTask['status'],
+    startedAt: task.startedAt,
+    ...(task.truncated === true ? { truncated: true } : {}),
+    ...(typeof task.completedAt === 'number' && Number.isFinite(task.completedAt)
+      ? { completedAt: task.completedAt }
+      : {}),
+    ...(typeof task.result === 'string' ? { result: task.result.slice(0, 4000) } : {}),
+    ...(typeof task.reason === 'string' ? { reason: task.reason.slice(0, 500) } : {}),
+    activities: (Array.isArray(task.activities) ? task.activities : [])
+      .flatMap((entry) => {
+        const activity = readActivity(entry, 'unconfirmed');
+        return activity ? [activity] : [];
+      })
+      .slice(-MAX_TASK_ACTIVITIES),
+    ...(Array.isArray(task.checks)
+      ? {
+          checks: task.checks.slice(0, 20).flatMap((value) => {
+            if (!value || typeof value !== 'object') return [];
+            const check = value as Record<string, unknown>;
+            return typeof check.name === 'string' &&
+              (check.status === 'pass' || check.status === 'fail')
+              ? [{ name: check.name.slice(0, 100), status: check.status }]
+              : [];
+          }),
+        }
+      : {}),
+    changedFiles: (Array.isArray(task.changedFiles) ? task.changedFiles : [])
+      .flatMap((path) => {
+        const safe = safeActivityPath(path);
+        return safe ? [safe] : [];
+      })
+      .slice(0, 50),
+    ...(typeof task.deployment === 'string' &&
+    ['provisioning', 'pushing', 'building', 'verifying', 'deploying', 'live', 'error'].includes(
+      task.deployment,
+    )
+      ? { deployment: task.deployment }
+      : {}),
+  });
+}
+
+export function upsertPromptTask(tasks: PromptTask[], task: PromptTask): PromptTask[] {
+  return [...tasks.filter((row) => row.id !== task.id), task]
+    .sort((a, b) => a.startedAt - b.startedAt)
+    .slice(-MAX_PROMPT_TASKS);
+}

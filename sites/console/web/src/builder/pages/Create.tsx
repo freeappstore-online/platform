@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Nav } from "../components/Nav";
+import { TaskHistory } from "../components/TaskHistory";
 import { ChatMessage } from "../components/ChatMessage";
 import { WorkspacePreview } from "../components/studio/WorkspacePreview";
 import { MyAppsConsole } from "../components/MyAppsConsole";
@@ -270,6 +271,7 @@ export function Create() {
             />
           </div>
           <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 min-h-0">
+            <TaskHistory tasks={agent.tasks} messages={agent.messages} queuedCount={agent.queuedMessages.length} />
             <div className="flex-1" />
             {agent.historyError && agent.messages.length <= 1 ? (
               <div className="self-center text-center py-8">
