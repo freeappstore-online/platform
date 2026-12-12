@@ -41,6 +41,7 @@ import {
   trackRepair,
 } from "./repair";
 import { fetchRepoFiles } from "./repo-import";
+import { SEARCH_PROGRESS_ERROR, type SearchProgress, searchProgress, searchProgressPrompt } from "./search-progress";
 import { APP_ARCHETYPES, type AppArchetype, type AppPreset, applyCapabilitiesToTemplate, getTemplateFiles } from "./template";
 import { boundedToolOutput } from "./tool-output";
 import { type PreviewDiagnostics, parsePreviewDiagnostics, previewFiles, workspaceRevision } from "./workspace";
@@ -173,6 +174,8 @@ export interface PendingTurn {
   anyToolCalls: boolean;
   /** Set once the #37 read-only-stall nudge has been sent in this LLM phase. */
   nudged?: boolean;
+  /** Persists across alarms and phase changes; never exposes source/search bodies. */
+  searchProgress?: SearchProgress;
   infraQueue: ToolCall[];
   infraResults: ToolResult[];
   /** Follow-up rounds already started in this turn. */
@@ -943,14 +946,27 @@ export class AgentSession implements DurableObject {
     );
     pending.prepared.messages.push(...appended);
     pending.newMessages.push(...appended);
+    const filesChanged =
+      files.size !== Object.keys(session.files).length ||
+      Object.entries(session.files).some(([path, content]) => files.get(path) !== content);
     session.files = Object.fromEntries(files);
     delete session.previewDiagnostics;
     if (step.kind === "final") return this.finishFinalStep(session, pending, pending.prepared, step.appended.length === 0);
     this.commitPhaseMessages(session, pending);
     pending.anyToolCalls = true;
     if (step.kind === "infra") {
+      // A requested action gets its real result before judging further searches.
+      if (pending.searchProgress) pending.searchProgress.unchanged = 0;
       pending.infraQueue = step.infraRequests.map((r) => r.toolCall);
       return this.finishLlmPhase(session, pending);
+    }
+    const searches = await searchProgress(pending.searchProgress, appended, filesChanged, pending.nudged);
+    pending.searchProgress = searches.progress;
+    if (searches.action === "stop") return this.stopIncompleteTurn(session, pending, SEARCH_PROGRESS_ERROR);
+    if (searches.action === "nudge") {
+      pending.nudged = true;
+      appendStallNudge(pending.prepared.messages, pending.newMessages, searchProgressPrompt(pending.message));
+      this.commitPhaseMessages(session, pending);
     }
     pending.loopIndex++;
     return stepDelayMs(pending.aiConfig);

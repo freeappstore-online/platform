@@ -33,6 +33,12 @@ export function classifyDiagnostic(message: string) {
   const http = /(?:HTTP|status|API error)\s*[:=(]?\s*([45]\d\d)\b/i.exec(message);
   const httpStatus = http ? Number(http[1]) : undefined;
   const base = httpStatus ? { httpStatus } : {};
+  if (/Search stopped because repeated queries returned no new project evidence/i.test(message))
+    return {
+      ...base,
+      code: "search_no_progress",
+      explanation: "Repeated searches returned no new project evidence after a recovery prompt; the requested work remains unfinished.",
+    };
   if (/stalled|timed?\s*out|timeout/i.test(message))
     return { ...base, code: "timeout", explanation: "A recorded operation stopped making progress or exceeded its time limit." };
   if (/empty-no-output|stopped without a reply/i.test(message))

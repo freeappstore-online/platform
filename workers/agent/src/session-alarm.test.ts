@@ -6,10 +6,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepOutcome } from "./agent";
 import { runAgentStep, STALL_NUDGE, STALL_VISIBLE_ERROR } from "./agent";
+import { getConfig } from "./config";
 import { computeFileDelta } from "./deploy";
 import { executeInfraTool } from "./infra-exec";
 import type { Message } from "./providers/types";
+import { SEARCH_PROGRESS_ERROR } from "./search-progress";
 import { AgentSession, excessMessages, INFRA_STALL_THRESHOLD_MS, type PendingTurn, STALL_THRESHOLD_MS } from "./session";
+import { executeTool } from "./tools";
 
 vi.mock("./agent", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./agent")>();
@@ -937,6 +940,93 @@ describe("read-only stall nudge (#37)", () => {
     const events = latestTurnLog(store).events;
     expect(events).toContainEqual(expect.objectContaining({ type: "error", data: STALL_VISIBLE_ERROR }));
     expect(store.has("pendingTurn")).toBe(false);
+  });
+});
+
+describe("repeated project searches stop with an honest unfinished outcome (#997)", () => {
+  async function startSearchTurn() {
+    const { state, store } = fakeState();
+    const { env, d1Writes } = fakeEnv();
+    const seed = new AgentSession(state, env);
+    await seed.fetch(new Request("https://agent/workspace", { headers: { Authorization: "Bearer tok", "X-Session-Id": "sess-1" } }));
+    const project = store.get("session") as any;
+    project.appId = "pantry-tracker";
+    project.files["web/src/index.css"] = ":root { color: green; }";
+    store.set("session", project);
+    const session = new AgentSession(state, env);
+    const response = await session.fetch(chatRequest("make the SDK install text wrap"));
+    await response.body?.cancel();
+    return { session, state, store, env, d1Writes };
+  }
+  const search =
+    (id: string) =>
+    async (files: Map<string, string>): Promise<StepOutcome> => {
+      const call = { id, name: "search_files", input: { pattern: `sdk-only-install-text-${id}` } };
+      const output = await executeTool(call, files, getConfig("apps"));
+      return { kind: "continue", appended: [assistant("", [call]), { role: "tool_result", content: "", toolResults: [output] }] };
+    };
+
+  it("persists one recovery prompt across cold alarms, then stops before the 25-step limit", async () => {
+    const { state, store, env, d1Writes } = await startSearchTurn();
+    scriptSteps(...Array.from({ length: 8 }, (_, i) => search(String(i))));
+    for (let i = 0; i < 8; i++) await new AgentSession(state, env).alarm();
+    expect(stepMock).toHaveBeenCalledTimes(8);
+    expect(store.has("pendingTurn")).toBe(false);
+    const saved = store.get("session") as any;
+    const recovery = saved.messages.filter(
+      (m: Message) => m.internal && m.content.includes("Repeated searches have returned no new project evidence"),
+    );
+    expect(recovery).toHaveLength(1);
+    expect(recovery[0].content).toContain("make the SDK install text wrap");
+    expect(saved.messages.at(-1)).toMatchObject({ role: "assistant", content: SEARCH_PROGRESS_ERROR });
+    expect(saved.errors.at(-1)).toMatchObject({ source: "agent-incomplete", message: `incomplete-task: ${SEARCH_PROGRESS_ERROR}` });
+    expect(d1Writes.some((write) => write.errors.some((error) => error.message.includes("Search stopped because")))).toBe(true);
+    expect(latestTurnLog(store).events).toContainEqual(expect.objectContaining({ type: "error", data: SEARCH_PROGRESS_ERROR }));
+    expect(saved.files["web/src/index.css"]).toBe(":root { color: green; }");
+    expect(infraMock).not.toHaveBeenCalled();
+  });
+
+  it("uses recovery to continue a real change rather than forcing a terminal failure", async () => {
+    const { session, store } = await startSearchTurn();
+    scriptSteps(
+      ...Array.from({ length: 4 }, (_, i) => search(String(i))),
+      async (files) => {
+        const call = {
+          id: "write",
+          name: "write_file",
+          input: { path: "web/src/index.css", content: ":root { overflow-wrap: anywhere; }" },
+        };
+        const result = await executeTool(call, files, getConfig("apps"));
+        return { kind: "continue", appended: [assistant("", [call]), { role: "tool_result", content: "", toolResults: [result] }] };
+      },
+      { kind: "final", appended: [assistant("Updated the draft stylesheet. It has not been published.")] },
+    );
+    await drain(session, store);
+    expect(stepMock).toHaveBeenCalledTimes(6);
+    expect((store.get("session") as any).files["web/src/index.css"]).toContain("overflow-wrap");
+    expect((store.get("session") as any).errors.some((error: any) => error.message.includes("Search stopped because"))).toBe(false);
+  });
+
+  it("does not block a requested deployment after a batch of empty searches", async () => {
+    const { session, store } = await startSearchTurn();
+    const deploy = { id: "push", name: "push_update", input: { app_id: "pantry-tracker" } };
+    scriptSteps(
+      ...Array.from({ length: 3 }, (_, i) => search(String(i))),
+      async (files) => {
+        const step = await search("fourth")(files);
+        if (step.kind !== "continue") throw new Error("unexpected fixture");
+        step.appended[0].toolCalls!.push(deploy);
+        return { kind: "infra", appended: step.appended, infraRequests: [{ toolCall: deploy }] };
+      },
+      { kind: "final", appended: [assistant("The checked deployment is live.")] },
+    );
+    infraMock.mockImplementation(async (_call, context) => {
+      await context.onDeployStatus({ phase: "live" });
+      return "Deployment live";
+    });
+    await drain(session, store);
+    expect(infraMock).toHaveBeenCalledTimes(1);
+    expect((store.get("session") as any).errors.some((error: any) => error.message.includes("Search stopped because"))).toBe(false);
   });
 });
 
