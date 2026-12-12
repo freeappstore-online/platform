@@ -194,8 +194,17 @@ describe("alarm loop on a real Durable Object (#41)", () => {
         await state.storage.put("pendingTurn", pending);
         await state.storage.setAlarm(Date.now() + 60_000);
       });
-      await evictDurableObject(stubFor("alarm-stalled"));
-      await releaseHeldModel(script);
+      // Begin isolate eviction before releasing the Node-side provider fixture.
+      // workerd can wait for outstanding outbound I/O during teardown, so awaiting
+      // eviction first deadlocks on the request this test deliberately held.
+      const eviction = evictDurableObject(stubFor("alarm-stalled"));
+      expect(await releaseHeldModel(script)).toBe(1);
+      await eviction;
+      // The old step must not have saved a reply or cleared the stale turn while
+      // teardown completed. The fresh isolate, not that old step, handles retry.
+      expect(await pendingOf("alarm-stalled")).toMatchObject({ phase: "main" });
+      expect((await pendingOf("alarm-stalled"))!.heartbeat).toBeLessThan(Date.now() - 60 * 60 * 1000 + 5000);
+      expect((await history("alarm-stalled")).messages.at(-1)?.content).toBe(script);
       await runDurableObjectAlarm(stubFor("alarm-stalled"));
 
       expect(await pendingOf("alarm-stalled")).toBeUndefined();
