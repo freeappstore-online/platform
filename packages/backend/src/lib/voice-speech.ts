@@ -26,6 +26,10 @@ export const VOICE_LIMITS = {
   pcmBytes: 24_000 * 2 * 90,
   frameBytes: 262_144,
   frames: 2048,
+  cancelPollMs: 1000,
+  cancelQueryMs: 1000,
+  cancelTtlMs: 120_000,
+  cancelEntries: 64,
 } as const;
 export type VoiceName = (typeof VOICE_VOICES)[number];
 
@@ -40,12 +44,32 @@ export class VoiceError extends Error {
   }
 }
 
-export function voiceInput(value: unknown): { text: string; voice: VoiceName } {
+export function voiceRequestId(value: unknown): string {
+  if (
+    typeof value !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+  )
+    throw new VoiceError('invalid_request', 400, 'Use a valid voice request ID.');
+  return value.toLowerCase();
+}
+
+export function voiceCancelInput(value: unknown): string {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    Object.keys(value).some((key) => key !== 'requestId')
+  )
+    throw new VoiceError('invalid_request', 400, 'Provide a voice request ID.');
+  return voiceRequestId((value as Record<string, unknown>).requestId);
+}
+
+export function voiceInput(value: unknown): { text: string; voice: VoiceName; requestId?: string } {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new VoiceError('invalid_request', 400, 'Provide text and a supported voice.');
   const input = value as Record<string, unknown>;
   if (
-    Object.keys(input).some((key) => key !== 'text' && key !== 'voice') ||
+    Object.keys(input).some((key) => key !== 'text' && key !== 'voice' && key !== 'requestId') ||
     typeof input.text !== 'string' ||
     !input.text.trim() ||
     input.text.length > VOICE_LIMITS.textCharacters ||
@@ -56,7 +80,120 @@ export function voiceInput(value: unknown): { text: string; voice: VoiceName } {
       400,
       'Use 1–1000 text characters and a supported voice.',
     );
-  return { text: input.text, voice: (input.voice ?? 'marin') as VoiceName };
+  return {
+    text: input.text,
+    voice: (input.voice ?? 'marin') as VoiceName,
+    ...(input.requestId === undefined ? {} : { requestId: voiceRequestId(input.requestId) }),
+  };
+}
+
+export async function recordVoiceCancellation(
+  db: D1Database,
+  userId: string,
+  requestId: string,
+  now = Date.now(),
+): Promise<void> {
+  await db.batch([
+    db
+      .prepare('DELETE FROM voice_cancellations WHERE user_id = ? AND expires_at <= ?')
+      .bind(userId, now),
+    db
+      .prepare(
+        'INSERT INTO voice_cancellations (user_id, request_id, expires_at) VALUES (?, ?, ?) ON CONFLICT(user_id, request_id) DO UPDATE SET expires_at = excluded.expires_at',
+      )
+      .bind(userId, requestId, now + VOICE_LIMITS.cancelTtlMs),
+    // Retain this cancellation and the newest63 others, never an unbounded UUID log.
+    db
+      .prepare(`DELETE FROM voice_cancellations WHERE user_id = ?1 AND request_id != ?2 AND request_id NOT IN (
+      SELECT request_id FROM voice_cancellations WHERE user_id = ?1 AND request_id != ?2 ORDER BY expires_at DESC, request_id DESC LIMIT ?3
+    )`)
+      .bind(userId, requestId, VOICE_LIMITS.cancelEntries - 1),
+  ]);
+}
+
+export function watchVoiceCancellation(
+  db: D1Database,
+  userId: string,
+  requestId: string,
+  signal: AbortSignal,
+  abort: (error: VoiceError) => void,
+): { ready: Promise<void>; done: Promise<void>; stop: () => void } {
+  let stopped = false;
+  let wake!: () => void;
+  let markReady!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve;
+  });
+  const stoppedPromise = new Promise<null>((resolve) => {
+    wake = () => resolve(null);
+  });
+  const stop = () => {
+    stopped = true;
+    wake();
+  };
+  signal.addEventListener('abort', stop, { once: true });
+  const done = (async () => {
+    try {
+      while (!stopped && !signal.aborted) {
+        const started = Date.now();
+        let queryTimer: ReturnType<typeof setTimeout> | undefined;
+        let cancelled: unknown;
+        try {
+          cancelled = await Promise.race([
+            db
+              .prepare(
+                'SELECT 1 FROM voice_cancellations WHERE user_id = ? AND request_id = ? AND expires_at > ?',
+              )
+              .bind(userId, requestId, started)
+              .first(),
+            stoppedPromise,
+            new Promise<never>((_resolve, reject) => {
+              queryTimer = setTimeout(
+                () => reject(new Error('Cancellation check deadline')),
+                VOICE_LIMITS.cancelQueryMs,
+              );
+            }),
+          ]);
+        } catch {
+          if (!stopped && !signal.aborted)
+            abort(
+              new VoiceError(
+                'speech_unavailable',
+                503,
+                'Voice cancellation could not be checked. Try again later.',
+              ),
+            );
+          return;
+        } finally {
+          clearTimeout(queryTimer);
+          markReady();
+        }
+        if (stopped || signal.aborted) return;
+        if (cancelled) {
+          abort(new VoiceError('aborted', 499, 'Voice playback was cancelled.'));
+          return;
+        }
+        let delay: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            stoppedPromise,
+            new Promise<void>((resolve) => {
+              delay = setTimeout(
+                resolve,
+                Math.max(0, VOICE_LIMITS.cancelPollMs - (Date.now() - started)),
+              );
+            }),
+          ]);
+        } finally {
+          clearTimeout(delay);
+        }
+      }
+    } finally {
+      markReady();
+      signal.removeEventListener('abort', stop);
+    }
+  })();
+  return { ready, done, stop };
 }
 
 export async function readVoiceInput(request: Request, signal: AbortSignal): Promise<unknown> {
@@ -113,7 +250,8 @@ export async function reserveVoice(
   const result = await db
     .prepare(`
     INSERT INTO voice_usage (user_id, day, characters, calls, minute, minute_calls, active_id, active_until)
-    VALUES (?1, ?2, ?3, 1, ?4, 1, ?5, ?6)
+    SELECT ?1, ?2, ?3, 1, ?4, 1, ?5, ?6
+    WHERE NOT EXISTS (SELECT 1 FROM voice_cancellations WHERE user_id = ?1 AND request_id = ?5 AND expires_at > ?7)
     ON CONFLICT(user_id) DO UPDATE SET
       day = excluded.day,
       characters = CASE WHEN voice_usage.day = excluded.day THEN voice_usage.characters + excluded.characters ELSE excluded.characters END,
@@ -141,6 +279,15 @@ export async function reserveVoice(
     )
     .run();
   if (result.meta.changes) return;
+  if (
+    await db
+      .prepare(
+        'SELECT 1 FROM voice_cancellations WHERE user_id = ? AND request_id = ? AND expires_at > ?',
+      )
+      .bind(userId, id, now)
+      .first()
+  )
+    throw new VoiceError('aborted', 499, 'Voice playback was cancelled.');
   const active = await db
     .prepare(
       'SELECT day, characters, calls, minute, minute_calls, active_until FROM voice_usage WHERE user_id = ?',

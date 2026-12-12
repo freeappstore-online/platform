@@ -1,5 +1,6 @@
 // Actions only: bundles an isolated fixture, never a production build.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -50,6 +51,7 @@ const runtime = new Miniflare(
         compatibilityDate: '2026-01-01',
         compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
         serviceBindings: { VOICE_PROVIDER: 'voice-provider-fixture' },
+        d1Databases: { VOICE_DB: 'voice-cancellation-fixture' },
         // Bypass Wrangler's dev proxy: client socket terminates on this Worker.
         unsafeDirectSockets: [{ host: '127.0.0.1', port: 0 }],
       },
@@ -90,6 +92,13 @@ async function waitFor(label, check, timeout = 5000) {
   );
 }
 try {
+  const db = await runtime.getD1Database('VOICE_DB', 'fas-voice-runtime-test');
+  await db.prepare('CREATE TABLE users(id TEXT PRIMARY KEY)').run();
+  await db.prepare("INSERT INTO users VALUES ('fixture')").run();
+  for (const migration of ['0075_voice_usage.sql', '0076_voice_cancellations.sql'])
+    await db
+      .prepare(await readFile(new URL(`../migrations/${migration}`, import.meta.url), 'utf8'))
+      .run();
   const origin = await runtime.unsafeGetDirectURL('fas-voice-runtime-test');
   const url = (path) => new URL(path, origin);
   const response = await fetch(url('/speak'));
@@ -102,6 +111,29 @@ try {
     stats = await (await fetch(url('/stats'))).json();
     return stats;
   };
+  const preCancelledId = crypto.randomUUID();
+  assert.equal(
+    (
+      await fetch(url('/cancel'), {
+        method: 'POST',
+        body: JSON.stringify({ requestId: preCancelledId }),
+      })
+    ).status,
+    204,
+  );
+  const beforePreCancel = await readStats();
+  assert.equal(
+    (
+      await fetch(url('/pending-explicit'), {
+        method: 'POST',
+        body: JSON.stringify({ text: 'pending', voice: 'marin', requestId: preCancelledId }),
+      })
+    ).status,
+    499,
+  );
+  const afterPreCancel = await readStats();
+  assert.equal(afterPreCancel.providerStarts, beforePreCancel.providerStarts);
+  assert.equal(afterPreCancel.calls, beforePreCancel.calls);
   const results = [];
   for (const control of [
     { name: 'plain buffered work', path: '/pending-plain' },
@@ -183,10 +215,15 @@ try {
       const beforeBrowser = await readStats();
       await page.evaluate(() => {
         globalThis.voiceAbort = new AbortController();
-        globalThis.voicePending = fetch('/pending', {
+        globalThis.voiceRequestId = crypto.randomUUID();
+        globalThis.voicePending = fetch('/pending-explicit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: 'pending', voice: 'marin' }),
+          body: JSON.stringify({
+            text: 'pending',
+            voice: 'marin',
+            requestId: globalThis.voiceRequestId,
+          }),
           signal: globalThis.voiceAbort.signal,
         }).catch((error) => error.name);
       });
@@ -195,6 +232,19 @@ try {
         async () => (await readStats()).providerStarts > beforeBrowser.providerStarts,
       );
       await page.evaluate(() => globalThis.voiceAbort.abort());
+      assert.equal(
+        await page.evaluate(
+          async () =>
+            (
+              await fetch('/cancel', {
+                method: 'POST',
+                body: JSON.stringify({ requestId: globalThis.voiceRequestId }),
+                keepalive: true,
+              })
+            ).status,
+        ),
+        204,
+      );
       assert.equal(await page.evaluate(() => globalThis.voicePending), 'AbortError');
       await waitFor('Chromium abort cleanup', async () => (await readStats()).pending === 0);
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -203,7 +253,16 @@ try {
         Object.keys(afterBrowser).map((key) => [key, afterBrowser[key] - beforeBrowser[key]]),
       );
       console.log(`Voice runtime Chromium fetch abort ${JSON.stringify(browserDelta)}`);
-      assertCancelled('Chromium fetch abort', browserDelta);
+      assert.equal(
+        browserDelta.explicitCancels,
+        1,
+        'Chromium explicit cancel must reach production D1 watcher',
+      );
+      assert.equal(browserDelta.pending, 0);
+      assert.equal(browserDelta.active, 0, 'Matching D1 lease must be released');
+      assert.equal(browserDelta.timeouts, 0, 'Explicit cancellation must beat fallback');
+      assert.equal(browserDelta.pollFailures, 0);
+      assert.ok(browserDelta.closes >= 1, 'Independent provider must close');
     } finally {
       await browser.close();
     }
