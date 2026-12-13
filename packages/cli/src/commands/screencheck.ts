@@ -776,26 +776,30 @@ type Browser = {
   close: () => Promise<void>;
 };
 
-async function loadPlaywright(
+export async function loadPlaywright(
   targetDir: string,
 ): Promise<{ launch: () => Promise<Browser> } | null> {
   // playwright is an OPTIONAL peer dep installed in the user's project,
   // not in the CLI's own node_modules. Resolve from the target dir so
   // the user can `pnpm add -D playwright` in their app and have it Just
   // Work, rather than needing it co-located with a globally-installed CLI.
-  try {
-    const require = createRequire(join(targetDir, 'package.json'));
-    const resolved = require.resolve('playwright');
-    const mod = (await import(pathToFileURL(resolved).href)) as {
-      // playwright ships CJS, so named exports surface under `default`
-      // when ESM-imported. Try both shapes for forward-compat.
-      chromium?: { launch: () => Promise<Browser> };
-      default?: { chromium: { launch: () => Promise<Browser> } };
-    };
-    return mod.chromium ?? mod.default?.chromium ?? null;
-  } catch {
-    return null;
+  // `@playwright/test`, which most apps have for e2e tests, exports the same browsers.
+  const require = createRequire(join(targetDir, 'package.json'));
+  for (const name of ['playwright', '@playwright/test']) {
+    try {
+      const mod = (await import(pathToFileURL(require.resolve(name)).href)) as {
+        // playwright ships CJS, so named exports surface under `default`
+        // when ESM-imported. Try both shapes for forward-compat.
+        chromium?: { launch: () => Promise<Browser> };
+        default?: { chromium: { launch: () => Promise<Browser> } };
+      };
+      const chromium = mod.chromium ?? mod.default?.chromium;
+      if (chromium) return chromium;
+    } catch {
+      // not installed under this name
+    }
   }
+  return null;
 }
 
 function runShell(cmd: string, args: string[], cwd: string): Promise<void> {

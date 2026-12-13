@@ -10,6 +10,7 @@ import {
   fits,
   gotoSettled,
   isPhonePortrait,
+  loadPlaywright,
   mobileWarningLines,
   pickMatrix,
   readManifest,
@@ -263,6 +264,17 @@ describe('UI rules (#919)', () => {
       '[tap-target] <button.tiny> tap target is under 44x44px (at phone 390×844, default text; phone 390×844, Huge text)',
     ]);
     expect(uiRuleLines([{ viewport: 'phone 390×844, default text', warnings: [] }])).toEqual([]);
+  });
+});
+
+describe('loadPlaywright (#1002)', () => {
+  it('accepts an app that has only @playwright/test', async () => {
+    const e2e = new URL('../../../e2e', import.meta.url).pathname;
+    expect(await loadPlaywright(e2e)).toHaveProperty('launch');
+  });
+
+  it('is null when neither package is installed', async () => {
+    expect(await loadPlaywright(tmpdir())).toBeNull();
   });
 });
 
