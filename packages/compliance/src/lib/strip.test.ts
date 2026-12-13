@@ -68,6 +68,34 @@ describe('stripCommentsOnly', () => {
   });
 });
 
+describe('regex and template literals (#1005)', () => {
+  const kept = [
+    String.raw`r.split("/").map(e=>e.replace(/\//g,"%2F")).join("/");sw.register(a)`,
+    String.raw`let z=y.replace(/^\//,"").split("/");sw.register(a)`,
+    String.raw`if(a)/['"]\/\//.test(b);sw.register(a)`,
+    'x=/[/*]/;sw.register(a)',
+    String.raw`return/\/\*/.test(a),sw.register(a)`,
+    'a=b/c;d=e/f;sw.register(a)',
+    'a=(b+c)/2;d="//";sw.register(a)',
+    'x++/2;y="//";sw.register(a)',
+    'a=`x${b?`y${c}`:"`"}//z`;sw.register(a)',
+    'const b = <a href="//x">{y}</a>;sw.register(a)',
+  ];
+  for (const src of kept)
+    it(`finds no comment in ${src}`, () => {
+      expect(stripCommentsOnly(src)).toBe(src);
+    });
+
+  it('still blanks comments after a regex or a division', () => {
+    expect(stripCommentsOnly('a=/x/g//c')).toBe('a=/x/g   ');
+    expect(stripCommentsOnly('a=b/2/*c*/+`${d/*e*/}`')).toBe('a=b/2     +`${d     }`');
+  });
+
+  it('blanks template text but keeps the code inside it', () => {
+    expect(stripCommentsAndStrings('a=`xy${b("c")}z`')).toBe('a=`  ${b(" ")} `');
+  });
+});
+
 describe('stripCssComments', () => {
   it('blanks /* block */ comments only', () => {
     expect(stripCssComments('body { /* comment */ color: red; }')).toBe(
