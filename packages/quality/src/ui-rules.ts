@@ -241,10 +241,10 @@ export function checkUiRules(): UiRulesResult {
     });
   });
 
-  // Text fields under 16px make iOS zoom the page on focus.
+  // Text fields under 16px make iOS zoom the page on focus; a mouse device never zooms.
   const noText = /^(checkbox|radio|button|submit|reset|image|range|color|file|hidden)$/;
   const fields = new Map<string, { count: number; size: number }>();
-  for (const el of Array.from(document.querySelectorAll('input, select, textarea'))) {
+  for (const el of coarse ? Array.from(document.querySelectorAll('input, select, textarea')) : []) {
     if (el instanceof HTMLInputElement && noText.test(el.type)) continue;
     if (!visible(el)) continue;
     const size = Number.parseFloat(getComputedStyle(el).fontSize);

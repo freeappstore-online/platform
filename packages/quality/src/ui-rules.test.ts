@@ -302,6 +302,13 @@ describe('input-font-size', () => {
     expect(w.map((x) => x.selector)).toEqual(['input.name', 'textarea.note', 'select.pick']);
     expect(w[0]?.message).toContain('14px');
   });
+
+  it('ignores small fields on a mouse device', () => {
+    setMedia(false, false);
+    document.body.innerHTML = '<main><input type="text" style="font-size:14px"></main>';
+    place('input', { top: 10, height: 44, width: 200 });
+    expect(rules()).toEqual([]);
+  });
 });
 
 describe('bottom-bar', () => {
