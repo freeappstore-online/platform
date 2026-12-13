@@ -216,7 +216,16 @@ export const screencheckCommand = new Command('screencheck')
           }
         }
         renderMobileWarnings(results);
-        const uiResults = await measureUiRules(browser, url);
+        const screens = await findScreens(browser, url);
+        process.stdout.write(
+          `\nUI rules on ${screens.length} screen(s): ${screens.map(screenPath).join(' ')}\n`,
+        );
+        const uiResults: UiRuleResult[] = [];
+        for (const [i, screen] of screens.entries()) {
+          // The bars are the same on every screen, so only the start page runs at every size.
+          const viewports = i === 0 ? UI_RULE_VIEWPORTS : UI_RULE_VIEWPORTS.filter(isPhonePortrait);
+          uiResults.push(...(await measureUiRules(browser, screen, viewports)));
+        }
         const uiFailures = uiRuleFailures(uiResults);
         renderUiRuleWarnings(uiResults);
         await browser.close();
@@ -487,9 +496,54 @@ export interface UiRuleResult {
   warnings: UiRuleWarning[];
 }
 
-/** Viewport label for the UI-rules pass: `phone 390×844, Huge text`. */
-export function uiRuleViewportLabel(v: UiRuleViewport, textLabel: string): string {
-  return `${v.label} ${v.width}×${v.height}, ${textLabel}`;
+/** Viewport label for the UI-rules pass: `/settings on phone 390×844, Huge text`. */
+export function uiRuleViewportLabel(v: UiRuleViewport, textLabel: string, path = '/'): string {
+  return `${path === '/' ? '' : `${path} on `}${v.label} ${v.width}×${v.height}, ${textLabel}`;
+}
+
+const MAX_SCREENS = 12;
+
+/** A screen's route: its path, plus the hash when the app routes by hash (`/#/list`). */
+function screenPath(url: string): string {
+  const { pathname, hash } = new URL(url);
+  return pathname + (hash.startsWith('#/') ? hash : '');
+}
+
+/**
+ * The start page and the app's other screens, from the links in its header and
+ * navigation (#1002). Skips other sites, files and in-page anchors.
+ */
+export function screenUrls(start: string, hrefs: readonly string[]): string[] {
+  const screens = new Map([[screenPath(start), start]]);
+  for (const href of hrefs) {
+    if (!URL.canParse(href, start)) continue;
+    const url = new URL(href, start);
+    if (url.origin !== new URL(start).origin || extname(url.pathname)) continue;
+    const path = screenPath(url.href);
+    if (!screens.has(path)) screens.set(path, url.href);
+  }
+  return [...screens.values()].slice(0, MAX_SCREENS);
+}
+
+/** Opens the start page at desktop width, where no navigation is collapsed into a menu. */
+async function findScreens(
+  browser: { newPage: (opts: unknown) => Promise<unknown> },
+  url: string,
+): Promise<string[]> {
+  const page = (await browser.newPage({ viewport: { width: 1280, height: 800 } })) as {
+    goto: (u: string, o?: unknown) => Promise<unknown>;
+    waitForLoadState: (state: string, o?: unknown) => Promise<unknown>;
+    evaluate: <T>(fn: () => T) => Promise<T>;
+    close: () => Promise<void>;
+  };
+  await gotoSettled(page, url);
+  const hrefs = await page.evaluate(
+    new Function(
+      `return Array.from(document.querySelectorAll('header a[href], nav a[href]'), (a) => a.href);`,
+    ) as () => string[],
+  );
+  await page.close();
+  return screenUrls(url, hrefs);
 }
 
 /** The UI-rules findings that fail the run (#925): objective rules only. */
@@ -572,7 +626,7 @@ const STANDALONE_SCRIPT = `
 `;
 
 /**
- * Runs the UI rules (#919) at the reference viewports, each at the default and
+ * Runs the UI rules (#919) on one screen at the given viewports, each at the default and
  * the Huge text size, in one browser. The app is emulated as installed (status
  * bar shown); phones are touch devices. The bar heights are compared across
  * the text sizes of each viewport.
@@ -580,9 +634,10 @@ const STANDALONE_SCRIPT = `
 async function measureUiRules(
   browser: { newPage: (opts: unknown) => Promise<unknown> },
   url: string,
+  viewports: readonly UiRuleViewport[],
 ): Promise<UiRuleResult[]> {
   const results: UiRuleResult[] = [];
-  for (const v of UI_RULE_VIEWPORTS) {
+  for (const v of viewports) {
     let baseBars: ReturnType<typeof checkUiRules>['bars'] = { top: null, bottom: null };
     for (const size of UI_RULE_TEXT_SIZES) {
       const page = (await browser.newPage({
@@ -597,7 +652,7 @@ async function measureUiRules(
         close: () => Promise<void>;
       };
       await page.addInitScript(STANDALONE_SCRIPT);
-      const viewport = uiRuleViewportLabel(v, size.label);
+      const viewport = uiRuleViewportLabel(v, size.label, screenPath(url));
       try {
         await gotoSettled(page, url);
       } catch (err) {
@@ -758,7 +813,9 @@ async function startServer(rootDir: string, port: number): Promise<{ close: () =
     let p = decodeURIComponent(url.pathname);
     if (p.endsWith('/')) p += 'index.html';
     const safe = normalize(p).replace(/^(\.\.[/\\])+/, '');
-    const filePath = join(rootDir, safe);
+    let filePath = join(rootDir, safe);
+    // A path that is no file and has no extension is a client route: serve the app, as the live host does.
+    if (!extname(safe) && !existsSync(filePath)) filePath = join(rootDir, 'index.html');
     try {
       const s = await stat(filePath);
       if (s.isDirectory()) throw new Error('is dir');

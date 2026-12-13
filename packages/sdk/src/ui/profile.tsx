@@ -579,7 +579,7 @@ function ToggleButton({
 }
 
 const FIELD_INPUT =
-  'w-full min-h-11 p-2 rounded-sm border border-line bg-transparent text-ink font-[inherit]';
+  'w-full min-h-11 p-2 rounded-sm border border-line bg-transparent text-ink text-[length:max(16px,1rem)] font-[inherit]';
 
 /** One declared setting, bound to its saved value. */
 function SettingField({ appId, def }: { appId: string; def: SettingDefinition }) {

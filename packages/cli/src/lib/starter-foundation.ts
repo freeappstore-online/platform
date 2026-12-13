@@ -393,6 +393,11 @@ https://github.com/freeappstore-online/platform/blob/main/CONTRIBUTING.md#updati
 :root[data-text="xl"] { font-size: 137.5%; }
 :root[data-text="xxl"] { font-size: 175%; }
 
+/* iOS zooms the page when a field under 16px is focused, and leaves it zoomed. */
+input,
+select,
+textarea { font-size: max(16px, 1rem); }
+
 body {
   margin: 0;
   background: var(--paper);

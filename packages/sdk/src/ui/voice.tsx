@@ -129,7 +129,7 @@ export function VoiceTextArea({
           voice.isListening ? 'border-2 border-danger' : 'border border-line',
           'bg-panel',
           'text-ink',
-          'text-[0.9rem]',
+          'text-[length:max(16px,1rem)]',
           'font-[inherit]',
           'resize-y',
           'outline-none',

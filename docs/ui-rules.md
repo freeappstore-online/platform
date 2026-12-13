@@ -73,7 +73,10 @@ Fixed in: [books dbe4dbd](https://github.com/freeappstore-online/books/commit/db
    48dp, so touch gets the larger size. Inline links in a sentence are exempt.
    *Verify:* **checked** (44 on the touch viewports, 24 on desktop).
 10. **Inputs use a 16px font and zoom stays on.** iOS Safari zooms into a focused
-    input under 16px and leaves the page zoomed. Never disable page zoom
+    input under 16px and leaves the page zoomed, so the top and bottom bars move
+    off screen. Set `font-size: max(16px, 1rem)` on `input`, `select` and `textarea`:
+    a bare `1rem` is 14px at the Small text size, and `font: inherit` inside a small
+    label is under 16px too. Never disable page zoom
     (`user-scalable=no`, `maximum-scale=1`). Add `touch-action: manipulation` to
     controls that are tapped quickly, to stop double-tap zoom. *Verify:*
     **checked, fails the run** (font size).

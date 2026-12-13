@@ -519,7 +519,7 @@ export function SearchInput({
         value={value}
         onChange={(e) => onChange(e.currentTarget.value)}
         placeholder={placeholder}
-        className="w-full p-[0.5rem_0.75rem_0.5rem_2.25rem] rounded-full border border-line bg-panel text-ink text-[0.85rem] font-[inherit] outline-none"
+        className="w-full p-[0.5rem_0.75rem_0.5rem_2.25rem] rounded-full border border-line bg-panel text-ink text-[length:max(16px,1rem)] font-[inherit] outline-none"
       />
     </div>
   );

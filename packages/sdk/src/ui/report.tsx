@@ -128,7 +128,7 @@ export function ReportButton({
                 maxLength={REPORT_NOTE_MAX}
                 rows={3}
                 onChange={(e) => setNote(e.target.value)}
-                className="w-full p-2 rounded-sm border border-line bg-transparent text-ink font-[inherit]"
+                className="w-full p-2 rounded-sm border border-line bg-transparent text-ink text-[length:max(16px,1rem)] font-[inherit]"
               />
             </label>
             {error && (

@@ -1,0 +1,108 @@
+name: Fleet screencheck
+
+# Read-only. Runs `fas screencheck --url` on every live app in the storefront
+# registry and lists the ones that break a UI rule that fails the run (#1002),
+# such as a field under 16px, which makes iOS zoom the page. It checks the live
+# sites rather than each deploy: apps pin their deploy workflow, and the builder
+# waits for the whole deploy run, so a job there would reach few apps and slow
+# every build.
+#
+# A warning, not a gate: findings open or update ONE tracking issue and the run
+# stays green. A later clean run closes the issue.
+
+on:
+  schedule:
+    - cron: '23 3 * * 1' # weekly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fleet-screencheck
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Build the CLI
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter "{./packages/cli}..." build
+      - name: Install browser
+        run: pnpm --filter @freeappstore/e2e exec playwright install --with-deps chromium
+      - name: Check the live apps
+        run: node scripts/fleet-screencheck.mjs check --shard "${{ matrix.shard }}/8" --out "$RUNNER_TEMP/shard-${{ matrix.shard }}.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-${{ matrix.shard }}.json
+          retention-days: 7
+
+  report:
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: shards
+      - name: Merge the shards
+        id: report
+        run: |
+          set +e
+          node scripts/fleet-screencheck.mjs report shards "$RUNNER_TEMP/report.md"
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+      - name: Open, update or close the tracking issue
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          CODE: ${{ steps.report.outputs.code }}
+          # A failed shard means some apps were not checked: never close the issue then.
+          COMPLETE: ${{ needs.check.result == 'success' }}
+        with:
+          script: |
+            const fs = require('node:fs')
+            const title = 'Fleet screencheck findings'
+            const labels = ['verification']
+            const code = process.env.CODE
+            if (code !== '0' && code !== '1') return core.setFailed(`The check itself failed (exit ${code})`)
+            const { owner, repo } = context.repo
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`
+            const { data: open } = await github.rest.issues.listForRepo({ owner, repo, labels: labels[0], state: 'open', per_page: 100 })
+            const existing = open.find((issue) => issue.title === title)
+            if (code === '0') {
+              if (existing && process.env.COMPLETE === 'true') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body: `Clean as of ${runUrl}. Closing.` })
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' })
+              }
+              return
+            }
+            const report = fs.readFileSync(`${process.env.RUNNER_TEMP}/report.md`, 'utf8').slice(0, 60000)
+            const body = `${report}\nRun: ${runUrl}\n\nUpdated weekly by \`.github/workflows/fleet-screencheck.yml\` and closed when the fleet is clean. To recheck one app: \`fas screencheck --url <app url>\`.`
+            if (existing) await github.rest.issues.update({ owner, repo, issue_number: existing.number, body })
+            else await github.rest.issues.create({ owner, repo, title, labels, body })

@@ -13,6 +13,7 @@ import {
   mobileWarningLines,
   pickMatrix,
   readManifest,
+  screenUrls,
   uiRuleFailures,
   uiRuleLines,
   uiRuleViewportLabel,
@@ -262,6 +263,42 @@ describe('UI rules (#919)', () => {
       '[tap-target] <button.tiny> tap target is under 44x44px (at phone 390×844, default text; phone 390×844, Huge text)',
     ]);
     expect(uiRuleLines([{ viewport: 'phone 390×844, default text', warnings: [] }])).toEqual([]);
+  });
+});
+
+describe('screenUrls (#1002)', () => {
+  it('adds each linked screen once after the start page', () => {
+    expect(
+      screenUrls('https://a.example/', [
+        'https://a.example/',
+        'https://a.example/list',
+        'https://a.example/settings?returnTo=%2F',
+        'https://a.example/settings?returnTo=%2Flist',
+        'https://a.example/#/stats',
+      ]),
+    ).toEqual([
+      'https://a.example/',
+      'https://a.example/list',
+      'https://a.example/settings?returnTo=%2F',
+      'https://a.example/#/stats',
+    ]);
+  });
+
+  it('skips other sites, files and in-page anchors', () => {
+    expect(
+      screenUrls('https://a.example/', [
+        'https://freeappstore.online/apps/a',
+        'mailto:a@b.example',
+        'https://a.example/feed.xml',
+        'https://a.example/#main',
+      ]),
+    ).toEqual(['https://a.example/']);
+  });
+
+  it('names the screen in the viewport label', () => {
+    expect(uiRuleViewportLabel(UI_RULE_VIEWPORTS[0]!, 'Huge text', '/settings')).toBe(
+      '/settings on phone 390×844, Huge text',
+    );
   });
 });
 

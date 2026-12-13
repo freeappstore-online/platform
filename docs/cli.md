@@ -233,7 +233,10 @@ controls, or the app's name, in a strip starting within 24px under the top
 `header`, and a first visible `h1`/`h2` in `main` over 28px. It checks the first
 screen only; detail screens need a manual look at 390px.
 
-It then runs the [UI rules](ui-rules.md) at four viewports, each at the default
+It then runs the [UI rules](ui-rules.md) on the start page and on every screen
+linked from the app's `header` or `nav`, Settings included (at most 12; fields in
+a closed dialog or form are not seen). The start page runs at four viewports, the
+other screens at the two portrait phone ones, each at the default
 and the Huge text size (root font 175%): phone 390x844, small phone 320x640,
 landscape phone 844x390 (a touch device) and desktop 1280x800. The app is
 emulated as installed (`display-mode: standalone`), so the status bar shows.
