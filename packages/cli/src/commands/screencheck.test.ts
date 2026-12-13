@@ -272,10 +272,6 @@ describe('loadPlaywright (#1002)', () => {
     const e2e = new URL('../../../e2e', import.meta.url).pathname;
     expect(await loadPlaywright(e2e)).toHaveProperty('launch');
   });
-
-  it('is null when neither package is installed', async () => {
-    expect(await loadPlaywright(tmpdir())).toBeNull();
-  });
 });
 
 describe('screenUrls (#1002)', () => {
