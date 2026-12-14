@@ -337,15 +337,18 @@ test("build ships the advertised capability pages and external analytics CSS", (
   }
 });
 
-test("quality report links use the query-parameter detail route", () => {
+test("quality dashboard keeps canonical report routes while app listings hide ratings", () => {
   const { tmp, tmpDist, registry } = runBuild({ withQualityScores: true });
   try {
     const expected = `/quality?app=${registry.apps[0].id}&amp;store=apps`;
     const indexHtml = readFileSync(join(tmpDist, "index.html"), "utf8");
     const qualityHtml = readFileSync(join(tmpDist, "quality.html"), "utf8");
     const detailHtml = readFileSync(join(tmpDist, "apps", `${registry.apps[0].id}.html`), "utf8");
+    assert.ok(qualityHtml.includes(expected), `missing canonical quality detail link: ${expected}`);
+    for (const html of [indexHtml, detailHtml]) {
+      assert.ok(!html.includes(expected), "app listings must hide per-app quality rating links");
+    }
     for (const html of [indexHtml, qualityHtml, detailHtml]) {
-      assert.ok(html.includes(expected), `missing canonical quality detail link: ${expected}`);
       assert.ok(!html.includes(`/quality/${registry.apps[0].id}/`), "legacy quality route was emitted");
     }
   } finally {
