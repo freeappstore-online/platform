@@ -3866,9 +3866,10 @@
       "hostedOn": "r2",
       "type": "connected",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-14T03:49:23.070Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "discoveryDeliveryPending": "35b64281-a41a-4f51-831a-15e8994e4d1d"
     }
   ]
 }
