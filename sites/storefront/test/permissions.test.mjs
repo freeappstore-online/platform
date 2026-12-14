@@ -34,7 +34,7 @@ function build(apps) {
 }
 
 const section = (html) => html.match(/<section class="app-section" id="permissions">([\s\S]*?)<\/section>/)?.[1] ?? null;
-const card = (html, id) => html.match(new RegExp(`<div class="app-card compact"[^>]*data-id="${id}"[\\s\\S]*?</div>\\s*<button`))?.[0] ?? "";
+const card = (html, id) => html.match(new RegExp(`<div class="app-card compact"[^>]*data-id="${id}"[\\s\\S]*?</div>\\s*<a[^>]*class="app-cta"`))?.[0] ?? "";
 
 test("storefront permission labels cover exactly the ids compliance detects", () => {
   const compliance = readFileSync(join(ROOT, "..", "..", "packages", "compliance", "src", "lib", "permissions.ts"), "utf8");

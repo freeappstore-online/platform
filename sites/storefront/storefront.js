@@ -1,9 +1,8 @@
 /**
  * FreeAppStore storefront interactions:
  *   - category filter bar
- *   - sort tabs (Newest / Most popular)
+ *   - sort tabs (A→Z / Newest / Last updated)
  *   - pinned mobile toolbar: results restart under it when the query changes
- *   - vote buttons (heart pill on each card)
  *   - split-pane preview with device mode (desktop / tablet / mobile)
  *   - ?app=<id> deep link
  *
@@ -121,6 +120,7 @@
     var activeSort = 'newest';
 
     function applySort(sort) {
+      if (sort !== 'newest' && sort !== 'updated' && sort !== 'az') sort = 'newest';
       activeSort = sort;
 
       // Update active pill.
@@ -152,11 +152,13 @@
           return pa < pb ? 1 : -1;
         });
         cards.forEach(function (card) { grid.appendChild(card); });
-      } else if (sort === 'popular') {
+      } else if (sort === 'updated') {
         cards.sort(function (a, b) {
-          var va = parseInt(a.dataset.votes || '0', 10) || 0;
-          var vb = parseInt(b.dataset.votes || '0', 10) || 0;
-          if (va !== vb) return vb - va; // descending by votes
+          var ua = Date.parse(a.getAttribute('data-updated') || a.getAttribute('data-published') || '');
+          var ub = Date.parse(b.getAttribute('data-updated') || b.getAttribute('data-published') || '');
+          if (!Number.isFinite(ua)) ua = -Infinity;
+          if (!Number.isFinite(ub)) ub = -Infinity;
+          if (ua !== ub) return ua < ub ? 1 : -1;
           // Tie-break by data-id alphabetically for determinism.
           return (a.getAttribute('data-id') || '').localeCompare(b.getAttribute('data-id') || '');
         });
@@ -319,6 +321,8 @@
 
   // ---------- Vote counts (load on page open, populate data-votes + counts) ----------
   (function () {
+    // Ratings are hidden for now. Keep voting dormant until controls return.
+    if (!document.querySelectorAll('.vote-btn[data-app-id]').length) return;
     var API = 'https://api.freeappstore.online';
     // This state is shared with the click handler below. It is hydrated from
     // the authenticated aggregate request, never persisted in localStorage.
@@ -398,12 +402,6 @@
           if (!data || !data.votes || typeof data.votes !== 'object') throw new Error('Invalid vote response');
           applyVoteCounts(data.votes, mutationSnapshot);
           applyVoteStates(data.voted, mutationSnapshot);
-          // If the current sort is 'popular', re-apply so counts are reflected.
-          // Call the sort directly: a synthetic click would also reach the
-          // pinned-toolbar handler and scroll the list back to the top (#770).
-          if (typeof window.__fasActiveSort === 'function' && window.__fasActiveSort() === 'popular') {
-            window.__fasApplySort('popular');
-          }
         })
         .catch(function () {
           if (version === requestVersion) showVoteCountsUnavailable(mutationSnapshot);

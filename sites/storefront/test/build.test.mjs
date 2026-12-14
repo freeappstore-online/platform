@@ -19,6 +19,7 @@
 
 import { test } from "node:test";
 import discovery from "../lib/discovery.cjs";
+import listingDates from "../lib/listing-dates.cjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
@@ -117,11 +118,25 @@ test('designated monitoring fixtures stay registered but produce no public listi
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test("build.js writes index.html containing every app id", () => {
-  const { tmp, tmpDist, registry } = runBuild();
+test("build.js writes every public app without ratings and with Last updated timestamps", () => {
+  const { tmp, tmpDist, registry } = runBuild({ withQualityScores: true });
   try {
     const indexHtml = readFileSync(join(tmpDist, "index.html"), "utf8");
+    assert.match(indexHtml, /data-sort="updated"[^>]*>Last updated<\/button>/);
+    assert.doesNotMatch(indexHtml, /data-sort="popular"|Most popular|class="vote-btn"|class="vote-count"|quality-badge|Code quality:/);
+    const qualityPage = readFileSync(join(tmpDist, "quality.html"), "utf8");
+    assert.match(qualityPage, /class="q-card"/);
+    assert.match(qualityPage, /95\/100/);
+    const historyCache = JSON.parse(readFileSync(join(REPO_ROOT, "data", "commit-history.json"), "utf8"));
+    const { lastUpdated } = listingDates;
     for (const app of registry.apps) {
+      const updated = lastUpdated(historyCache[app.repo]);
+      if (updated) {
+        const openingTag = indexHtml.match(new RegExp(`<div class="app-card compact"[^>]*data-id="${app.id}"[^>]*>`))?.[0];
+        assert.ok(openingTag?.includes(`data-updated="${updated}"`), `${app.id}: update date matches app history`);
+      }
+      const detail = readFileSync(join(tmpDist, "apps", `${app.id}.html`), "utf8");
+      assert.doesNotMatch(detail, /id="rating-section"|id="rate-vote"|id="vote-count"|Code quality:/);
       assert.ok(
         indexHtml.includes(`data-about="/apps/${app.id}"`),
         `index.html is missing app id "${app.id}"`,

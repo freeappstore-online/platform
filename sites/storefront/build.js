@@ -26,6 +26,7 @@ const registry = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'));
 const { isPublicListing } = require('./lib/discovery.cjs');
 const { CROSS_STORE_REGISTRY_PATH, crossStoreItems } = require('./lib/cross-store.cjs');
 const { appSeo } = require('./lib/app-seo.cjs');
+const { lastUpdated } = require('./lib/listing-dates.cjs');
 const { publishedDesktopRelease, fetchDesktopRelease, renderDesktopRelease } = require('./lib/desktop-release.cjs');
 const appKinds = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'app-kinds.json'), 'utf8'));
 const { groupCategories, renderCategoryCard, renderCategoryPage } = require('./lib/categories.cjs');
@@ -326,10 +327,8 @@ ${items}
 function renderPublishedLine(history) {
   if (!history.meta) return '';
   const created = history.meta.created_at ? new Date(history.meta.created_at) : null;
-  const lastCommit = history.commits?.[0];
-  const updated = lastCommit?.commit?.author?.date
-    ? new Date(lastCommit.commit.author.date)
-    : history.meta.pushed_at ? new Date(history.meta.pushed_at) : null;
+  const updatedAt = lastUpdated(history);
+  const updated = updatedAt ? new Date(updatedAt) : null;
   const parts = [];
   if (created) {
     parts.push(`First published <time datetime="${created.toISOString().slice(0,10)}">${FMT_DATE.format(created)}</time>`);
@@ -434,29 +433,22 @@ function renderPermissionIcons(app) {
   return `<span class="app-perms" role="img" aria-label="Asks for: ${labels.join(', ')}" title="Asks for: ${labels.join(', ')}">${icons}</span>`;
 }
 
-function renderAppCard(app, published) {
-  const q = qualityScores[app.id];
-  const qualityBadge = q && q.grade
-    ? `<a href="/quality?app=${encodeURIComponent(app.id)}&amp;store=apps" class="quality-badge grade-${q.grade.toLowerCase()}" aria-label="Code quality: ${q.grade}, ${q.score}/100" title="Code quality: ${q.score}/100">${q.grade}</a>`
-    : '';
+function renderAppCard(app, published, updated) {
   // Letter fallback lives on a data-attribute; storefront.js binds the
   // img.error listener and reads it. No more JS-string-in-HTML-attribute splicing.
   const letter = escapeHtml((app.name || '?').trim().charAt(0).toUpperCase());
   const authAttr = app.requiresAuth ? ' data-requires-auth="1"' : '';
   const publishedAttr = published ? ` data-published="${escapeHtml(published)}"` : '';
+  const updatedAttr = updated ? ` data-updated="${escapeHtml(updated)}"` : '';
   const iconEmoji = app.icon || `&#${(app.name || '?').codePointAt(0)};`;
-  return `        <div class="app-card compact" role="button" tabindex="0" aria-label="View details for ${escapeHtml(app.name)}" data-id="${escapeHtml(app.id)}" data-name="${escapeHtml(app.name)}" data-category="${escapeHtml(app.category)}" data-about="/apps/${escapeHtml(app.id)}"${authAttr}${publishedAttr}>
+  return `        <div class="app-card compact" role="button" tabindex="0" aria-label="View details for ${escapeHtml(app.name)}" data-id="${escapeHtml(app.id)}" data-name="${escapeHtml(app.name)}" data-category="${escapeHtml(app.category)}" data-about="/apps/${escapeHtml(app.id)}"${authAttr}${publishedAttr}${updatedAttr}>
           <div class="app-icon" data-letter="${letter}">
             <span class="app-emoji" aria-hidden="true">${iconEmoji}</span>
           </div>
           <div class="app-body">
-            <span class="app-name"><span class="app-name-text">${escapeHtml(app.name)}</span>${qualityBadge}</span>
+            <span class="app-name"><span class="app-name-text">${escapeHtml(app.name)}</span></span>
             <span class="app-meta"><span class="app-cat">${escapeHtml(categoryLabel(app.category))}</span>${renderPermissionIcons(app)}</span>
           </div>
-          <button class="vote-btn" type="button" data-app-id="${escapeHtml(app.id)}" aria-label="Vote for ${escapeHtml(app.name)}" aria-pressed="false">
-            <svg class="vote-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
-            <span class="vote-count">0</span>
-          </button>
           <a href="${escapeHtml(app.appUrl)}" target="_blank" rel="noopener" class="app-cta" aria-label="Open ${escapeHtml(app.name)}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6,4 20,12 6,20" /></svg>
             <span class="cta-label">Open</span>
@@ -656,13 +648,6 @@ async function fetchAuditSummary() {
     console.warn(`  ! could not fetch audit summary: ${err.message}`);
     return new Map();
   }
-}
-
-function renderCodeQualityBadge(appId) {
-  const q = qualityScores[appId];
-  if (!q || !q.grade) return '';
-  const cls = q.score >= 80 ? 'audit-pass' : q.score >= 60 ? 'audit-warn' : 'audit-fail';
-  return `<p class="audit-badge ${cls}"><span class="dot"></span> Code quality: <strong>${q.grade}</strong> (${q.score}/100) &middot; <a href="/quality?app=${encodeURIComponent(appId)}&amp;store=apps">full report</a></p>`;
 }
 
 function renderAuditBadge(summary) {
@@ -907,13 +892,13 @@ for (const legacyStylesheet of ['style.css', 'card-styles.css']) {
 fs.copyFileSync(STYLE_CSS_PATH, path.join(DIST, styleCssFilename));
 fs.writeFileSync(path.join(DIST, cardStylesFilename), cardStyles);
 
-// Stamp each card with data-published from the fetched history, then inject
+// Stamp each card with publication and update dates from the fetched history, then inject
 // the grid into the index HTML. This is done here (inside the async IIFE) so
 // histories are available; the {{APPS_GRID}} placeholder was intentionally
 // left unreplaced in the synchronous setup above.
 const appCards = apps.map((app, i) => {
   const published = histories[i]?.meta?.created_at ?? null;
-  return renderAppCard(app, published);
+  return renderAppCard(app, published, lastUpdated(histories[i]));
 }).join('\n\n');
 
 // Now finalize and write the index page with the embedded cross-store
@@ -1027,7 +1012,6 @@ apps.forEach((app, i) => {
     .replace(/\{\{PUBLISHED_LINE\}\}/g, () => renderPublishedLine(history))
     .replace(/\{\{HISTORY_SECTION\}\}/g, () => renderHistorySection(app.repo, history))
     .replace(/\{\{AUDIT_BADGE\}\}/g, () => renderAuditBadge(auditMap.get(app.id)))
-    .replace(/\{\{CODE_QUALITY_BADGE\}\}/g, () => renderCodeQualityBadge(app.id))
     .replace(/\{\{VIEWPORT_BADGE\}\}/g, () => renderViewportBadge(manifests[i]))
     .replace(/\{\{SIZE\}\}/g, () => formatSize(buildInfos[i]?.size) || 'Unknown');
   // Title / meta description / JSON-LD (lib/app-seo.cjs). Function replacers so
