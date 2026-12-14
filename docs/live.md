@@ -4,6 +4,9 @@
 moving a document or playlist, continuing a draft on another device, or exchanging
 registered local state. It is a free platform capability with bounded usage.
 
+It does not connect AI assistants: they cannot join a topic, and `list_open_apps` does not list these
+sessions. To let an assistant use the app, see [`fas.runtime`](app-runtime.md).
+
 **Both devices must open the same app, sign into the same account, and activate
 the feature at the same time.** Signing in alone does not synchronize anything.
 There is no offline mailbox, cloud backup or server-held copy of the app's data.

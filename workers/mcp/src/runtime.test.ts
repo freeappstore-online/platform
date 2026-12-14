@@ -132,12 +132,25 @@ describe("hosted runtime dispatch", () => {
     expect(publicFetch).not.toHaveBeenCalled();
   });
 
+  it("returns open sessions unchanged, without the empty-list help", async () => {
+    const open = { sessions: [{ app_id: "pantry", session_id: target.session_id, label: "My phone", tools: ["list_items"] }] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(open)),
+    );
+    await expect(createRuntimeHandlers(() => base).listOpenApps()).resolves.toEqual({
+      content: [{ type: "text", text: JSON.stringify(open) }],
+    });
+  });
+
   it("discovers exact sessions and tools using only the current account session", async () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ sessions: [] }));
     vi.stubGlobal("fetch", fetcher);
     let context: RuntimeContext = base;
     const handlers = createRuntimeHandlers(() => context);
-    await expect(handlers.listOpenApps()).resolves.toEqual({ content: [{ type: "text", text: '{"sessions":[]}' }] });
+    const empty = await handlers.listOpenApps();
+    expect(empty.isError).toBeUndefined();
+    expect(JSON.parse(empty.content[0]!.text)).toEqual({ sessions: [], help: expect.stringContaining("not a server fault") });
     expect(fetcher.mock.calls[0]?.[0]).toBe("https://api.test/v1/runtime/apps");
     context = { ...base, token: "replacement-session" };
     await handlers.appTools(target);

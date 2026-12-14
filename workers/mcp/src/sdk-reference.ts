@@ -285,7 +285,27 @@ room.send({ type: 'move', x: 10, y: 20 })
 room.close()
 \`\`\`
 Limits: 32 peers/room, 64 active rooms/app, 100 messages/second/peer, 4 KiB/message. New rooms return 429 at capacity; messages are ephemeral. Rooms are open to any signed-in user; \`fas.rooms.join(id, { private: true })\` restricts a room to users holding an app role for this app (the automatic member role does not count); a refused user gets \`room.denied\`.`,
+  runtime: `## Remote AI access (fas.runtime)
+For "let my AI assistant use this app". An assistant on https://mcp.freeappstore.online/mcp finds the open app with list_open_apps and calls the tools it exposes. Only fas.runtime sessions are listed there: fas.live links the user's own devices and is invisible to assistants.
+\`\`\`ts
+// From an explicit "Connect remote AI" action, after sign-in. Keep the session at app level so it survives navigation.
+const session = fas.runtime.expose({
+  label: 'My phone',
+  onStatus: (status) => setAiStatus(status), // 'connecting' | 'open' | 'closed' | 'error'; session.error?.code says why
+  tools: [{
+    name: 'list_items',
+    description: 'List the pantry items.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    readOnly: true,
+    destructive: false,
+    handler: () => ({ items: loadItems() }),
+  }],
+})
+session.stop() // visible Stop control
+\`\`\`
+Expose reads as well as writes. Mark mutations readOnly:false and deletions destructive:true. Handlers use the app's own validation and save path, start from saved data rather than rendered state, and return { error: 'what to do instead' } because the relay hides thrown messages. Limits: 16 tools, 8 KiB of tool metadata, 512-character descriptions, 12 KiB per result (page long lists), 10 seconds per call. A session ends after 2 minutes without a call or 15 minutes in total; fas.runtime.keepAvailable({ accountId, ... }) keeps it available while the app is open, only after separate remembered consent. Full contract: https://docs.freeappstore.online/app-runtime/.`,
   live: `## Live devices (private same-account exchange)
+Not for AI assistants: they cannot join these channels or see the app through them. Use fas.runtime for that.
 Install through the first-party capability installer with id live (CLI: fas add live --dry-run, then fas add live). New projects may use fas init --preset live. Requires SDK0.22.0+; older existing apps receive the exact dependency upgrade command before any capability files are changed.
 Explicitly activate on both devices, signed into the same account in the same app. Creating an SDK instance opens no socket. Use a stable topic per workflow; channels are app/account-isolated, including from app owners. Existing rooms are a separate public/app-role capability.
 \`\`\`ts

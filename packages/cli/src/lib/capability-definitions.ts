@@ -247,7 +247,7 @@ See https://github.com/freeappstore-online/platform/blob/main/docs/sdk.md
   },
   live: {
     id: 'live',
-    version: '1.0.0',
+    version: '1.0.1',
     dependencies: {},
     packages: [{ name: '@freeappstore/sdk', range: '>=0.22.0', location: 'web' }],
     environment: 'browser',
@@ -298,6 +298,10 @@ export async function activateLive(
 }
 `,
       'fas-capabilities/live.md': `# Optional live device exchange
+
+For the user's own devices only. AI assistants cannot join these channels; to
+let one use the app, expose tools with fas.runtime instead:
+https://docs.freeappstore.online/app-runtime/
 
 Requires @freeappstore/sdk >=0.22.0. Both devices open the same app, sign into
 the same account and explicitly activate the same topic together. Import

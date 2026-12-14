@@ -75,6 +75,12 @@ bypass revocation. Policy survives hibernation and daily admission-quota cleanup
 
 ## App integration
 
+Only `fas.runtime` sessions are visible to assistants. [`fas.live`](live.md) links a user's own
+devices; an app that shows "Connected" for it does not appear in `list_open_apps`.
+
+Own the session at app level rather than in one screen, or navigating away ends it. Handlers should
+start from saved data, not rendered state: two calls can arrive before the next render.
+
 Call `fas.runtime.expose` in response to an explicit user action. Display connection
 status and a stop control. Explain that the connected assistant/provider receives
 tool results. This is encrypted transport, not end-to-end encryption.

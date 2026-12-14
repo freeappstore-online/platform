@@ -225,6 +225,7 @@ capability recipe from `fas add realtime` for an abort-bound adapter.
 
 Available in SDK 0.22.0+. Private, opt-in exchange between browsers/devices signed into the same account
 in the same app. Both devices must open the app and activate the feature together.
+AI assistants cannot join these channels; use [`fas.runtime`](#remote-ai-access-fasruntime) for that.
 `await fas.live.join(topic, { label?, signal? })` lazily creates an account-isolated channel with distinct
 connection IDs, presence, connection/error state, targeted messages and reliable
 `transfer`/`receive` handoff. `channel.sync` adds explicitly registered local state
@@ -237,6 +238,14 @@ public/private rooms are a different capability and remain compatible.
 
 Full examples, lifecycle, acknowledgement/conflict semantics and operating-cost
 limits: [Live device exchange](live.md). Architecture: [ADR-007](https://github.com/freeappstore-online/platform/blob/main/docs/adr/007-live-device-exchange.md).
+
+## Remote AI access (`fas.runtime`)
+
+Lets an assistant connected to `https://mcp.freeappstore.online/mcp` find the open app with `list_open_apps` and
+call the tools the app exposes. `fas.runtime.expose({ label, tools, onStatus })` starts a session from an explicit
+user action; `stop()` ends it. `fas.runtime.keepAvailable` is the separately consented, remembered variant.
+Only `fas.runtime` sessions are visible to assistants. Integration, limits and examples:
+[Live app access through MCP](app-runtime.md).
 
 ## Optional browser media (`@freeappstore/sdk/media`)
 

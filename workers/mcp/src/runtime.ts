@@ -196,9 +196,20 @@ async function request(context: RuntimeContext, path: string, body?: unknown, is
   }
 }
 
+/** Without this an assistant takes an empty list for a server fault (#1009). */
+const NO_SESSIONS_HELP =
+  "No app is offering live access to this account right now. This is not a server fault. Usual reasons: AI access was not started in the app (look for Connect remote AI or similar); a manual session ended after two minutes without a call or 15 minutes in total; the app is closed, asleep or signed in to a different account; or the app does not support live AI access, even if it shows Connected for another feature such as linking the user's own devices. Ask the user to start AI access in the open app, then list again once.";
+
+async function listOpenApps(context: RuntimeContext): Promise<TextResult> {
+  const result = await request(context, "/v1/runtime/apps");
+  if (result.isError) return result;
+  const data = JSON.parse(result.content[0]!.text) as { sessions?: unknown };
+  return Array.isArray(data.sessions) && data.sessions.length === 0 ? jsonText({ ...data, help: NO_SESSIONS_HELP }) : result;
+}
+
 export function createRuntimeHandlers(context: () => RuntimeContext) {
   return {
-    listOpenApps: () => request(context(), "/v1/runtime/apps"),
+    listOpenApps: () => listOpenApps(context()),
     appTools: (target: Target) => request(context(), "/v1/runtime/tools", target),
     appCall: (call: Call): Promise<TextResult> => {
       const snapshot = context();
