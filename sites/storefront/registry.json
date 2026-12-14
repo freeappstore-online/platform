@@ -3853,6 +3853,22 @@
       "discoveryRequestedAt": "2026-12-11T23:43:37.698Z",
       "creatorGithub": "serge-ivo",
       "permissions": []
+    },
+    {
+      "id": "chinese-chat",
+      "name": "Chinese Chat",
+      "category": "Social",
+      "icon": "💬",
+      "iconBg": "#fce7f3",
+      "description": "Talk with people in Chinese: type in English, get Chinese with pinyin, and see what they say translated live.",
+      "appUrl": "https://chinese-chat.freeappstore.online",
+      "repo": "freeappstore-online/chinese-chat",
+      "hostedOn": "r2",
+      "type": "connected",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-14T03:49:23.070Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
