@@ -9,7 +9,7 @@ import { useAuth } from '../hooks.js';
 import type { FreeAppStore } from '../index.js';
 import { Spinner, StatusBar, useStandalone } from './components.js';
 import { TextSizeToggle, ThemeToggle } from './core.js';
-import { activeHref, NavBar, type NavItem, usePhoneWidth } from './navbar.js';
+import { activeHref, NavBar, type NavItem, useBottomNavWidth } from './navbar.js';
 import {
   canFollowLink,
   isLocalRoute,
@@ -68,11 +68,13 @@ export interface ShellProps {
   renderNav?: (ctx: ShellNavContext) => ReactNode;
   /**
    * Where the built-in `nav` shows on a phone. `'top'` (default): in the topbar.
-   * `'bottom'`: below 640px wide the same `<nav aria-label="Main"
+   * `'bottom'`: below 1024px wide (phones and tablets) the same `<nav aria-label="Main"
    * data-fas-bottom-nav>` is a fixed bottom tab bar (icon over label, 49px plus
-   * the bottom safe area; icon-only 44px on a touch device in landscape) and the
-   * status bar is not rendered. Use it for 3 to 5 primary screens, each with an
-   * icon. From 640px up, and with `renderNav`, the nav stays in the topbar.
+   * the bottom safe area; icon-only 44px on a touch device in landscape), the
+   * status bar is not rendered, and `PageHeader` titles are hidden visually (the
+   * bar shows the screen; screen readers still read them). Use it for 3 to 5
+   * primary screens, each with an icon. From 1024px up, and with `renderNav`,
+   * the nav stays in the topbar.
    */
   navPlacement?: 'top' | 'bottom';
   /**
@@ -169,9 +171,9 @@ export function Shell({
   about,
 }: ShellProps) {
   const { user, loading } = useAuth(app);
-  const phone = usePhoneWidth();
+  const narrow = useBottomNavWidth();
   // The bottom tab bar owns the bottom safe area, so the status bar is not rendered with it.
-  const bottomNav = navPlacement === 'bottom' && !renderNav && !!nav?.length && phone;
+  const bottomNav = navPlacement === 'bottom' && !renderNav && !!nav?.length && narrow;
   const showStatusBar = useStandalone() && statusBar && !bottomNav;
   const [currentLocation, setCurrentLocation] = useCurrentLocation();
   const currentPath = routeUrl(currentLocation)?.pathname ?? '/';
@@ -281,6 +283,7 @@ export function Shell({
       <ToastProvider aboveBottomNav={bottomNav}>
         {/* The status bar pads for the bottom safe area itself; where it is hidden (touch landscape, #913) the frame does. The bottom tab bar pads it too, and the frame reserves the bar's height (#924). */}
         <div
+          {...(bottomNav ? { 'data-fas-bottom-nav-frame': '' } : {})}
           className={`min-h-[100dvh] flex flex-col ${bottomNav ? 'pb-[calc(49px+env(safe-area-inset-bottom,0px))] landscape:pointer-coarse:pb-[calc(45px+env(safe-area-inset-bottom,0px))]' : showStatusBar ? 'landscape:pointer-coarse:pb-[env(safe-area-inset-bottom,0px)]' : 'pb-[env(safe-area-inset-bottom,0px)]'}`}
         >
           <SkipLink mainRef={mainRef} />

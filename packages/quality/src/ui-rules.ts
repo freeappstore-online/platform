@@ -154,7 +154,7 @@ export function checkUiRules(): UiRulesResult {
   if (tabBar) {
     const tr = tabBar.getBoundingClientRect();
     barHeights.bottom = tr.height;
-    if (window.innerWidth < 640) {
+    if (window.innerWidth < 1024) {
       const status = document.querySelector('[data-fas-status-bar]');
       if (
         status &&

@@ -130,7 +130,7 @@ controls as `children`. Apps that use accounts add `signIn`; features that need 
 | `nav` | The app's screens: `{ label, href, icon?, title? }[]`. No `nav` (or an empty list): no navbar. |
 | `onNavigate(href)` | Client-side navigation for nav clicks, e.g. `history.pushState` + your route state, or a router's `navigate`. Without it, nav items are ordinary links (the host serves your app for any path). |
 | `renderNav({ items, currentPath, onNavigate })` | Replace the built-in navbar; the result still goes in the topbar. Render a `<nav aria-label="Main">`. |
-| `navPlacement` | `'top'` (default) or `'bottom'`. With `'bottom'`, below 640px wide the built-in nav becomes a fixed bottom tab bar: the same `<nav aria-label="Main" data-fas-bottom-nav>`, icon over label, 49px plus the bottom safe area (icon-only, 44px, on a touch device in landscape). It owns the bottom safe area, so the status bar is not rendered while it shows; `main` reserves its height and toasts sit above it. Use it for 3 to 5 primary screens, each with an `icon`. From 640px up, and with `renderNav`, the nav stays in the topbar. Labels grow with the text size up to 14px; the bar's height never changes. |
+| `navPlacement` | `'top'` (default) or `'bottom'`. With `'bottom'`, below 1024px wide (phones and tablets) the built-in nav becomes a fixed bottom tab bar: the same `<nav aria-label="Main" data-fas-bottom-nav>`, icon over label, 49px plus the bottom safe area (icon-only, 44px, on a touch device in landscape). It owns the bottom safe area, so the status bar is not rendered while it shows; `main` reserves its height and toasts sit above it, and `PageHeader` titles are hidden visually (the bar shows the screen; screen readers and focus still use them). Use it for 3 to 5 primary screens, each with an `icon`. From 1024px up, and with `renderNav`, the nav stays in the topbar. Labels grow with the text size up to 14px; the bar's height never changes. |
 | `headerActions` | Header control slot, rendered beside the settings icon inside `[data-fas-header-actions]`. App buttons go here. On the built-in Settings page the settings icon becomes a 24px X close link in the same 44px target, with accessible name `Close settings`. App-owned `profileHref` pages keep their own header and navigation behavior. |
 | `profileHref` | Optional app-owned settings route, e.g. `/account`. Omit to use the built-in `/settings` page. Clicks on the settings icon navigate using `onNavigate` when supplied; modified clicks retain native behavior. A custom route renders its own page. See the migration note below. |
 | `settings` | The app's preferences, declared once: `{ key, label, type, default, ... }[]` with `type` `toggle`, `select` (`options`), `number` or `slider` (`min`, `max`, `step`) or `text`. Shell renders them at the top of Settings and saves each value on the device through `@freeappstore/sdk/persist` (`fas:<appId>.settings:<key>`), so they survive reloads and follow changes made in other tabs, with no app code. Read and change one with `useSetting(key)`. |
@@ -198,11 +198,12 @@ Apps are mobile-first PWAs. On a phone:
   logo strip under it, no app name or logo repeated in the page, no per-screen
   action bar above the content. The bar keeps a fixed height at every text size.
 - **Tabs at the bottom, opt in.** For three to five primary screens set
-  `navPlacement="bottom"` on `Shell`: below 640px wide the same `nav` renders as a
+  `navPlacement="bottom"` on `Shell`: below 1024px wide the same `nav` renders as a
   fixed bottom tab bar (icon over a label; the label may grow with the text size up
   to a cap), the top bar keeps the title area and actions, and the status bar is not
-  rendered because the tab bar owns the bottom safe area. On a touch phone in
-  landscape it stays at the bottom, icon only. From 640px wide, and by default,
+  rendered because the tab bar owns the bottom safe area. `PageHeader` titles are
+  hidden visually above it, since the bar already shows the screen. On a touch phone in
+  landscape it stays at the bottom, icon only. From 1024px wide, and by default,
   tabs stay in the top bar. With the default (`navPlacement="top"`) on a phone,
   tabs and actions win over the app name when space is short.
 - **Detail screens** put back, the title and that screen's actions in the topbar. A

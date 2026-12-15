@@ -39,14 +39,14 @@ export interface NavBarProps {
   /**
    * `'bottom'` renders a fixed bottom tab bar (icon over label, 49px plus the
    * bottom safe area; icon-only 44px on a touch device in landscape) instead of
-   * the topbar nav. Shell uses it below 640px for `navPlacement="bottom"`.
+   * the topbar nav. Shell uses it below 1024px for `navPlacement="bottom"`.
    */
   placement?: 'top' | 'bottom';
 }
 
-/** True below 640px wide (Tailwind's `sm`), following resizes and rotation. */
-export function usePhoneWidth(): boolean {
-  const query = '(max-width: 639.98px)';
+/** True below 1024px wide (Tailwind's `lg`): phones and tablets, following resizes and rotation. */
+export function useBottomNavWidth(): boolean {
+  const query = '(max-width: 1023.98px)';
   const [phone, setPhone] = useState(
     () => typeof window !== 'undefined' && !!window.matchMedia?.(query).matches,
   );
@@ -161,7 +161,7 @@ export function NavBar({ items, currentPath, onNavigate, placement = 'top' }: Na
         data-fas-bottom-nav=""
         className="fas-nav fas-nav--bottom fixed inset-x-0 bottom-0 z-[40] border-t border-line bg-panel py-[2px] pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] landscape:pointer-coarse:py-0 landscape:pointer-coarse:pb-[env(safe-area-inset-bottom,0px)]"
       >
-        <ul className="fas-nav__list m-0 flex list-none items-center gap-[4px] p-0 px-[4px]">
+        <ul className="fas-nav__list m-0 mx-auto flex max-w-[480px] list-none items-center gap-[4px] p-0 px-[4px]">
           {items.map((item) => (
             <li key={item.href} className="min-w-0 flex-1">
               <a

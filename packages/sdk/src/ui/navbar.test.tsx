@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FreeAppStore } from '../index.js';
 import { Shell } from './layout.js';
 import { activeHref, NavBar, type NavItem } from './navbar.js';
+import { PageHeader } from './page.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -162,7 +163,7 @@ describe('Shell navigation (#88)', () => {
       vi.spyOn(window, 'matchMedia').mockImplementation(
         (query) =>
           ({
-            matches: matches && query === '(max-width: 639.98px)',
+            matches: matches && query === '(max-width: 1023.98px)',
             addEventListener: vi.fn(),
             removeEventListener: vi.fn(),
           }) as unknown as MediaQueryList,
@@ -175,7 +176,7 @@ describe('Shell navigation (#88)', () => {
 
     afterEach(() => vi.restoreAllMocks());
 
-    it('below 640px the one Main nav is a fixed bottom bar outside the header, with aria-current', async () => {
+    it('below 1024px the one Main nav is a fixed bottom bar outside the header, with aria-current', async () => {
       phone(true);
       await mount(shell());
       expect(navs()).toHaveLength(1);
@@ -201,11 +202,27 @@ describe('Shell navigation (#88)', () => {
       expect(container.querySelector('footer[data-fas-status-bar]')).toBeNull();
     });
 
-    it('from 640px up the nav stays in the topbar', async () => {
+    it('from 1024px up the nav stays in the topbar', async () => {
       phone(false);
       await mount(shell());
       expect(container.querySelector('header nav[aria-label="Main"]')).not.toBeNull();
       expect(container.querySelector('[data-fas-bottom-nav]')).toBeNull();
+      expect(container.querySelector('[data-fas-bottom-nav-frame]')).toBeNull();
+    });
+
+    it('marks the frame so PageHeader titles hide visually above the bar (#1011)', async () => {
+      phone(true);
+      await mount(
+        <Shell app={fakeApp()} appName="Notes" nav={withIcons} navPlacement="bottom">
+          <PageHeader title="Inbox" />
+        </Shell>,
+      );
+      expect(
+        container.querySelector('main')?.closest('[data-fas-bottom-nav-frame]'),
+      ).not.toBeNull();
+      const title = container.querySelector('h1[data-fas-page-heading]')!;
+      expect(title.textContent).toBe('Inbox');
+      expect(title.className).toContain('[[data-fas-bottom-nav-frame]_&]:sr-only');
     });
 
     it('is opt-in: the default keeps the nav in the topbar on a phone', async () => {

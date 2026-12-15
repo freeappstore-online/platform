@@ -249,7 +249,7 @@ objective rules fail the run (non-zero exit); the rest are warnings.
 | `input-font-size` | **fails**: a text input, `select` or `textarea` has a computed font size under 16px (iOS zooms the page on focus) |
 | `header-height` | **fails**: the top `header` is not 49px tall |
 | `header-text-size` | warns: a bar's height (top or bottom tab bar) differs between the default and Huge text, or text in a bar is over 14px |
-| `bottom-tab-bar` | warns: with a fixed bottom `nav[aria-label="Main"]` on a phone (under 640px wide), the status bar is still rendered or the tab bar is over 49px tall |
+| `bottom-tab-bar` | warns: with a fixed bottom `nav[aria-label="Main"]` below 1024px wide, the status bar is still rendered or the tab bar is over 49px tall |
 | `status-bar-height` | warns: the installed `[data-fas-status-bar]` is over 16px tall |
 | `status-bar-landscape` | warns: the status bar is visible on a touch device in landscape |
 | `tap-target` | warns: a `button`, `a[href]`, `input`, `select` or `[role=button]` is under 44x44px on the touch viewports, or under 24x24px on the desktop viewport (hidden elements, inline links in running text and the status bar are skipped; a checkbox counts by its label) |
