@@ -3868,7 +3868,13 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-14T03:49:23.070Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "permissions": [
+        {
+          "name": "microphone",
+          "reason": "Hears what the other person says in Mandarin, only while you have listening on"
+        }
+      ]
     }
   ]
 }
