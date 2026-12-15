@@ -33,7 +33,12 @@ export interface PageHeaderProps {
  */
 export function PageHeader({ title, description, actions }: PageHeaderProps) {
   return (
-    <div className="fas-page-header mb-5 flex flex-wrap items-end justify-between gap-3">
+    <div
+      className={`fas-page-header mb-5 flex flex-wrap items-end justify-between gap-3 ${
+        // A title hidden above the bottom tab bar, with nothing beside or under it, leaves no gap.
+        description || actions ? '' : '[[data-fas-bottom-nav-frame]_&]:mb-0'
+      }`}
+    >
       <div>
         <h1
           className="fas-page-header__title [[data-fas-bottom-nav-frame]_&]:sr-only m-0 text-2xl font-bold leading-[1.2] text-ink focus:outline-none"

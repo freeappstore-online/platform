@@ -21,11 +21,12 @@ test('fresh scaffold resolves a published SDK with preference/auth lifecycle fix
   ).toBe(true);
 });
 
-// The starter's defaults (#885, #896): apps are account-less (a settings icon,
-// Settings without Account), and up to four icon + word nav items stay in the bar on
-// phones. Most of this suite exercises Shell's account and phone-menu behaviour,
-// which apps still get when they turn sign-in on or have more screens. Run it on
-// that shape, and check the real starter defaults in their own tests below.
+// The starter's defaults (#885, #896, #1011): apps are account-less (a settings icon,
+// Settings without Account), and their icon + word nav items are a bottom tab bar
+// below 1024px and topbar tabs above. Most of this suite exercises Shell's account,
+// topbar and phone-menu behaviour, which apps still get when they turn sign-in on,
+// keep the nav at the top or have more screens. Run it on that shape, and check
+// the real starter defaults in their own tests below.
 let starter = '';
 async function served(marker: (source: string) => boolean) {
   await expect
@@ -36,9 +37,15 @@ test.beforeAll(async () => {
   starter = await readFile(appFile, 'utf8');
   const accountShape = starter
     .replace('about={ABOUT}>', 'about={ABOUT} signIn>')
+    .replace(' navPlacement="bottom" onNavigate=', ' onNavigate=')
     .replace(/, icon: <Icon d="[^"]*" \/>/g, '');
   await writeFile(appFile, accountShape);
-  await served((source) => source.includes('signIn: true') && !source.includes('icon: /'));
+  await served(
+    (source) =>
+      source.includes('signIn: true') &&
+      !source.includes('icon: /') &&
+      !source.includes('navPlacement'),
+  );
 });
 test.afterAll(async () => {
   if (starter) await writeFile(appFile, starter);
@@ -55,10 +62,16 @@ test.describe('starter defaults (#885)', () => {
     await writeFile(appFile, accountShape);
   });
 
-  test('topbar holds icon + word navigation; no status bar in a browser tab', async ({ page }) => {
+  test('icon + word navigation: bottom tab bar below 1024px, topbar above; no status bar in a browser tab', async ({
+    page,
+  }) => {
     await page.goto('/');
     const nav = page.getByRole('navigation', { name: 'Main' });
     await expect(page.getByRole('button', { name: 'Menu', exact: true })).toHaveCount(0);
+    const narrow = page.viewportSize()!.width < 1024;
+    if (narrow) await expect(nav).toHaveAttribute('data-fas-bottom-nav', '');
+    else await expect(nav).not.toHaveAttribute('data-fas-bottom-nav');
+    await expect(page.locator('header nav[aria-label="Main"]')).toHaveCount(narrow ? 0 : 1);
     for (const label of ['Home', 'List', 'Stats']) {
       const link = nav.getByRole('link', { name: label, exact: true });
       await expect(link).toBeVisible();
@@ -66,7 +79,12 @@ test.describe('starter defaults (#885)', () => {
     }
     await nav.getByRole('link', { name: 'Stats', exact: true }).click();
     await expect(page).toHaveURL(/\/stats$/);
-    await expect(page.getByRole('heading', { name: 'Stats', exact: true })).toBeVisible();
+    const heading = page.getByRole('heading', { name: 'Stats', exact: true });
+    await expect(heading).toBeAttached();
+    // Above the bottom tab bar the bar names the screen: the title is only for screen readers (#1011).
+    const height = (await heading.boundingBox())!.height;
+    if (narrow) expect(height).toBeLessThanOrEqual(1);
+    else expect(height).toBeGreaterThan(1);
     // Fixed px chrome: 44px targets + 2px padding + border (#908).
     expect((await page.locator('header').boundingBox())?.height).toBe(49);
     // A browser tab has its own bottom bars: the status bar shows only once installed (#904).

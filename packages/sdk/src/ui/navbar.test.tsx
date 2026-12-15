@@ -223,6 +223,9 @@ describe('Shell navigation (#88)', () => {
       const title = container.querySelector('h1[data-fas-page-heading]')!;
       expect(title.textContent).toBe('Inbox');
       expect(title.className).toContain('[[data-fas-bottom-nav-frame]_&]:sr-only');
+      expect(title.closest('.fas-page-header')?.className).toContain(
+        '[[data-fas-bottom-nav-frame]_&]:mb-0',
+      );
     });
 
     it('is opt-in: the default keeps the nav in the topbar on a phone', async () => {
