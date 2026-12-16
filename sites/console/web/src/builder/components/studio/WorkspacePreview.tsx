@@ -78,7 +78,7 @@ export function WorkspacePreview({ accountId, sessionId, isStreaming, updateSign
       <span role="status" className="min-w-0 flex-1 truncate text-muted">{status}</span>
       {mode === 'draft' && <details className="relative shrink-0">
         <summary aria-label="About the draft preview" title="About the draft preview" className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-full border border-line bg-transparent font-semibold text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden"><span aria-hidden="true">i</span></summary>
-        <p className="absolute right-0 top-full z-20 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-control-sm border border-line bg-panel p-3 text-xs text-ink shadow-lg">Draft changes appear before publishing. Preview data stays separate. Test sign-in and installation in the published app.</p>
+        <p className="absolute right-0 top-full z-20 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-control-sm border border-line bg-popover p-3 text-xs text-ink shadow-lg">Draft changes appear before publishing. Preview data stays separate. Test sign-in and installation in the published app.</p>
       </details>}
       <button type="button" onClick={() => {
         workspace.refresh();

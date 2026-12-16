@@ -42,7 +42,7 @@ export function RemoteAiButton({ compact = false }: { compact?: boolean }) {
         {!compact && <span>{label}</span>}
       </button>
       {open && (
-        <div role="dialog" aria-label="Remote AI" className="fixed right-2 top-14 z-50 w-[min(300px,calc(100vw-1rem))] rounded-control-sm border border-line bg-panel p-3 text-sm shadow-lg">
+        <div role="dialog" aria-label="Remote AI" className="fixed right-2 top-14 z-50 w-[min(300px,calc(100vw-1rem))] rounded-control-sm border border-line bg-popover p-3 text-sm shadow-lg">
           <p className="m-0 mb-2 font-semibold text-ink">Remote AI</p>
           <p className="m-0 mb-2 text-xs text-muted">
             Lets an assistant connected to FreeAppStore (Claude, ChatGPT and others) list your projects, read the chat, send messages and press Publish draft on this page while it stays open. What it reads goes to that assistant's provider.
