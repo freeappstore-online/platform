@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Nav } from "../components/Nav";
-import { TaskHistory } from "../components/TaskHistory";
+import { PromptTurn } from "../components/PromptTurn";
+import { groupTurns } from "../lib/conversation";
 import { ChatMessage } from "../components/ChatMessage";
 import { WorkspacePreview } from "../components/studio/WorkspacePreview";
 import { MyAppsConsole } from "../components/MyAppsConsole";
@@ -53,6 +54,7 @@ export function Create() {
   const [vaultKeys, setVaultKeys] = useState<VaultKeyStatus[]>([]);
   const [inputValue, setInputValue] = useBuilderDraftInput(user?.id ?? null, agent.currentProjectId);
   const [visibleCount, setVisibleCount] = useState(10);
+  const [openTurns, setOpenTurns] = useState<Record<string, boolean>>({});
   const [mobileTab, setMobileTab] = useState<"chat" | "preview">("chat");
   const [workspaceActive, setWorkspaceActive] = useState(false);
   const wasStreamingRef = useRef({ streaming: false, account: user?.id ?? null, project: agent.currentProjectId });
@@ -179,8 +181,8 @@ export function Create() {
     if (agent.isLoadingHistory) return;
     setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "instant" as ScrollBehavior }), 60);
   }, [agent.currentProjectId, agent.isLoadingHistory]);
-  // Show only the last 10 messages per app; "Load older" reveals 10 more.
-  useEffect(() => { setVisibleCount(10); }, [agent.currentProjectId]);
+  // Show only the last 10 prompts per app; "Load older" reveals 10 more.
+  useEffect(() => { setVisibleCount(10); setOpenTurns({}); }, [agent.currentProjectId]);
   useEffect(() => { localStorage.setItem("fas_provider", provider); }, [provider]);
   useEffect(() => { localStorage.setItem("fas_model", model); }, [model]);
 
@@ -308,7 +310,6 @@ export function Create() {
             />
           </div>
           <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 min-h-0">
-            <TaskHistory tasks={agent.tasks} messages={agent.messages} queuedCount={agent.queuedMessages.length} />
             <div className="flex-1" />
             {agent.historyError && agent.messages.length <= 1 ? (
               <div className="self-center text-center py-8">
@@ -325,8 +326,23 @@ export function Create() {
               </div>
             ) : (
               (() => {
-                const total = agent.messages.length;
-                const start = Math.max(0, total - visibleCount);
+                const turns = groupTurns(agent.messages);
+                const start = Math.max(0, turns.length - visibleCount);
+                const tasks = new Map(agent.tasks.map((task) => [task.id, task]));
+                const renderMessage = ({ message: m, index }: { message: (typeof agent.messages)[number]; index: number }) => {
+                  const id = `msg-${index}`;
+                  return (
+                    <ChatMessage
+                      key={id}
+                      role={m.role}
+                      content={m.content}
+                      activity={m.activity}
+                      canSpeak={speech.supported}
+                      speaking={speech.speakingId === id}
+                      onSpeak={() => speech.speak(id, m.content)}
+                    />
+                  );
+                };
                 return (
                   <>
                     {start > 0 && (
@@ -334,21 +350,30 @@ export function Create() {
                         onClick={() => setVisibleCount((c) => c + 10)}
                         className="self-center text-xs font-semibold mb-1 px-3 py-1.5 rounded-full bg-panel border border-line text-muted cursor-pointer"
                       >
-                        Load {Math.min(10, start)} older {start === 1 ? "message" : "messages"}
+                        Load {Math.min(10, start)} older {start === 1 ? "prompt" : "prompts"}
                       </button>
                     )}
-                    {agent.messages.slice(start).map((m, i) => {
-                      const id = `msg-${start + i}`;
-                      return (
-                        <ChatMessage
-                          key={id}
-                          role={m.role}
-                          content={m.content}
-                          activity={m.activity}
-                          canSpeak={speech.supported}
-                          speaking={speech.speakingId === id}
-                          onSpeak={() => speech.speak(id, m.content)}
+                    {turns.slice(start).map((turn, i) => {
+                      // The latest prompt is open and older ones fold; only a choice that differs is remembered.
+                      const latest = start + i === turns.length - 1;
+                      return turn.prompt ? (
+                        <PromptTurn
+                          key={turn.key}
+                          turn={turn}
+                          task={tasks.get(turn.key)}
+                          open={openTurns[turn.key] ?? latest}
+                          onToggle={(open) =>
+                            setOpenTurns((prev) => {
+                              const { [turn.key]: _, ...rest } = prev;
+                              return open === latest ? rest : { ...rest, [turn.key]: open };
+                            })
+                          }
+                          renderMessage={renderMessage}
                         />
+                      ) : (
+                        turn.items.map((item, j) =>
+                          item.kind === "message" ? renderMessage(item) : <p key={`intro-${j}`} className="m-0 text-xs text-muted">{item.text}</p>,
+                        )
                       );
                     })}
                   </>
