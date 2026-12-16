@@ -3891,6 +3891,22 @@
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2026-12-16T21:34:48.555Z",
       "creatorGithub": "serge-ivo"
+    },
+    {
+      "id": "lingualisten",
+      "name": "LinguaListen",
+      "category": "Learning",
+      "icon": "🎓",
+      "iconBg": "#dbeafe",
+      "description": "Listen to poems, stories and fables sentence by sentence in two languages — the one you know and the one you're learning.",
+      "appUrl": "https://lingualisten.freeappstore.online",
+      "repo": "freeappstore-online/lingualisten",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-16T23:14:43.114Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
