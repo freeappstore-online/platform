@@ -164,4 +164,3 @@ function checkPnpmWorkspace(files: Map<string, string>, pass: Pass, fail: Fail) 
   if (files.has("pnpm-workspace.yaml") && /pnpm/.test(files.get("package.json") || "")) pass("pnpm workspace");
   else fail("pnpm workspace", "Missing pnpm-workspace.yaml or pnpm reference in package.json");
 }
-
