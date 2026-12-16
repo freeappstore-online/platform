@@ -3,6 +3,8 @@ import { AGENT_URL, API_URL, authHeaders, getSession } from "../lib/api";
 import { VAPID_PUBLIC_KEY, urlBase64ToUint8Array } from "../lib/push";
 import {
   addQueuedMessage,
+  buildFixPrompt,
+  shouldQueueBuildFix,
   editQueuedMessage as editQueueItem,
   moveQueuedMessage as moveQueueItem,
   removeQueuedMessage,
@@ -309,6 +311,7 @@ export function useAgent() {
     let lastEventId: string | null = null;
     // What the turn did, for when it ends without any reply text (#965).
     let deployPhase: string | null = null;
+    let deployError: string | undefined;
     const turnIds = new Set<string>([localTurnId]);
     let turnActivity: ActivityMessage[] = [];
     const noTextSummary = () =>
@@ -379,6 +382,7 @@ export function useAgent() {
               new Notification("Build complete!", { body: ds.appUrl, icon: "/icons/icon-192.png" });
             }
           }
+          deployError = ds.error;
           if (ds.phase === "error" && document.hidden && Notification.permission === "granted") {
             new Notification("Build failed", { body: ds.error?.slice(0, 100) || "Check VibeCode for details", icon: "/icons/icon-192.png" });
           }
@@ -488,6 +492,13 @@ export function useAgent() {
       }
     } finally {
       if (following()) {
+        // A turn that ends on a failed build puts a fix, carrying the error, next in the backlog (#1022).
+        if (deployPhase === "error") {
+          setQueueScope(`${accountId}:${sessionId}`);
+          setQueuedMessages((queue) => shouldQueueBuildFix(message, queue)
+            ? [{ id: crypto.randomUUID(), content: buildFixPrompt(deployError), config: aiConfig }, ...queue]
+            : queue);
+        }
         setMessages((previous) => finishActivities(previous, turnIds));
         streamAbortRef.current = null;
         isStreamingRef.current = false;

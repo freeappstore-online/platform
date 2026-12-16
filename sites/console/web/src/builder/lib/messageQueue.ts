@@ -51,3 +51,16 @@ export function moveQueuedMessage<TConfig>(
   [next[from], next[to]] = [next[to]!, next[from]!];
   return next;
 }
+
+const BUILD_FIX = "Fix the failed build.";
+
+/** The prompt queued automatically when a deploy fails, carrying the build's own error (#1022). */
+export function buildFixPrompt(error: string | undefined): string {
+  const detail = error?.trim().slice(0, 4000);
+  return `${BUILD_FIX} ${detail ? `The deploy reported:\n\n${detail}\n\n` : ""}Fix the cause in the code, then deploy again.`;
+}
+
+/** An automatic fix that fails itself is left to the user, so a broken build cannot loop. */
+export function shouldQueueBuildFix<TConfig>(failedPrompt: string, queue: readonly QueuedMessage<TConfig>[]): boolean {
+  return !failedPrompt.startsWith(BUILD_FIX) && !queue.some((message) => message.content.startsWith(BUILD_FIX));
+}

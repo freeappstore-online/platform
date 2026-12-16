@@ -210,33 +210,31 @@ for (const width of [1280, 390]) {
 
     try {
       await page.goto(`${origin}/build/app/${projectId}`);
-      const history = page.locator('details[aria-label="Prompt task history"]');
-      await expect(history.locator(':scope > summary')).toHaveText('Task history · 2 recorded');
+      // Each prompt is its own section; its task record supplies the status and outcome (#1020).
+      const turn = (prompt: string) =>
+        page
+          .locator('details')
+          .filter({ has: page.locator(':scope > summary', { hasText: prompt }) });
+      const legacy = turn(legacyPrompt);
+      const finished = turn(finishedPrompt);
+      const unfinished = turn(unfinishedPrompt);
+      await expect(finished.locator(':scope > summary')).toContainText('Done');
+      await expect(finished.locator(':scope > summary')).toContainText('12s · 1 file');
+      await expect(unfinished.locator(':scope > summary')).toContainText('Unfinished');
+      await expect(legacy.locator(':scope > summary')).not.toContainText(/Done|Unfinished|Running/);
       // The app is globally published; that must not mark the later title prompt complete.
       await expect(page.locator(`a[href="${appUrl}"]`)).toHaveCount(1);
-      await history.locator(':scope > summary').click();
-      const finished = history
-        .locator('details')
-        .filter({ has: page.locator('summary', { hasText: `Run finished · ${finishedPrompt}` }) });
-      const unfinished = history
-        .locator('details')
-        .filter({ has: page.locator('summary', { hasText: `Unfinished · ${unfinishedPrompt}` }) });
+      // The latest prompt is open; older ones are folded until opened.
+      await expect(unfinished).toHaveAttribute('open', '');
+      await expect(finished).not.toHaveAttribute('open', '');
       await finished.locator(':scope > summary').click();
-      await unfinished.locator(':scope > summary').click();
       await expect(finished).toContainText('Publishing: live');
-      await expect(finished).toContainText('Changed files: web/src/App.tsx');
+      await expect(finished).toContainText('Changed: web/src/App.tsx');
       await expect(unfinished).toContainText('Repeated searches made no progress');
-      await expect(unfinished).toContainText(
-        'Publishing: no publishing result recorded for this prompt',
-      );
-      await expect(unfinished).not.toContainText('Changed files:');
-      await expect(unfinished).not.toContainText('Publishing: live');
-      const legacy = history
-        .locator('details')
-        .filter({ hasText: '1 historical prompts · outcomes not recorded' });
+      await expect(unfinished).not.toContainText('Changed:');
+      await expect(unfinished).not.toContainText('Publishing:');
       await legacy.locator(':scope > summary').click();
-      await expect(legacy).toContainText('completion and timing are unknown');
-      await expect(legacy).toContainText(legacyPrompt);
+      await expect(legacy).toContainText('Older response with no retained outcome.');
 
       const searchDetails = page
         .locator('details')
@@ -275,23 +273,29 @@ for (const width of [1280, 390]) {
         .getByRole('textbox', { name: 'Message', exact: true })
         .fill('Keep this prompt unsent');
       await page.getByRole('button', { name: 'Add to queue', exact: true }).click();
-      await expect(history.locator(':scope > summary')).toContainText(
-        '2 recorded · 1 queued on this device',
+      await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Run this one first');
+      await page.getByRole('button', { name: 'Add to queue', exact: true }).click();
+      const queued = page.getByRole('region', { name: 'Queued prompts', exact: true });
+      await expect(queued).toContainText('2 queued on this device');
+      await expect(page.getByRole('textbox', { name: 'Queued prompt 1', exact: true })).toHaveValue(
+        'Keep this prompt unsent',
       );
-      await expect(history).toContainText('Queued prompts have not been sent yet.');
-      await expect(
-        page.getByRole('textbox', { name: 'Queued message 1', exact: true }),
-      ).toHaveValue('Keep this prompt unsent');
+      // Future prompts can be reordered before they run (#1021).
+      await page.getByRole('button', { name: 'Move queued prompt 2 earlier', exact: true }).click();
+      await expect(page.getByRole('textbox', { name: 'Queued prompt 1', exact: true })).toHaveValue(
+        'Run this one first',
+      );
       await page
-        .getByRole('textbox', { name: 'Queued message 1', exact: true })
+        .getByRole('textbox', { name: 'Queued prompt 2', exact: true })
         .fill('Edited unsent prompt');
-      await page.getByRole('button', { name: 'Remove queued message 1', exact: true }).click();
-      await expect(page.getByRole('region', { name: 'Queued messages', exact: true })).toHaveCount(
-        0,
-      );
+      await page.getByRole('button', { name: 'Remove queued prompt 2', exact: true }).click();
+      await page.getByRole('button', { name: 'Remove queued prompt 1', exact: true }).click();
+      await expect(queued).toHaveCount(0);
       releaseChat();
       await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
-      await expect(history.locator(':scope > summary')).toHaveText('Task history · 3 recorded');
+      await expect(
+        turn('Start a local fixture response').locator(':scope > summary'),
+      ).toContainText('Done');
       expect(chats).toEqual(['Start a local fixture response']);
       expect(forbidden).toEqual([]);
       expect(errors).toEqual([]);

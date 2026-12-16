@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildFixPrompt,
+  shouldQueueBuildFix,
   addQueuedMessage,
   editQueuedMessage,
   moveQueuedMessage,
@@ -64,5 +66,14 @@ describe("message queue", () => {
     expect(moveQueuedMessage(queue, "one", 1).map((m) => m.id)).toEqual(["two", "one", "three"]);
     expect(moveQueuedMessage(queue, "one", -1).map((m) => m.id)).toEqual(["one", "two", "three"]);
     expect(moveQueuedMessage(queue, "three", 1).map((m) => m.id)).toEqual(["one", "two", "three"]);
+  });
+
+  it("queues one build fix with the deploy error, and never a fix for a failed fix (#1022)", () => {
+    const fix = buildFixPrompt("src/App.tsx(5,8): error TS2305");
+    expect(fix).toContain("src/App.tsx(5,8): error TS2305");
+    expect(shouldQueueBuildFix("Add a listening mode", [])).toBe(true);
+    expect(shouldQueueBuildFix(fix, [])).toBe(false);
+    expect(shouldQueueBuildFix("Add a listening mode", [queued("fix", fix)])).toBe(false);
+    expect(buildFixPrompt(undefined)).toBe("Fix the failed build. Fix the cause in the code, then deploy again.");
   });
 });

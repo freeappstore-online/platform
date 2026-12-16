@@ -281,22 +281,16 @@ test('built builder shows AI draft updates without a deployment', async ({ page 
   ).toBeVisible({ timeout: 90_000 });
   expect(chats).toEqual(['Change the heading']);
   expect(publishCalls).toEqual([]);
-  await expect(page.getByText('Wrote web/src/App.tsx', { exact: true })).toHaveCount(1);
-  await expect(page.getByText('Could not write web/src/Blocked.tsx', { exact: true })).toHaveCount(
-    1,
-  );
+  await expect(page.getByText(/(^|· )Wrote App\.tsx( ·|$)/)).toHaveCount(1);
+  await expect(page.getByText(/(^|· )Could not write web\/src\/Blocked\.tsx( ·|$)/)).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Publish draft', exact: true })).toBeEnabled();
   await page.reload();
-  await expect(page.getByText('Wrote web/src/App.tsx', { exact: true })).toHaveCount(1);
-  await expect(page.getByText('Could not write web/src/Blocked.tsx', { exact: true })).toHaveCount(
-    1,
-  );
+  await expect(page.getByText(/(^|· )Wrote App\.tsx( ·|$)/)).toHaveCount(1);
+  await expect(page.getByText(/(^|· )Could not write web\/src\/Blocked\.tsx( ·|$)/)).toHaveCount(1);
   historyUnavailable = true;
   await page.reload();
-  await expect(page.getByText('Wrote web/src/App.tsx', { exact: true })).toHaveCount(1);
-  await expect(page.getByText('Could not write web/src/Blocked.tsx', { exact: true })).toHaveCount(
-    1,
-  );
+  await expect(page.getByText(/(^|· )Wrote App\.tsx( ·|$)/)).toHaveCount(1);
+  await expect(page.getByText(/(^|· )Could not write web\/src\/Blocked\.tsx( ·|$)/)).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath('builder-workspace.png'), fullPage: true });
 });
 
