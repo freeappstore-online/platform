@@ -16,6 +16,9 @@ export class AnthropicAdapter extends BaseAdapter {
         name: t.name,
         description: t.description,
         input_schema: t.parameters,
+        // Stream tool input as it is generated: buffered, a large write_file
+        // sends nothing for minutes and the idle watchdog stops the turn (#1017).
+        eager_input_streaming: true,
       })),
       stream: true,
     };
