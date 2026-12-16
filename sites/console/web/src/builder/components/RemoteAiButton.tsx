@@ -14,6 +14,8 @@ const ENDED: Record<string, string> = {
   session_limit_stop_another_session: "Too many open sessions; stop one elsewhere",
   feature_unavailable: "Remote AI is not available right now",
   runtime_budget_unavailable: "Remote AI is not available right now",
+  availability_retry_exhausted: "Lost the connection; press Connect to try again",
+  account_changed: "Signed in as someone else; connect again",
 };
 
 /**
@@ -21,7 +23,7 @@ const ENDED: Record<string, string> = {
  * drive this builder page through the same buttons a person uses (#1015).
  */
 export function RemoteAiButton({ compact = false }: { compact?: boolean }) {
-  const { status, error, connect, stop } = useRemoteAi();
+  const { status, error, keep, connect, stop, setKeep } = useRemoteAi();
   const [open, setOpen] = useState(false);
   const live = status === "connecting" || status === "open";
   const dot = status === "open" ? "text-success" : status === "connecting" ? "text-warning" : error ? "text-danger" : "text-muted";
@@ -48,13 +50,20 @@ export function RemoteAiButton({ compact = false }: { compact?: boolean }) {
             Lets an assistant connected to FreeAppStore (Claude, ChatGPT and others) list your projects, read the chat, send messages and press Publish draft on this page while it stays open. What it reads goes to that assistant's provider.
           </p>
           <p className="m-0 mb-2 text-xs text-muted">
-            Connect the assistant to <code className="break-all">{MCP_URL}</code> once (<a href={GUIDE_URL} target="_blank" rel="noopener" className="text-accent">how</a>). A session ends after 2 idle minutes or 15 minutes in total.
+            Connect the assistant to <code className="break-all">{MCP_URL}</code> once (<a href={GUIDE_URL} target="_blank" rel="noopener" className="text-accent">how</a>).
           </p>
+          <label className="mb-2 flex min-h-10 cursor-pointer items-start gap-2 text-xs text-ink">
+            <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} className="mt-0.5" />
+            <span>
+              Keep connected while this page is open, on this device, until you stop it.
+              <span className="block text-muted">Off: a session ends after 2 idle minutes or 15 minutes in total.</span>
+            </span>
+          </label>
           <p role="status" className={`m-0 mb-2 text-xs ${note ? "text-danger" : "text-muted"}`}>
             {live ? (status === "open" ? "Available to your assistant now." : "Connecting…") : (note ?? "Off")}
           </p>
           {live ? (
-            <button type="button" onClick={stop} className="min-h-10 w-full rounded-control-sm border border-line bg-paper px-3 font-semibold text-ink cursor-pointer">
+            <button type="button" onClick={() => (keep ? setKeep(false) : stop())} className="min-h-10 w-full rounded-control-sm border border-line bg-paper px-3 font-semibold text-ink cursor-pointer">
               Stop
             </button>
           ) : (
