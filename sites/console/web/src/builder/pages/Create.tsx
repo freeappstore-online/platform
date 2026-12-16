@@ -10,6 +10,8 @@ import { SettingsPanel } from "../components/studio/SettingsPanel";
 import { Toolbar } from "../components/studio/Toolbar";
 import { CopyLogButton } from "../components/studio/CopyLogButton";
 import { DeployStatusBar } from "../components/studio/DeployStatusBar";
+import { RemoteAiButton } from "../components/RemoteAiButton";
+import { useRemoteAi } from "../hooks/useRemoteAi";
 import type { StudioSettings } from "../components/studio/types";
 import { useAuth } from "../hooks/useAuth";
 import { useAgent, type AIConfig } from "../hooks/useAgent";
@@ -18,9 +20,12 @@ import { registerConsoleReloadGuard } from "../../console-update";
 import { saveBuilderDraft, useBuilderDraftInput } from "../../useBuilderDraftInput";
 import { PROVIDERS, MODEL_OPTIONS, fetchVaultStatus, getKey, getDefaultProvider, toVaultProvider, fromVaultProvider, type VaultKeyStatus } from "../lib/ai-keys";
 
+const PUBLISH_DRAFT_PROMPT = "Publish the current draft without rewriting its features. Use the normal deploy or push_update action, run the required Actions checks, and report the deployment outcome honestly. A provisioned repository alone is not a live app.";
+
 export function Create() {
   const { user, loading, signIn } = useAuth();
   const agent = useAgent();
+  const remoteAi = useRemoteAi();
   const speech = useSpeech(user?.id ?? null, agent.currentProjectId);
   const navigate = useNavigate();
   const { id: routeId } = useParams();
@@ -125,6 +130,46 @@ export function Create() {
     keyReady, keyStatus,
     voice: speech,
   };
+  const aiConfig = () => ({ provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig);
+  // Send any local key we still have (legacy fallback). If empty, the agent
+  // worker resolves the key from the platform vault server-side using the
+  // user's auth token — so keys never need to be retyped after Profile setup.
+  const send = (msg: string) => agent.sendMessage(msg, aiConfig());
+  const publishDraft = () => {
+    setMobileTab("chat");
+    void agent.sendMessage(PUBLISH_DRAFT_PROMPT, aiConfig());
+  };
+  const currentProject = agent.projects.find((p) => p.id === agent.currentProjectId);
+  const appId = currentProject?.appId;
+  const previewUrl = currentProject?.appUrl
+    || (appId ? `https://${appId}.freeappstore.online` : null);
+
+  // A connected assistant drives this page through the same actions as its buttons (#1015).
+  remoteAi.control.current = {
+    snapshot: () => ({
+      projects: agent.projects,
+      projectsLoading: agent.projectsLoading,
+      currentProjectId: agent.currentProjectId,
+      chatOpen: view === "chat",
+      messages: agent.messages,
+      isStreaming: agent.isStreaming,
+      isLoadingHistory: agent.isLoadingHistory,
+      queuedCount: agent.queuedMessages.length,
+      deployState: agent.deployState,
+      previewUrl,
+      provider,
+      model,
+      keyReady,
+      keyStatus: keyStatus.label,
+      workspaceActive,
+    }),
+    newProject: (name) => { const id = agent.createProject(name); navigate(`/app/${id}`); },
+    openProject: (id) => navigate(`/app/${id}`),
+    send: (msg) => { void send(msg); },
+    publishDraft,
+  };
+  useEffect(() => () => { remoteAi.control.current = null; }, []);
+
   useEffect(() => {
     const behavior = agent.messages.length <= 1 ? "instant" : "smooth";
     setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: behavior as ScrollBehavior }), 50);
@@ -169,18 +214,9 @@ export function Create() {
   const handleSend = async () => {
     const msg = inputValue.trim();
     if (!msg) return;
-    // Send any local key we still have (legacy fallback). If empty, the agent
-    // worker resolves the key from the platform vault server-side using the
-    // user's auth token — so keys never need to be retyped after Profile setup.
-    const key = getKey(provider);
     setInputValue("");
-    await agent.sendMessage(msg, { provider, model, apiKey: key, temperature, maxTokens: 16384 } as AIConfig);
+    await send(msg);
   };
-
-  const currentProject = agent.projects.find((p: any) => p.id === agent.currentProjectId);
-  const appId = currentProject?.appId;
-  const previewUrl = currentProject?.appUrl
-    || (appId ? `https://${appId}.freeappstore.online` : null);
 
   if (!user) {
     return (
@@ -239,6 +275,7 @@ export function Create() {
           options={[{ value: "chat", label: "Code" }, { value: "preview", label: previewUrl ? "Preview ●" : "Preview" }]}
         />
         <div className="shrink-0"><CopyLogButton agent={agent} provider={provider} model={model} /></div>
+        <RemoteAiButton compact />
         <button onClick={() => setSettingsOpen(!settingsOpen)} title="Settings" aria-label="Settings" aria-expanded={settingsOpen} className={`w-10 h-10 shrink-0 border rounded-control-sm cursor-pointer text-[1.05rem] inline-flex items-center justify-center ${settingsOpen ? "bg-(--accent-soft) border-accent text-accent" : "bg-transparent border-line text-ink"}`}>
           &#9881;
         </button>
@@ -381,10 +418,7 @@ export function Create() {
             ) : (
               <span className="text-xs text-muted flex-1">Draft workspace</span>
             )}
-            <button type="button" disabled={agent.isStreaming || workspaceActive || !keyReady} onClick={() => {
-              setMobileTab("chat");
-              void agent.sendMessage("Publish the current draft without rewriting its features. Use the normal deploy or push_update action, run the required Actions checks, and report the deployment outcome honestly. A provisioned repository alone is not a live app.", { provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig);
-            }} className="text-xs px-3 py-1 rounded-control-sm font-semibold shrink-0 bg-accent text-white border-0 cursor-pointer disabled:opacity-50">Publish draft</button>
+            <button type="button" disabled={agent.isStreaming || workspaceActive || !keyReady} onClick={publishDraft} className="text-xs px-3 py-1 rounded-control-sm font-semibold shrink-0 bg-accent text-white border-0 cursor-pointer disabled:opacity-50">Publish draft</button>
           </div>
           <DeployStatusBar
             isStreaming={agent.isStreaming}

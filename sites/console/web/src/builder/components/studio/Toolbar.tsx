@@ -5,8 +5,9 @@ import type { Agent } from "../../hooks/useAgent";
 import type { StudioSettings } from "./types";
 import { SettingsPanel } from "./SettingsPanel";
 import { CopyLogButton } from "./CopyLogButton";
+import { RemoteAiButton } from "../RemoteAiButton";
 
-/** Desktop chat toolbar: back · project picker · tokens · copy log · settings · keys. */
+/** Desktop chat toolbar: back · project picker · tokens · copy log · remote AI · settings · keys. */
 export function Toolbar({ agent, settings, settingsOpen, setSettingsOpen, onBackToConsole, onPickProject, onCreateProject, onOpenApp }: {
   agent: Agent;
   settings: StudioSettings;
@@ -39,6 +40,7 @@ export function Toolbar({ agent, settings, settingsOpen, setSettingsOpen, onBack
         <div className="shrink-0">
           <CopyLogButton agent={agent} provider={settings.provider} model={settings.model} />
         </div>
+        <RemoteAiButton compact />
         <button onClick={() => setSettingsOpen(!settingsOpen)} title="Provider, model & voice" aria-label="Settings" aria-expanded={settingsOpen} className={`${iconBtn} min-w-10 justify-center px-2 text-base shrink-0 ${settingsOpen ? "bg-(--accent-soft) border-accent" : "bg-transparent border-line"}`}>&#9881;</button>
         <Link to="/profile" title="Manage API keys in Profile" aria-label="Manage API keys in Profile" className={`${iconBtn} min-w-10 justify-center px-2 text-base shrink-0 no-underline border-line bg-transparent}`}>
           <span aria-hidden className={keyClass}>●</span>

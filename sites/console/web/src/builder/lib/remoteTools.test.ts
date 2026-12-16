@@ -1,0 +1,95 @@
+import { describe, expect, it, vi } from "vitest";
+import { validateRuntimeTools } from "../../../../../../packages/sdk/src/runtime-protocol";
+import { builderTools, type BuilderControl, type BuilderSnapshot } from "./remoteTools";
+
+function snapshot(over: Partial<BuilderSnapshot> = {}): BuilderSnapshot {
+  return {
+    projects: [
+      { id: "p1", name: "Old", createdAt: "", updatedAt: 1, deployed: true, appId: "old" },
+      { id: "p2", name: "Tea", createdAt: "", updatedAt: 2, deployed: false },
+    ],
+    projectsLoading: false,
+    currentProjectId: "p2",
+    chatOpen: true,
+    messages: [{ role: "user", content: "Build a tea timer" }, { role: "assistant", content: "Done" }],
+    isStreaming: false,
+    isLoadingHistory: false,
+    queuedCount: 0,
+    deployState: null,
+    previewUrl: null,
+    provider: "anthropic",
+    model: "claude-sonnet-4-6",
+    keyReady: true,
+    keyStatus: "Key in vault",
+    workspaceActive: false,
+    ...over,
+  };
+}
+
+function setup(over: Partial<BuilderSnapshot> = {}) {
+  const control: BuilderControl = {
+    snapshot: () => snapshot(over),
+    newProject: vi.fn(),
+    openProject: vi.fn(),
+    send: vi.fn(),
+    publishDraft: vi.fn(),
+  };
+  const tools = Object.fromEntries(builderTools(() => control).map((t) => [t.name, t]));
+  const call = (name: string, args: Record<string, unknown> = {}) =>
+    tools[name]!.handler(args, { signal: new AbortController().signal, deadline: Date.now() + 10_000 }) as any;
+  return { control, call };
+}
+
+describe("builder remote AI tools (#1015)", () => {
+  it("publishes metadata the runtime relay accepts", () => {
+    const meta = builderTools(() => null).map(({ handler: _h, ...rest }) => rest);
+    expect(validateRuntimeTools(meta)).toBe(true);
+  });
+
+  it("asks for the builder when no page is open", () => {
+    const tools = builderTools(() => null);
+    for (const t of tools) expect((t.handler({}, { signal: new AbortController().signal, deadline: 0 }) as any).error).toMatch(/builder is not open/);
+  });
+
+  it("lists projects newest first and marks the open one", () => {
+    const r = setup().call("list_projects");
+    expect(r.open_project_id).toBe("p2");
+    expect(r.projects.map((p: any) => p.id)).toEqual(["p2", "p1"]);
+  });
+
+  it("reads the open conversation with key status, and keeps results under the runtime limit", () => {
+    const big = Array.from({ length: 30 }, (_, i) => ({ role: "assistant" as const, content: `${i} ${"x".repeat(3000)}` }));
+    const r = setup({ messages: big }).call("get_conversation", { limit: 30 });
+    expect(r.ai).toEqual({ provider: "anthropic", model: "claude-sonnet-4-6", key_ready: true, key_status: "Key in vault" });
+    expect(r.messages.at(-1).content.startsWith("29 ")).toBe(true);
+    expect(new TextEncoder().encode(JSON.stringify(r)).length).toBeLessThanOrEqual(12 * 1024);
+    expect(setup({ chatOpen: false }).call("get_conversation").hint).toMatch(/No project is open/);
+  });
+
+  it("sends through the page's Send action, and reports queueing while a build runs", () => {
+    const idle = setup();
+    expect(idle.call("send_message", { message: " Add a chime " })).toMatchObject({ sent: true, queued: false });
+    expect(idle.control.send).toHaveBeenCalledWith("Add a chime");
+    expect(setup({ isStreaming: true }).call("send_message", { message: "more" })).toMatchObject({ queued: true });
+    expect(setup({ chatOpen: false }).call("send_message", { message: "x" }).error).toMatch(/No project is open/);
+    expect(idle.call("send_message", {}).error).toMatch(/required/);
+  });
+
+  it("opens only known projects and starts new ones", () => {
+    const s = setup();
+    expect(s.call("open_project", { project_id: "nope" }).error).toMatch(/list_projects/);
+    s.call("open_project", { project_id: "p1" });
+    expect(s.control.openProject).toHaveBeenCalledWith("p1");
+    s.call("new_project", { name: "Dice" });
+    expect(s.control.newProject).toHaveBeenCalledWith("Dice");
+  });
+
+  it("publishes only when the page's Publish draft button would be enabled", () => {
+    expect(setup({ isStreaming: true }).call("publish_draft").error).toMatch(/build is running/);
+    expect(setup({ workspaceActive: true }).call("publish_draft").error).toMatch(/preview is still building/);
+    expect(setup({ keyReady: false }).call("publish_draft").error).toMatch(/AI Providers/);
+    const s = setup();
+    expect(s.call("publish_draft")).toMatchObject({ started: true });
+    expect(s.control.publishDraft).toHaveBeenCalled();
+  });
+});

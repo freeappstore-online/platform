@@ -11,8 +11,14 @@ import {
 import { appExists } from '../lib/apps.js';
 import { requireAppUser, requireConsoleUser } from '../lib/auth.js';
 import { type RuntimeClient, runtimeClient, validateRuntimeClient } from '../lib/runtime-client.js';
-import { signPayload, verifyPayload, verifySession } from '../lib/session.js';
+import { CONSOLE_AUD, signPayload, verifyPayload, verifySession } from '../lib/session.js';
 import type { Env } from '../types.js';
+
+/** The Creator Console is a first-party surface, not an app row, served at the storefront apex (#1015). */
+function runtimeOrigins(appId: string): string[] {
+  const own = `https://${appId}.freeappstore.online`;
+  return appId === CONSOLE_AUD ? [own, 'https://freeappstore.online'] : [own];
+}
 
 interface RuntimeTicket {
   typ: 'runtime';
@@ -51,7 +57,8 @@ runtimeRoutes.post(
     if (c.env.RUNTIME_RATE && !(await c.env.RUNTIME_RATE.limit({ key: user.id })).success)
       return c.json({ error: 'runtime_request_rate_limit' }, 429);
     if (user.aud !== appId) return c.json({ error: 'wrong_audience' }, 403);
-    if (!(await appExists(c.env, appId))) return c.json({ error: 'unknown_app' }, 404);
+    if (appId !== CONSOLE_AUD && !(await appExists(c.env, appId)))
+      return c.json({ error: 'unknown_app' }, 404);
     let body: Record<string, unknown>;
     try {
       body = await c.req.json();
@@ -102,7 +109,7 @@ runtimeRoutes.get('/apps/:appId/runtime', async (c) => {
     return c.json({ error: 'runtime_disabled' }, 503);
   const appId = c.req.param('appId');
   const origin = c.req.header('origin');
-  if (origin && origin !== `https://${appId}.freeappstore.online`)
+  if (origin && !runtimeOrigins(appId).includes(origin))
     return c.json({ error: 'wrong_origin' }, 403);
   if (c.req.header('upgrade')?.toLowerCase() !== 'websocket')
     return c.json({ error: 'expected_websocket' }, 400);

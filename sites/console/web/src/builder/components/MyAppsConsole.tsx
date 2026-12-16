@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Project, ProjectsLoadError } from "../hooks/useProjects";
 import { useAuth } from "../hooks/useAuth";
 import { useAppStatuses, type DevStatus } from "../hooks/useAppStatuses";
+import { RemoteAiButton } from "./RemoteAiButton";
 
 export function MyAppsConsole({ projects, loading, error, onRetry, currentId, onSelect, onNewChat }: {
   projects: Project[];
@@ -34,6 +35,8 @@ export function MyAppsConsole({ projects, loading, error, onRetry, currentId, on
         {/* "Projects", not "My Apps": the console's Apps page is the list of apps (#588). */}
         <div className="flex items-center justify-between gap-2 mb-5">
           <h1 className="text-lg font-bold text-ink">Projects</h1>
+          <div className="flex items-center gap-2">
+          <RemoteAiButton />
           <button
             onClick={onNewChat}
             title="New app"
@@ -43,6 +46,7 @@ export function MyAppsConsole({ projects, loading, error, onRetry, currentId, on
             <span aria-hidden className="text-[1.1rem] leading-[1]">+</span>
             <span className="hidden sm:inline">New App</span>
           </button>
+          </div>
         </div>
 
         {/* Search + sort */}

@@ -110,6 +110,40 @@ describe('hosted app runtime routes', () => {
     ])
       expect((await issue(s, 'pantry', 'pantry', { tools: invalid })).status).toBe(400);
   });
+  it('lets the Console expose tools from the storefront apex without an app row (#1015)', async () => {
+    const s = setup();
+    const r = await issue(s, 'console', 'console');
+    expect(r.status).toBe(200);
+    const { ticket } = (await r.json()) as { ticket: string };
+    for (const [origin, status] of [
+      ['https://freeappstore.online', 200],
+      ['https://console.freeappstore.online', 200],
+      ['https://pantry.freeappstore.online', 403],
+      ['https://evil.example', 403],
+    ] as const)
+      expect(
+        (
+          await app.request(
+            `/v1/apps/console/runtime?ticket=${encodeURIComponent(ticket)}`,
+            { headers: { Upgrade: 'websocket', Origin: origin } },
+            s.env as never,
+          )
+        ).status,
+      ).toBe(status);
+    // The apex is not a valid origin for ordinary apps.
+    const pantry = (await (await issue(s)).json()) as { ticket: string };
+    expect(
+      (
+        await app.request(
+          `/v1/apps/pantry/runtime?ticket=${encodeURIComponent(pantry.ticket)}`,
+          { headers: { Upgrade: 'websocket', Origin: 'https://freeappstore.online' } },
+          s.env as never,
+        )
+      ).status,
+    ).toBe(403);
+    // A Console session still cannot expose tools for an app.
+    expect((await issue(s, 'console', 'pantry')).status).toBe(403);
+  });
   it('signs the while-open mode into the ticket and forwards only its finite authorization to the relay', async () => {
     const s = setup();
     const response = await issue(s, 'pantry', 'pantry', {

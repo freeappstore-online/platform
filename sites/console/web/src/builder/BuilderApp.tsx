@@ -5,6 +5,7 @@ import { Create } from "./pages/Create";
 import { Profile } from "./pages/Profile";
 import { Admin } from "./pages/Admin";
 import { AppKeys } from "./pages/AppKeys";
+import { RemoteAiProvider, useRemoteAiSession } from "./hooks/useRemoteAi";
 
 /**
  * The VibeCode builder, folded into the console as a self-contained island
@@ -20,8 +21,10 @@ import { AppKeys } from "./pages/AppKeys";
  */
 export default function BuilderApp({ basename }: { basename: string }) {
   const auth = useAuthProvider();
+  const remoteAi = useRemoteAiSession(auth.user?.id ?? null);
   return (
     <AuthContext.Provider value={auth}>
+      <RemoteAiProvider value={remoteAi}>
       <BrowserRouter basename={basename}>
         <Routes>
           <Route path="/" element={<Create />} />
@@ -35,6 +38,7 @@ export default function BuilderApp({ basename }: { basename: string }) {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
+      </RemoteAiProvider>
     </AuthContext.Provider>
   );
 }

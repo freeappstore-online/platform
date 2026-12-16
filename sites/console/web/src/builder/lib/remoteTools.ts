@@ -1,0 +1,193 @@
+import type { RuntimeTool } from "@freeappstore/sdk";
+import type { ChatMessage, DeployState, Project } from "../hooks/useAgent";
+
+/** What the open builder page shows right now. */
+export interface BuilderSnapshot {
+  projects: Project[];
+  projectsLoading: boolean;
+  currentProjectId: string | null;
+  /** True while a project's chat is on screen (not the My Apps list). */
+  chatOpen: boolean;
+  messages: ChatMessage[];
+  isStreaming: boolean;
+  isLoadingHistory: boolean;
+  queuedCount: number;
+  deployState: DeployState | null;
+  previewUrl: string | null;
+  provider: string;
+  model: string;
+  keyReady: boolean;
+  keyStatus: string;
+  /** The draft preview is still building or checking. */
+  workspaceActive: boolean;
+}
+
+/**
+ * The builder page's own actions. Each is the same call its button makes, so an
+ * assistant meets exactly what a person meets (#1015).
+ */
+export interface BuilderControl {
+  snapshot(): BuilderSnapshot;
+  newProject(name: string): void;
+  openProject(id: string): void;
+  send(message: string): void;
+  publishDraft(): void;
+}
+
+const MAX_RESULT_BYTES = 11 * 1024;
+const MESSAGE_CHARS = 1500;
+
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+function stringArg(args: Record<string, unknown>, name: string, max: number): string | { error: string } {
+  const value = args[name];
+  if (typeof value !== "string" || !value.trim()) return { error: `${name} is required.` };
+  if (value.length > max) return { error: `${name} is longer than ${max} characters; shorten it.` };
+  return value.trim();
+}
+
+function conversation(s: BuilderSnapshot, limit: number) {
+  const project = s.projects.find((p) => p.id === s.currentProjectId);
+  const base = {
+    project: s.chatOpen && project
+      ? { id: project.id, name: project.name, app_id: project.appId ?? null, preview_url: s.previewUrl }
+      : null,
+    streaming: s.isStreaming,
+    loading_history: s.isLoadingHistory,
+    queued_messages: s.queuedCount,
+    draft_preview_busy: s.workspaceActive,
+    deploy: s.deployState,
+    ai: { provider: s.provider, model: s.model, key_ready: s.keyReady, key_status: s.keyStatus },
+  };
+  if (!base.project) return { ...base, messages: [], hint: "No project is open. Call open_project or new_project." };
+  // Newest last, like the page. Drop the oldest until the result fits the runtime limit.
+  let messages = s.messages.slice(-limit).map((m) => ({ role: m.role, content: clip(m.content, MESSAGE_CHARS) }));
+  while (messages.length > 1 && bytes({ ...base, messages }) > MAX_RESULT_BYTES) messages = messages.slice(1);
+  return { ...base, messages };
+}
+
+/** Tools the builder offers a connected assistant. `control` is read at call time, so handlers see the live page. */
+export function builderTools(control: () => BuilderControl | null): RuntimeTool[] {
+  const live = () => control() ?? { error: "The VibeCode builder is not open in this tab. Ask the user to open freeappstore.online/app/build." };
+  return [
+    {
+      name: "list_projects",
+      description: "List the user's VibeCode projects (newest first): id, name, app id once published, and which one is open.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      readOnly: true,
+      destructive: false,
+      handler: () => {
+        const c = live();
+        if ("error" in c) return c;
+        const s = c.snapshot();
+        if (s.projectsLoading) return { error: "Projects are still loading. Try again in a few seconds." };
+        return {
+          open_project_id: s.chatOpen ? s.currentProjectId : null,
+          projects: [...s.projects].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 50).map((p) => ({
+            id: p.id, name: p.name, app_id: p.appId ?? null, deployed: p.deployed, updated_at: new Date(p.updatedAt).toISOString(),
+          })),
+        };
+      },
+    },
+    {
+      name: "get_conversation",
+      description: "Read the open project as the page shows it: recent chat messages, whether a build is running, queued messages, deploy state, preview URL and the AI provider/key status.",
+      inputSchema: {
+        type: "object",
+        properties: { limit: { type: "integer", minimum: 1, maximum: 30, description: "Most recent messages to return (default 10)." } },
+        additionalProperties: false,
+      },
+      readOnly: true,
+      destructive: false,
+      handler: (args) => {
+        const c = live();
+        if ("error" in c) return c;
+        const limit = typeof args.limit === "number" ? Math.min(30, Math.max(1, Math.floor(args.limit))) : 10;
+        return conversation(c.snapshot(), limit);
+      },
+    },
+    {
+      name: "new_project",
+      description: "Start a new empty project and open its chat, like the page's New app button. Then describe the app with send_message.",
+      inputSchema: {
+        type: "object",
+        properties: { name: { type: "string", minLength: 1, maxLength: 80, description: "Project name shown in the list." } },
+        required: ["name"],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      destructive: false,
+      handler: (args) => {
+        const c = live();
+        if ("error" in c) return c;
+        const name = stringArg(args, "name", 80);
+        if (typeof name !== "string") return name;
+        c.newProject(name);
+        return { opened: true, hint: "Call get_conversation to confirm, then send_message." };
+      },
+    },
+    {
+      name: "open_project",
+      description: "Open one project's chat and preview on the page, like picking it in the project list.",
+      inputSchema: {
+        type: "object",
+        properties: { project_id: { type: "string", minLength: 1, maxLength: 64, description: "Project id from list_projects." } },
+        required: ["project_id"],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      destructive: false,
+      handler: (args) => {
+        const c = live();
+        if ("error" in c) return c;
+        const id = stringArg(args, "project_id", 64);
+        if (typeof id !== "string") return id;
+        if (!c.snapshot().projects.some((p) => p.id === id)) return { error: "No project with that id. Call list_projects." };
+        c.openProject(id);
+        return { opened: id };
+      },
+    },
+    {
+      name: "send_message",
+      description: "Type a message into the open project's chat and press Send. Uses the provider and model selected on the page. Queued if a build is running. Returns at once; follow progress with get_conversation.",
+      inputSchema: {
+        type: "object",
+        properties: { message: { type: "string", minLength: 1, maxLength: 6000, description: "What to build or change, in plain words." } },
+        required: ["message"],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      destructive: false,
+      handler: (args) => {
+        const c = live();
+        if ("error" in c) return c;
+        const message = stringArg(args, "message", 6000);
+        if (typeof message !== "string") return message;
+        const s = c.snapshot();
+        if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project or new_project first." };
+        c.send(message);
+        return { sent: !s.isStreaming, queued: s.isStreaming, hint: "Poll get_conversation at least once a minute to keep this session open." };
+      },
+    },
+    {
+      name: "publish_draft",
+      description: "Press the page's Publish draft button for the open project: the agent deploys the current draft to the store. Available only when the page enables that button.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      readOnly: false,
+      destructive: false,
+      handler: () => {
+        const c = live();
+        if ("error" in c) return c;
+        const s = c.snapshot();
+        if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project first." };
+        // The same conditions that disable the button.
+        if (s.isStreaming) return { error: "A build is running. Wait until get_conversation shows streaming: false." };
+        if (s.workspaceActive) return { error: "The draft preview is still building. Try again shortly." };
+        if (!s.keyReady) return { error: `No usable AI key for ${s.provider}. The user must add one in Profile → AI Providers.` };
+        c.publishDraft();
+        return { started: true, hint: "Follow the deploy with get_conversation." };
+      },
+    },
+  ];
+}

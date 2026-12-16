@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
-import { initApp } from '@freeappstore/sdk'
 import type { User } from '@freeappstore/sdk'
 import { useAuth } from '@freeappstore/sdk/hooks'
 import { Avatar, SignInButton, ThemeToggle, TextSizeToggle, ProfileMenu, ProfilePage, FasShell } from '@freeappstore/sdk/ui'
@@ -20,12 +19,12 @@ import { Landing } from './Landing'
 import { LibraryTabs } from './LibraryTabs'
 import { OnlineApps } from './OnlineApps'
 import { BASE, SiteNav, go } from './SiteNav'
+import { fas } from './fas'
 
 // Lazy — the builder is a large react-router island; keep it out of the console's
 // initial bundle and load it only when the user opens /build.
 const BuilderApp = lazy(() => import('./builder/BuilderApp'))
 
-const fas = initApp({ appId: 'console' })
 // Stable identity: panels key their load effects on getToken, so an inline
 // arrow would refetch every panel on each App render (#772).
 const getToken = () => fas.auth.token
