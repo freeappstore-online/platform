@@ -242,7 +242,7 @@ describe("locked infrastructure files", () => {
 });
 
 describe("run_compliance_check", () => {
-  it("apps template passes apps compliance (except APPNAME, replaced at deploy)", async () => {
+  it("apps template passes apps compliance", async () => {
     const files = new Map(Object.entries(getTemplateFiles(appsConfig)));
     const result = await executeTool({ id: "1", name: "run_compliance_check", input: {} }, files, appsConfig);
     expect(result.content).toContain("PASS: MIT License");
@@ -253,17 +253,8 @@ describe("run_compliance_check", () => {
     expect(result.content).toContain("PASS: PWA manifest");
     // index.css applies Fraunces to headings (#90)
     expect(result.content).toContain("PASS: Brand fonts");
-    // APPNAME placeholders remain until deploy time
     expect(result.content).toContain("PASS: No payments (free tier)");
     expect(result.content).toContain("PASS: No ads");
-    expect(result.content).toContain("FAIL: APPNAME placeholders");
-    expect(result.content).toContain("14 pass, 1 fail");
-  });
-
-  it("detects APPNAME placeholders", async () => {
-    const files = new Map(Object.entries(getTemplateFiles(appsConfig)));
-    // Template files still have APPNAME (they're replaced at deploy time)
-    const result = await executeTool({ id: "1", name: "run_compliance_check", input: {} }, files, appsConfig);
-    expect(result.content).toContain("FAIL: APPNAME placeholders");
+    expect(result.content).toContain("14 pass, 0 fail");
   });
 });

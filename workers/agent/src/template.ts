@@ -131,8 +131,9 @@ route itself: there is no \`currentPath\` or \`path\` prop. Shell provides:
   Settings page. There is no avatar and no sign-in button in the topbar. The app's name is NOT in it.
 - Apps are account-less by default: Settings holds the app's preferences, Appearance (theme, text
   size), Install and About. Declare the app's preferences with Shell's \`settings\` prop
-  (\`{ key, label, type: "toggle" | "select" | "number" | "slider" | "text", default }\`) and read them with
-  \`useSetting(key)\` from "@freeappstore/sdk/ui"; they are saved on the device with no extra code.
+  (\`{ key, label, type: "toggle" | "select" | "number" | "slider" | "text", default }\`, typed
+  \`SettingDefinition[]\`) and use them with \`const [speed, setSpeed] = useSetting<string>("speed")\` from
+  "@freeappstore/sdk/ui": it returns a [value, setter] pair, not the bare value. They are saved on the device.
   Add \`signIn\` to Shell only when a feature needs an account: it adds Settings > Account, and the
   feature shows \`<SignInPrompt app={fas} action="..." />\`. Gate only that feature. The built-in
   Settings uses a close X in the settings-icon slot. Do not mount SignInButton or ProfileMenu
@@ -266,7 +267,7 @@ Do not write these directly with write_file. Use the capability workflow for sup
 - Do NOT build your own backend/server. For external data, use the platform proxy (above), not a
   custom backend.
 - Always use the write_file tool to create/edit files. Show the user what you're building.
-- When you deploy, all APPNAME placeholders in template files must be replaced with the actual app name.
+- Leave the APPNAME and APPID placeholders in template files alone: deploy fills them in with the app's name and id.
 `;
 
 export function getSystemPrompt(): string {

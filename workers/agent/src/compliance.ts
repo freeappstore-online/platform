@@ -62,7 +62,6 @@ export async function runComplianceCheck(files: Map<string, string>, config: Sto
   checkStoreLink(files, config, pass, fail);
   checkStoreSpecific(files, pass, fail);
   checkPnpmWorkspace(files, pass, fail);
-  checkPlaceholders(files, pass, fail);
 
   const passes = results.filter((r) => r.startsWith("PASS")).length;
   const fails = results.filter((r) => r.startsWith("FAIL")).length;
@@ -166,12 +165,3 @@ function checkPnpmWorkspace(files: Map<string, string>, pass: Pass, fail: Fail) 
   else fail("pnpm workspace", "Missing pnpm-workspace.yaml or pnpm reference in package.json");
 }
 
-function checkPlaceholders(files: Map<string, string>, pass: Pass, fail: Fail) {
-  for (const [, content] of files) {
-    if (/APPNAME/.test(content)) {
-      fail("APPNAME placeholders", "Found unreplaced APPNAME placeholder");
-      return;
-    }
-  }
-  pass("No APPNAME placeholders");
-}

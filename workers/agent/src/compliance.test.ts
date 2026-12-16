@@ -53,9 +53,9 @@ describe("runComplianceCheck", () => {
     expect(output).toContain("FAIL: Brand fonts");
   });
 
-  it("detects APPNAME placeholder", async () => {
+  it("does not fail on APPNAME, which deploy fills in (#1018)", async () => {
     const output = await runComplianceCheck(makeFiles({ "web/src/App.tsx": "const name = 'APPNAME'" }), appsConfig);
-    expect(output).toContain("FAIL: APPNAME placeholders");
+    expect(output).not.toContain("APPNAME");
   });
 
   describe("store link and the SDK Shell (#90)", () => {
