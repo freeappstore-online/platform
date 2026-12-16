@@ -3875,6 +3875,22 @@
           "reason": "Hears what the other person says in Mandarin, only while you have listening on"
         }
       ]
+    },
+    {
+      "id": "tea-timer",
+      "name": "Tea Timer",
+      "category": "Lifestyle",
+      "icon": "⏱️",
+      "iconBg": "#ffedd5",
+      "description": "Brew the perfect cup every time — pick your tea, follow the recommended temperature, and count down with a chime when it's ready.",
+      "appUrl": "https://tea-timer.freeappstore.online",
+      "repo": "freeappstore-online/tea-timer",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-16T21:34:48.555Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
