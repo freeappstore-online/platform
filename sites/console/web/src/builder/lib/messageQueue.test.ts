@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addQueuedMessage,
   editQueuedMessage,
+  moveQueuedMessage,
   removeQueuedMessage,
   takeNextQueuedMessage,
   type QueuedMessage,
@@ -54,5 +55,14 @@ describe("message queue", () => {
     expect(secondAdvance.next).toEqual(queued("two", "Second"));
     expect(secondAdvance.remaining).toEqual([]);
     expect(takeNextQueuedMessage(secondAdvance.remaining).next).toBeNull();
+  });
+
+  it("reorders a waiting message without moving past either end (#1021)", () => {
+    const queue = [queued("one", "First"), queued("two", "Second"), queued("three", "Third")];
+
+    expect(moveQueuedMessage(queue, "three", -1).map((m) => m.id)).toEqual(["one", "three", "two"]);
+    expect(moveQueuedMessage(queue, "one", 1).map((m) => m.id)).toEqual(["two", "one", "three"]);
+    expect(moveQueuedMessage(queue, "one", -1).map((m) => m.id)).toEqual(["one", "two", "three"]);
+    expect(moveQueuedMessage(queue, "three", 1).map((m) => m.id)).toEqual(["one", "two", "three"]);
   });
 });

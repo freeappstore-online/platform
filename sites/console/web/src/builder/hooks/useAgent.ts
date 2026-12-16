@@ -4,6 +4,7 @@ import { VAPID_PUBLIC_KEY, urlBase64ToUint8Array } from "../lib/push";
 import {
   addQueuedMessage,
   editQueuedMessage as editQueueItem,
+  moveQueuedMessage as moveQueueItem,
   removeQueuedMessage,
   takeNextQueuedMessage,
   type QueuedMessage,
@@ -526,6 +527,10 @@ export function useAgent() {
     setQueuedMessages((queue) => editQueueItem(queue, id, content));
   }, []);
 
+  const moveQueuedMessage = useCallback((id: string, delta: -1 | 1) => {
+    setQueuedMessages((queue) => moveQueueItem(queue, id, delta));
+  }, []);
+
   const deleteQueuedMessage = useCallback((id: string) => {
     setQueuedMessages((queue) => removeQueuedMessage(queue, id));
   }, []);
@@ -534,7 +539,7 @@ export function useAgent() {
     messages, tasks, queuedMessages, isStreaming, isLoadingHistory, historyError, tokensIn, tokensOut, deployState,
     projects: projectsMgr.projects, currentProjectId: projectsMgr.currentId,
     projectsLoading: projectsMgr.loading, projectsError: projectsMgr.loadError, reloadProjects: projectsMgr.reload,
-    sendMessage, editQueuedMessage, deleteQueuedMessage,
+    sendMessage, editQueuedMessage, moveQueuedMessage, deleteQueuedMessage,
     createProject, switchProject, openApp, retryHistory: loadHistory,
   };
 }

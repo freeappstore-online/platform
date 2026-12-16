@@ -37,3 +37,17 @@ export function takeNextQueuedMessage<TConfig>(
   const [next, ...remaining] = queue;
   return { next: next ?? null, remaining };
 }
+
+/** Move a waiting turn earlier (-1) or later (+1); the ends stay put. */
+export function moveQueuedMessage<TConfig>(
+  queue: readonly QueuedMessage<TConfig>[],
+  id: string,
+  delta: -1 | 1,
+): QueuedMessage<TConfig>[] {
+  const from = queue.findIndex((message) => message.id === id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= queue.length) return [...queue];
+  const next = [...queue];
+  [next[from], next[to]] = [next[to]!, next[from]!];
+  return next;
+}

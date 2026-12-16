@@ -380,38 +380,58 @@ export function Create() {
                 );
               })()
             )}
-            <div ref={messagesEndRef} />
-          </div>
-          {agent.queuedMessages.length > 0 && (
-            <section className="shrink-0 p-[0.5rem_0.75rem] border-t border-line bg-panel" aria-label="Queued messages" >
-              <p className="text-xs font-semibold mb-2 text-muted">
-                {agent.queuedMessages.length} queued {agent.queuedMessages.length === 1 ? "message" : "messages"} · sends when the current response finishes
-              </p>
-              <div className="flex flex-col gap-2 max-h-[180px] [overflow-y:auto]">
+            {agent.queuedMessages.length > 0 && (
+              <section className="flex flex-col gap-2" aria-label="Queued prompts">
+                <p className="m-0 text-xs text-muted">
+                  Up next · {agent.queuedMessages.length} queued on this device · runs in this order when the current prompt finishes
+                </p>
                 {agent.queuedMessages.map((message, index) => (
-                  <div key={message.id} className="flex gap-2 items-start p-[0.45rem] border border-line rounded-control-sm bg-paper">
-                    <span className="text-xs font-semibold shrink-0 text-muted pt-[0.45rem]" aria-hidden >{index + 1}</span>
+                  <div key={message.id} className="flex items-start gap-2 rounded-control-sm border border-dashed border-line p-2">
+                    <span className="shrink-0 pt-[0.45rem] text-xs font-semibold text-muted">Queued {index + 1}</span>
                     <textarea
                       value={message.content}
                       onChange={(e) => agent.editQueuedMessage(message.id, e.target.value)}
-                      aria-label={`Queued message ${index + 1}`}
+                      aria-label={`Queued prompt ${index + 1}`}
                       rows={2}
-                      className="flex-1 resize-y min-w-0 border border-line rounded-[0.35rem] p-[0.35rem_0.45rem] bg-panel text-ink font-[inherit] text-[0.875rem]"
+                      className="min-w-0 flex-1 resize-y rounded-[0.35rem] border border-line bg-paper p-[0.35rem_0.45rem] font-[inherit] text-[0.875rem] text-ink"
                     />
+                    <div className="flex shrink-0 flex-col">
+                      <button
+                        type="button"
+                        onClick={() => agent.moveQueuedMessage(message.id, -1)}
+                        disabled={index === 0}
+                        aria-label={`Move queued prompt ${index + 1} earlier`}
+                        title="Run earlier"
+                        className="min-h-8 min-w-8 cursor-pointer border-0 bg-transparent text-muted disabled:cursor-default disabled:opacity-30"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => agent.moveQueuedMessage(message.id, 1)}
+                        disabled={index === agent.queuedMessages.length - 1}
+                        aria-label={`Move queued prompt ${index + 1} later`}
+                        title="Run later"
+                        className="min-h-8 min-w-8 cursor-pointer border-0 bg-transparent text-muted disabled:cursor-default disabled:opacity-30"
+                      >
+                        ↓
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => agent.deleteQueuedMessage(message.id)}
-                      aria-label={`Remove queued message ${index + 1}`}
+                      aria-label={`Remove queued prompt ${index + 1}`}
                       title="Remove from queue"
-                      className="text-xs font-semibold shrink-0 p-[0.45rem] bg-transparent border-0 text-danger cursor-pointer"
+                      className="shrink-0 cursor-pointer border-0 bg-transparent p-[0.45rem] text-xs font-semibold text-danger"
                     >
                       Remove
                     </button>
                   </div>
                 ))}
-              </div>
-            </section>
-          )}
+              </section>
+            )}
+            <div ref={messagesEndRef} />
+          </div>
           <div className="flex gap-2 shrink-0 p-[0.5rem_0.75rem] border-t border-line bg-panel">
             <textarea
               value={inputValue}
