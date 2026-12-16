@@ -6,10 +6,10 @@ import { Markdown } from "./Markdown";
 import { activityLabel, readActivity, type ToolActivity } from "../../../../../../packages/cli/src/lib/agent-activity";
 
 const ROLE_CLASSES: Record<string, string> = {
-  user: "self-end bg-accent text-white rounded-xl rounded-br-[0.15rem] px-3 py-[0.55rem] text-[0.86rem]",
-  assistant: "self-start bg-panel border border-line rounded-xl rounded-bl-[0.15rem] px-3 py-[0.55rem] text-[0.86rem]",
+  user: "self-end bg-accent text-white rounded-xl rounded-br-[0.15rem] px-2.5 py-1.5 text-[0.86rem]",
+  assistant: "self-start bg-paper border border-line rounded-xl rounded-bl-[0.15rem] px-2.5 py-1.5 text-[0.86rem]",
   tool: "self-start bg-panel border border-line text-muted rounded-[0.35rem] px-2 py-1 text-[0.72rem] font-[monospace]",
-  system: "self-center text-muted bg-transparent rounded-xl px-3 py-[0.55rem] text-[0.78rem]",
+  system: "self-center text-muted bg-transparent rounded-xl px-2 py-1 text-[0.78rem]",
 };
 
 interface Props {
@@ -47,7 +47,7 @@ export function ChatMessage({ role, content, canSpeak, speaking, onSpeak, activi
     : "Waiting for the search result.";
 
   return (
-    <div className={`max-w-[88%] leading-normal [word-break:break-word] ${useMarkdown ? "" : "whitespace-pre-wrap"} ${bubble}`}>
+    <div className={`max-w-[92%] leading-normal [word-break:break-word] ${useMarkdown ? "" : "whitespace-pre-wrap"} ${bubble}`}>
       {search ? (
         <>
           <div>{activityLabel(search)}</div>
