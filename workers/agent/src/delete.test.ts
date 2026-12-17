@@ -8,7 +8,12 @@ type User = { id: string; login: string; githubLogin: string; roles: string[]; a
 const ALICE: User = { id: "gh:1", login: "alice", githubLogin: "alice", roles: ["user"], aud: "console" };
 const MALLORY: User = { id: "gh:2", login: "mallory", githubLogin: "mallory", roles: ["user"], aud: "console" };
 
-function setup(user: User, store: Map<string, unknown>, row: { app_id: string | null; deployed: number } | null = null) {
+function setup(
+  user: User,
+  store: Map<string, unknown>,
+  row: { app_id: string | null; deployed: number } | null = null,
+  onRowRead: () => void = () => {},
+) {
   const alarms = { deleted: 0 };
   const sql: string[] = [];
   const storage = {
@@ -22,7 +27,10 @@ function setup(user: User, store: Map<string, unknown>, row: { app_id: string | 
   const DB = {
     prepare: (q: string) => ({
       bind: () => ({
-        first: async () => row,
+        first: async () => {
+          onRowRead();
+          return row;
+        },
         run: async () => {
           sql.push(q);
           return { meta: { changes: 1 } };
@@ -90,5 +98,14 @@ describe("POST /delete (#1055)", () => {
     expect((await setup(MALLORY, store).call("/delete")).status).toBe(403);
     expect(store.has("session")).toBe(true);
     expect((await setup(ALICE, new Map()).call("/delete")).status).toBe(404);
+  });
+
+  it("refuses when a task starts while the project row is being read (#1059)", async () => {
+    const { store } = await draft();
+    const t = setup(ALICE, store, null, () => store.set("pendingTurn", { turnId: "t1", heartbeat: Date.now() }));
+    const res = await t.call("/delete");
+    expect(res.status).toBe(409);
+    expect(store.has("session")).toBe(true);
+    expect(t.alarms.deleted).toBe(0);
   });
 });
