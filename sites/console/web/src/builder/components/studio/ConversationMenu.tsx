@@ -1,10 +1,14 @@
 import { useState } from "react";
-import type { Agent } from "../../hooks/useAgent";
+import type { Agent, AIConfig } from "../../hooks/useAgent";
 import type { StudioSettings } from "./types";
 import { SettingsPanel } from "./SettingsPanel";
 import { CopyLogButton } from "./CopyLogButton";
-import { MODEL_OPTIONS } from "../../lib/ai-keys";
-import { orchestratorDefaultModel } from "../../../../../../../packages/cli/src/lib/backlog";
+import { getKey, MODEL_OPTIONS } from "../../lib/ai-keys";
+import {
+  BUDGET_LIMITS,
+  type BudgetSettings,
+  orchestratorDefaultModel,
+} from "../../../../../../../packages/cli/src/lib/backlog";
 
 /**
  * "⋯": everything about this project's conversation in one place — tokens,
@@ -44,6 +48,7 @@ export function ConversationMenu({ agent, settings, onAllProjects }: {
           </div>
           <SettingsPanel {...settings} />
           <PlannerModel agent={agent} provider={settings.provider} model={settings.model} />
+          <Budget agent={agent} settings={settings} />
           <button
             type="button"
             onClick={() => { setOpen(false); onAllProjects(); }}
@@ -77,5 +82,50 @@ function PlannerModel({ agent, provider, model }: { agent: Agent; provider: stri
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     </label>
+  );
+}
+
+const BUDGET_FIELDS: Array<{ key: keyof BudgetSettings; label: string; scope: "task" | "project"; unit: "steps" | "tokens" }> = [
+  { key: "taskSteps", label: "Steps per task", scope: "task", unit: "steps" },
+  { key: "taskTokens", label: "Tokens per task", scope: "task", unit: "tokens" },
+  { key: "projectSteps", label: "Steps per project", scope: "project", unit: "steps" },
+  { key: "projectTokens", label: "Tokens per project", scope: "project", unit: "tokens" },
+];
+
+/** Step and token caps for a task and for the whole project, with what has been used (#1045). */
+function Budget({ agent, settings }: { agent: Agent; settings: StudioSettings }) {
+  const budget = agent.orchestrator.budget;
+  if (!budget) return null;
+  const aiConfig = () => ({ provider: settings.provider, model: settings.model, apiKey: getKey(settings.provider), temperature: settings.temperature, maxTokens: 16384 }) as AIConfig;
+  const used = (scope: "task" | "project", unit: "steps" | "tokens") => (scope === "project" ? budget.project[unit] : budget.task?.[unit] ?? 0);
+  const cap = (field: (typeof BUDGET_FIELDS)[number]) =>
+    field.scope === "task" && budget.task ? (field.unit === "steps" ? budget.task.stepCap : budget.task.tokenCap) : budget.settings[field.key];
+  return (
+    <div className="flex flex-col gap-1 text-xs text-muted" aria-label="Budget">
+      <p className="m-0 font-semibold text-ink">
+        Budget{budget.paused ? " · project cap reached, backlog paused" : ""}
+      </p>
+      {BUDGET_FIELDS.map((field) => (
+        <label key={field.key} className="flex items-center gap-2">
+          <span className="min-w-0 flex-1">
+            {field.label} <span className="tabular-nums text-ink">({used(field.scope, field.unit).toLocaleString()} / {cap(field).toLocaleString()} used)</span>
+          </span>
+          <input
+            type="number"
+            aria-label={field.label}
+            min={BUDGET_LIMITS[field.key].min}
+            max={BUDGET_LIMITS[field.key].max}
+            step={field.unit === "steps" ? 1 : 10_000}
+            defaultValue={budget.settings[field.key]}
+            key={`${field.key}:${budget.settings[field.key]}`}
+            onBlur={(e) => {
+              const value = Number(e.target.value);
+              if (Number.isFinite(value) && value !== budget.settings[field.key]) void agent.setBudget({ [field.key]: value }, aiConfig());
+            }}
+            className="min-h-[34px] w-28 rounded-control-sm border border-line bg-paper px-2 py-1 text-right font-[inherit] text-[0.85rem] text-ink"
+          />
+        </label>
+      ))}
+    </div>
   );
 }

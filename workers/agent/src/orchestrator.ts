@@ -9,6 +9,7 @@
 import {
   type BacklogItem,
   type BacklogOrigin,
+  type BudgetView,
   MAX_BACKLOG_ITEMS,
   MAX_ITEM_PROMPT_CHARS,
   MAX_TITLE_CHARS,
@@ -35,10 +36,12 @@ export interface BacklogState {
   attempts: Record<string, number>;
   /** Waiting tasks the user let the backlog run past. */
   proceed: string[];
+  /** A finished task changed the draft and it has not been published since (#1045). */
+  dirty: boolean;
 }
 
 export function emptyBacklog(approved: boolean): BacklogState {
-  return { items: [], awaitingApproval: false, approved, attempts: {}, proceed: [] };
+  return { items: [], awaitingApproval: false, approved, attempts: {}, proceed: [], dirty: false };
 }
 
 /** A new app's first backlog is the one the user approves; later ones start by themselves. */
@@ -57,6 +60,7 @@ export function taskTitle(task: Pick<PromptTask, "title" | "prompt">): string {
 export interface NewTask {
   title?: string;
   prompt: string;
+  milestone?: boolean;
 }
 
 export function makeItem(entry: NewTask, origin: BacklogOrigin, now: number, extra: Partial<BacklogItem> = {}): BacklogItem {
@@ -67,6 +71,7 @@ export function makeItem(entry: NewTask, origin: BacklogOrigin, now: number, ext
     prompt,
     origin,
     attempt: 1,
+    ...(entry.milestone ? { milestone: true } : {}),
     createdAt: now,
     ...extra,
   };
@@ -184,7 +189,7 @@ export function fixPrompt(root: Pick<PromptTask, "title" | "prompt">, report: Fa
       : "";
   const detail = report.text.trim().slice(0, 3000);
   if (report.kind === "deploy")
-    return `Fix the failed build. The deploy reported:\n\n${detail}\n\nFix the cause in the code, then deploy again.${retry}`;
+    return `Fix the failed build. The deploy reported:\n\n${detail}\n\nFix the cause in the code of the draft; the orchestrator publishes again when you are done. You cannot deploy yourself.${retry}`;
   return `The task "${taskTitle(root)}" did not finish: ${detail || "it stopped without a result"}\n\nInspect the current files, find what stopped it and finish what the task asked. The task was: ${clip(root.prompt, 1500)}${retry}`;
 }
 
@@ -256,6 +261,75 @@ export function startBlock(backlog: BacklogState, tasks: PromptTask[]): "empty" 
   return waitingBlocks(backlog, tasks) ? "waiting" : null;
 }
 
+// ── Publishing (#1045) ──
+
+/**
+ * Tasks update the draft; the orchestrator publishes it. After a finished task it does so when the
+ * draft has unpublished changes and the group is done: no more queued work, or the task was a milestone.
+ * Nothing publishes while a task waits for the user (its work is not finished) or a proposed backlog awaits approval.
+ */
+export function shouldPublish(backlog: BacklogState, finished: PromptTask, tasks: PromptTask[]): boolean {
+  if (finished.status !== "completed" || finished.origin === "publish" || !backlog.dirty || backlog.awaitingApproval) return false;
+  if (tasks.some((task) => task.status === "needs_input")) return false;
+  return backlog.items.length === 0 || finished.milestone === true;
+}
+
+/** The task a publish runs as. Its failures count together (fixOf), so the fix limit holds across repeated publishes. */
+export const PUBLISH_ROOT = "publish";
+
+const APP_ID = /^[a-z][a-z0-9-]{1,30}$/;
+const slug = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/^(free|pro)-?/, "")
+    .slice(0, 30)
+    .replace(/-+$/, "");
+
+export interface Listing {
+  id: string;
+  name: string;
+  category: string;
+  type: "standalone" | "connected";
+  icon: string;
+  iconBg: string;
+  description: string;
+}
+
+/** The store listing for a first publish: what the planner proposed, cleaned, else what the project says. */
+export function listingFrom(
+  proposed: Record<string, unknown>,
+  fallback: { name: string; description: string; categories: string[]; connected: boolean },
+): Listing {
+  const name = text(proposed.name, 40) || clip(fallback.name, 40) || "My app";
+  let id = slug(text(proposed.id, 40) || name);
+  if (!APP_ID.test(id)) id = slug(name);
+  if (!APP_ID.test(id)) id = `app-${Date.now().toString(36)}`;
+  const category = text(proposed.category, 30).toLowerCase();
+  const icon = text(proposed.icon, 40);
+  const iconBg = text(proposed.iconBg, 9);
+  return {
+    id,
+    name,
+    category: fallback.categories.includes(category) ? category : (fallback.categories[0] ?? "utilities"),
+    type: fallback.connected ? "connected" : "standalone",
+    icon: icon && !/[<>"]/.test(icon) ? icon : "&#128241;",
+    iconBg: /^#[0-9a-f]{3,8}$/i.test(iconBg) ? iconBg : "#f0f9ff",
+    description: text(proposed.description, 200) || clip(fallback.description, 200) || name,
+  };
+}
+
+/** The commit message of an update: the titles of the tasks finished since the last publish. */
+export function publishMessage(tasks: PromptTask[], explicit?: string): string {
+  if (explicit) return explicit;
+  const titles = tasks
+    .filter((task) => task.status === "completed" && task.origin !== "publish")
+    .slice(-3)
+    .map((task) => taskTitle(task));
+  return clip(titles.length ? `Update: ${titles.join("; ")}` : "Update from VibeCode", 120);
+}
+
 // ── The orchestrator's model ──
 
 export const ORCHESTRATOR_TOOLS: ToolDef[] = [
@@ -274,6 +348,10 @@ export const ORCHESTRATOR_TOOLS: ToolDef[] = [
             properties: {
               title: { type: "string", description: "Three to eight words." },
               prompt: { type: "string", description: "The full instruction for the builder agent." },
+              milestone: {
+                type: "boolean",
+                description: "True when the draft should be published as soon as this task is done, even if more tasks follow.",
+              },
             },
             required: ["title", "prompt"],
           },
@@ -320,6 +398,23 @@ export const ORCHESTRATOR_TOOLS: ToolDef[] = [
     parameters: { type: "object", properties: {} },
   },
   {
+    name: "publish",
+    description:
+      "Publish the current draft to the store now (the first publish creates the app). Tasks never deploy; you do. It runs the type check and the compliance checks first and refuses on a failure. Normally the draft is published by itself when the backlog has no more work, so call this only when the user asks or at a milestone you were told about. Give the listing fields only for an app that is not published yet.",
+    parameters: {
+      type: "object",
+      properties: {
+        message: { type: "string", description: "A short commit message describing the update." },
+        id: { type: "string", description: "First publish: lowercase letters, numbers and hyphens." },
+        name: { type: "string", description: "First publish: display name." },
+        category: { type: "string" },
+        icon: { type: "string", description: "First publish: an emoji." },
+        iconBg: { type: "string", description: "First publish: icon background colour, e.g. #f0f9ff." },
+        description: { type: "string", description: "First publish: one sentence for the store listing." },
+      },
+    },
+  },
+  {
     name: "answer_task",
     description:
       "Pass the user's answer to a task that is waiting for it (listed under waiting). Use the user's own words; do not invent an answer.",
@@ -344,6 +439,8 @@ What you do:
 - Turn what the user wants into tasks with create_tasks. A task is one self-contained piece of work with a prompt the builder can follow without the chat. Split a description of a new app into a few ordered tasks, foundation first; keep a small request as one task. Do not invent features the user did not ask for.
 - Order tasks that have not started with reorder_tasks. Follow the user's stated priorities, and put fixes and prerequisites before the work that depends on them. You cannot move a task that has started or finished.
 - A new app's first backlog is shown to the user for approval and does not start until they approve it; call approve_backlog only after the user says to go ahead. Later tasks start by themselves.
+- You own deploys: tasks only update the draft and never deploy. The draft is published by itself once the backlog has no more work (or after a task marked milestone), when the type check and compliance checks pass. Call publish only when the user asks you to publish. A failed deploy gets a fix task automatically.
+- Each task and the whole project have a step and token budget. A task that reaches its cap waits for the user; when the project budget is reached nothing new starts. Say so when asked; do not try to get around it.
 - A failed task or deploy gets a fix task automatically; you do not create those.
 - When a task waits for the user, relay their answer with answer_task, or ask the user. Do not answer for them. Call proceed_while_waiting only if the user says to carry on without that answer.
 - Questions about progress: answer from the state below, in one or two plain sentences. Say what is running, what is next and what needs the user.
@@ -357,6 +454,7 @@ export interface OrchestratorContext {
   tasks: PromptTask[];
   backlog: BacklogState;
   firstBacklog: boolean;
+  budget?: BudgetView;
 }
 
 const short = (id: string) => id.slice(0, 8);
@@ -389,12 +487,25 @@ export function orchestratorContext(input: OrchestratorContext): string {
     const origin = item.origin === "fix" ? "fix" : item.origin === "user" ? "from the user" : "planned";
     lines.push(`${index + 1}. [${short(item.id)}] (${origin}) "${clip(item.title, 70)}": ${clip(item.prompt, 200)}`);
   });
+  if (input.budget) {
+    const { project, settings } = input.budget;
+    lines.push(
+      `## Budget\n- Project: ${project.steps} of ${settings.projectSteps} steps, ${project.tokens.toLocaleString("en-US")} of ${settings.projectTokens.toLocaleString("en-US")} tokens${input.budget.paused ? ". REACHED: nothing new starts until the user raises it" : ""}.`,
+    );
+  }
+  if (input.backlog.dirty) lines.push("The draft has changes that are not published yet.");
   if (input.firstBacklog) lines.push("This is a new app: tasks you create now are proposed to the user for approval.");
   return lines.join("\n");
 }
 
+export interface PublishRequest {
+  message?: string;
+  listing: Record<string, unknown>;
+}
+
 export interface CallEffects {
   startNext: boolean;
+  publish: PublishRequest | null;
   answers: Array<{ taskId: string; text: string }>;
   /** Waiting tasks the user gave up. */
   cancelWaiting: string[];
@@ -419,7 +530,7 @@ export function applyOrchestratorCalls(
   let backlog = start.backlog;
   const done: string[] = [];
   const refused: string[] = [];
-  const effects: CallEffects = { startNext: false, answers: [], cancelWaiting: [] };
+  const effects: CallEffects = { startNext: false, publish: null, answers: [], cancelWaiting: [] };
   const taskIds = start.tasks.map((task) => task.id);
   const waiting = start.tasks.filter((task) => task.status === "needs_input");
   const started = new Set(taskIds);
@@ -430,7 +541,11 @@ export function applyOrchestratorCalls(
       case "create_tasks": {
         const entries = (Array.isArray(input.tasks) ? input.tasks : []).slice(0, MAX_TASKS_PER_CALL).map((entry: unknown) => {
           const row = (entry ?? {}) as Record<string, unknown>;
-          return { title: text(row.title, MAX_TITLE_CHARS), prompt: text(row.prompt, MAX_ITEM_PROMPT_CHARS) };
+          return {
+            title: text(row.title, MAX_TITLE_CHARS),
+            prompt: text(row.prompt, MAX_ITEM_PROMPT_CHARS),
+            milestone: row.milestone === true,
+          };
         });
         const added = addItems(backlog, entries, "orchestrator", start.now, input.position === "front");
         backlog = added.backlog;
@@ -495,6 +610,10 @@ export function applyOrchestratorCalls(
         break;
       case "start_next_task":
         effects.startNext = true;
+        break;
+      case "publish":
+        effects.publish = { message: text(input.message, 200) || undefined, listing: input };
+        done.push("Publishing the draft.");
         break;
       case "answer_task": {
         const id = resolveId(

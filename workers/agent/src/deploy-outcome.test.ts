@@ -126,7 +126,7 @@ describe("deploy reports the CI outcome (#11)", () => {
 
     expect(result).toMatch(/^Deploy FAILED: the code was pushed but the build broke\./);
     expect(result).toContain("error TS2322");
-    expect(result).toContain("Use get_build_logs to see the full log, fix the code, then push_update.");
+    expect(result).toContain("Use get_build_logs to see the full log and fix the code in the draft; the orchestrator publishes again.");
     // The code is on GitHub, so ownership stays; /v1/publish (repo, route, listing) ran once, before the push.
     expect(apps.get("dict")).toBe("alice");
     expect(published).toHaveLength(1);
@@ -301,7 +301,7 @@ describe("push_update reports the CI outcome (#11)", () => {
 
     expect(result).toMatch(/^Update pushed but the build FAILED:/);
     expect(result).toContain("error TS2322");
-    expect(result).toContain("Use get_build_logs to see the full log, fix the code, then push_update.");
+    expect(result).toContain("Use get_build_logs to see the full log and fix the code in the draft; the orchestrator publishes again.");
   });
 
   it("poll timeout: still building, not a failure", async () => {
@@ -336,7 +336,7 @@ describe("check_deploy_status settles a build that finished after the wait (#11)
 
     expect(statuses).toEqual([{ phase: "error", error: BUILD_ERROR }]);
     expect(result).toContain("error TS2322");
-    expect(result).toContain("push_update");
+    expect(result).toContain("the orchestrator publishes again");
 
     // Polling again: same failure, nothing new to record.
     const again = makeCtx({ appId: "dict", deployStatus: { phase: "error", error: BUILD_ERROR } });

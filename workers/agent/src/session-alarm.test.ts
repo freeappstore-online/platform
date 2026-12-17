@@ -932,7 +932,7 @@ describe("turn-loop robustness (#599)", () => {
     expect(saved(store).errors.at(-1)?.source).toBe("agent-incomplete");
   });
 
-  it("bounds total model steps across phases instead of resetting the paid-work budget after reads", async () => {
+  it("stops a task at its step budget across phases and waits for the user (#1045)", async () => {
     const { session, store } = await started();
     let count = 0;
     stepMock.mockImplementation(async () => {
@@ -948,8 +948,12 @@ describe("turn-loop robustness (#599)", () => {
     infraMock.mockResolvedValue("Read completed");
     await drain(session, store);
     expect(count).toBe(25);
-    expect(saved(store).messages.at(-1)?.content).toContain("automatic action limit");
+    expect(saved(store).messages.at(-1)?.content).toContain("step budget (25 of 25 model steps)");
     expect(store.has("pendingTurn")).toBe(false);
+    const task = (store.get("promptTaskIds") as string[]).map((id) => store.get(`promptTask:${id}`) as any)[0];
+    expect(task).toMatchObject({ status: "needs_input", budgetStop: true, steps: 25 });
+    expect(task.options).toEqual(["Continue with more budget", "Skip this task"]);
+    expect(task.reason).toBeUndefined();
   });
 
   it("a thrown provider error stays in the transcript and the error log, without the key", async () => {
@@ -1783,28 +1787,173 @@ describe("orchestrator: backlog, sequential runs, failures (#1044)", () => {
     expect(messages).toContain("waits for your answer");
   });
 
-  it("turns a failed deploy into a fix that carries the deploy's error", async () => {
+  it("tasks update the draft and the orchestrator publishes once the backlog is done; a failed deploy becomes a fix (#1045)", async () => {
     const { state, store } = fakeState({ chain: true });
     const { env } = fakeEnv();
     const session = new AgentSession(state, env);
     infraMock.mockImplementationOnce(async (_tc, ctx: any) => {
       await ctx.onDeployStatus({ phase: "error", error: "Build failed: Cannot find module 'zod'" });
-      return "Deploy failed";
+      return "Deploy FAILED: Build failed: Cannot find module 'zod'";
     });
-    scriptSteps(
-      {
-        kind: "infra",
-        appended: [assistant("Deploying", [{ id: "d1", name: "deploy", input: {} }])],
-        infraRequests: [{ toolCall: { id: "d1", name: "deploy", input: {} } }],
-      },
-      { kind: "final", appended: [assistant("Could not deploy.")] },
-    );
-    await call(session, "/add", { prompt: "Build and publish", aiConfig: cfg });
+    const write = async (files: Map<string, string>): Promise<StepOutcome> => {
+      files.set("web/src/App.tsx", "// timer");
+      return { kind: "final", appended: [assistant("Built.")] };
+    };
+    scriptSteps(write);
+    plannerMock.mockResolvedValueOnce({
+      text: "",
+      calls: [{ id: "l", name: "publish", input: { id: "timer-app", name: "Timer App", category: "utilities", description: "A timer." } }],
+      usage: { input: 5, output: 5 },
+    });
+    await call(session, "/add", { prompt: "Build a timer", aiConfig: cfg });
     const first = (await pendingOf(store))!.turnId;
-    for (let i = 0; i < 6 && (await pendingOf(store))?.turnId === first; i++) await session.alarm();
+    await session.alarm(); // the task finishes; nothing else is queued, so the orchestrator publishes
+    const publishing = (await pendingOf(store))!;
+    expect(publishing.turnId).not.toBe(first);
+    expect(publishing.publish).toBe(true);
+    expect(taskOf(store, first).origin).not.toBe("publish");
+    expect(infraMock).not.toHaveBeenCalled();
+    scriptSteps({ kind: "final", appended: [assistant("Fixed.")] });
+    await session.alarm(); // the publish runs the deploy; it fails; a fix task starts
+    expect(infraMock).toHaveBeenCalledTimes(1);
+    expect(infraMock.mock.calls[0]![0]).toMatchObject({
+      name: "deploy",
+      input: { id: "timer-app", name: "Timer App", category: "utilities", type: "standalone" },
+    });
+    expect(taskOf(store, publishing.turnId)).toMatchObject({ origin: "publish", status: "failed", fixOf: "publish" });
     const next = (await pendingOf(store))!;
     expect(next.message).toMatch(/^Fix the failed build\. The deploy reported:\n\nBuild failed: Cannot find module 'zod'/);
-    expect(taskOf(store, next.turnId)).toMatchObject({ origin: "fix", attempt: 1 });
+    expect(taskOf(store, next.turnId)).toMatchObject({ origin: "fix", attempt: 1, fixOf: "publish" });
+  });
+
+  it("publishes at a milestone and skips a task that changed no files (#1045)", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    (await session.fetch(chatRequest("start"))).body?.cancel();
+    scriptSteps({ kind: "final", appended: [assistant("First.")] });
+    infraMock.mockImplementation(async (tc, ctx: any) => {
+      if (tc.name === "deploy") await ctx.onAppDeployed("my-app", "My App");
+      await ctx.onDeployStatus({ phase: "live", appUrl: "https://my-app.freeappstore.online" });
+      return "Deploy succeeded. Live.";
+    });
+    plannerMock.mockResolvedValue({ text: "", calls: [], usage: { input: 0, output: 0 } });
+    await drain(session, store);
+    // The first task changed no files, so nothing is published.
+    expect(infraMock).not.toHaveBeenCalled();
+
+    // A milestone task publishes before the task after it starts.
+    scriptSteps(
+      async (files) => {
+        files.set("a.ts", "a");
+        return { kind: "final", appended: [assistant("A done.")] };
+      },
+      { kind: "final", appended: [assistant("B done.")] },
+    );
+    await call(session, "/add", { prompt: "Task A", aiConfig: cfg });
+    const a = (await pendingOf(store))!.turnId;
+    store.set("backlog", {
+      ...backlogOf(store),
+      items: [{ id: crypto.randomUUID(), title: "B", prompt: "Task B", origin: "user", attempt: 1, createdAt: 1 }],
+    });
+    store.set(`promptTask:${a}`, { ...taskOf(store, a), milestone: true });
+    await session.alarm();
+    expect((await pendingOf(store))?.publish).toBe(true);
+    await session.alarm();
+    expect(infraMock.mock.calls[0]![0]).toMatchObject({ name: "deploy" });
+    const publish = tasksOf(store).find((task) => task.origin === "publish");
+    expect(publish).toMatchObject({ status: "completed" });
+    expect(backlogOf(store).dirty).toBe(false);
+    // After the publish the backlog goes on with task B.
+    expect((await pendingOf(store))?.message).toBe("Task B");
+  });
+
+  it("the publish endpoint goes through the same path and refuses while a task runs (#1045)", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    plannerMock.mockResolvedValue({ text: "", calls: [], usage: { input: 0, output: 0 } });
+    infraMock.mockResolvedValue("Deploy succeeded. Live.");
+    scriptSteps({ kind: "final", appended: [assistant("Working.")] });
+    await call(session, "/add", { prompt: "Build", aiConfig: cfg });
+    const busy = await call(session, "/publish", { aiConfig: cfg });
+    expect(busy.status).toBe(409);
+    expect(((await busy.json()) as any).error).toContain("a task is running");
+    await drain(session, store);
+    const body = await view(await call(session, "/publish", { aiConfig: cfg }));
+    expect(body.active).toBe(true);
+    await drain(session, store);
+    expect(infraMock).toHaveBeenCalledTimes(1);
+    expect(tasksOf(store).at(-1)).toMatchObject({ origin: "publish", title: "Publish the draft", status: "completed" });
+    expect((await call(session, "/publish", { aiConfig: { ...cfg, apiKey: "" } })).status).toBe(400);
+  });
+
+  it("task agents are refused deploy and push_update, and are not offered them (#1045)", async () => {
+    const { taskToolDefinitions } = await import("./tools");
+    const names = taskToolDefinitions(getConfig("apps")).map((tool) => tool.name);
+    expect(names).not.toContain("deploy");
+    expect(names).not.toContain("push_update");
+    expect(names).toContain("get_build_logs");
+    const refused = await executeTool({ id: "d", name: "deploy", input: {} }, new Map(), getConfig("apps"));
+    expect(refused).toMatchObject({ isError: true });
+    expect(refused.content).toContain("orchestrator publishes");
+  });
+
+  it("a task at its budget waits; more budget lets it go on; the project cap holds the backlog until raised (#1045)", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    const usage = {
+      kind: "continue",
+      appended: [
+        assistant("", [{ id: "s", name: "list_files", input: {} }]),
+        { role: "tool_result", content: "", toolResults: [{ id: "s", content: "ok", isError: false }] },
+      ],
+    } as const;
+    scriptSteps(usage, usage, usage);
+    await call(session, "/settings", { budget: { taskSteps: 5, projectSteps: 10 } });
+    await call(session, "/add", { prompt: "Long task", title: "Long", aiConfig: cfg });
+    await call(session, "/add", { prompt: "Next task", title: "Next", aiConfig: cfg });
+    const id = (await pendingOf(store))!.turnId;
+    stepMock.mockImplementation(async () => usage);
+    await drain(session, store);
+    expect(taskOf(store, id)).toMatchObject({ status: "needs_input", budgetStop: true, steps: 5 });
+    expect(taskOf(store, id).question).toContain("step budget (5 of 5 model steps)");
+    // The waiting task changed no files, so the backlog goes on: Next runs 5 steps and stops too.
+    await drain(session, store);
+    const next = tasksOf(store).find((task) => task.title === "Next");
+    expect(next).toMatchObject({ status: "needs_input", steps: 5 });
+
+    // The project has used 10 of 10 steps: answering gives the task more budget but the next task is held.
+    const view1 = await view(await call(session, ""));
+    expect(view1.budget).toMatchObject({ project: { steps: 10 }, paused: true, settings: { taskSteps: 5, projectSteps: 10 } });
+    await call(session, "/add", { prompt: "Held task", title: "Held", aiConfig: cfg });
+    expect(store.has("pendingTurn")).toBe(false);
+    const chat = ((await view(await call(session, ""))) as any).messages.map((m: any) => m.content).join("\n");
+    expect(chat).toContain("paused the backlog");
+    expect(chat.match(/paused the backlog/g)).toHaveLength(1);
+
+    // Raising the project budget starts the held task.
+    stepMock.mockImplementation(async () => ({ kind: "final", appended: [assistant("Held done.")] }));
+    const raised = await view(await call(session, "/settings", { budget: { projectSteps: 100 }, aiConfig: cfg }));
+    expect(raised.budget.paused).toBe(false);
+    expect((await pendingOf(store))?.message).toBe("Held task");
+    await drain(session, store);
+
+    // Answering the first task's stop gives it one more allowance and the answer resumes it.
+    stepMock.mockImplementation(async () => ({ kind: "final", appended: [assistant("All done.")] }));
+    const answer = await session.fetch(
+      new Request("https://agent/chat", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ message: "Continue with more budget", taskId: id, aiConfig: cfg }),
+      }),
+    );
+    await answer.body?.cancel();
+    expect(taskOf(store, id)).toMatchObject({ status: "running", extended: 1 });
+    expect(taskOf(store, id).budgetStop).toBeUndefined();
+    await drain(session, store);
+    expect(taskOf(store, id)).toMatchObject({ status: "completed", extended: 1 });
   });
 
   it("does not start a task while one waits for its answer, unless it changed no files or the user said so", async () => {

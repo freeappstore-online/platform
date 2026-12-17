@@ -43,7 +43,7 @@ interface ExecContext {
 }
 
 /** What the model should do after a terminal build failure (#11). */
-const FIX_HINT = "Use get_build_logs to see the full log, fix the code, then push_update.";
+const FIX_HINT = "Use get_build_logs to see the full log and fix the code in the draft; the orchestrator publishes again.";
 /** For a deploy that outlived the poll window. Deliberately avoids "error"/"fail",
  *  which would make the follow-up prompt treat an unfinished build as broken. */
 const STILL_BUILDING =

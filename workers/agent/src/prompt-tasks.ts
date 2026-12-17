@@ -70,14 +70,14 @@ export function taskChanges(task: PromptTask, before: Record<string, string>, af
   return { ...task, changedFiles: [...new Set([...task.changedFiles, ...changed])].slice(0, 50) };
 }
 
-/** Add one model call's tokens to the prompt's running total. */
+/** Add one model call, and its tokens, to the prompt's running totals. */
 export function taskUsage(task: PromptTask, more: TaskUsage): PromptTask {
   const total: TaskUsage = { ...(task.usage ?? { input: 0, output: 0 }) };
   total.input += more.input;
   total.output += more.output;
   if (more.cacheRead) total.cacheRead = (total.cacheRead ?? 0) + more.cacheRead;
   if (more.cacheWrite) total.cacheWrite = (total.cacheWrite ?? 0) + more.cacheWrite;
-  return { ...task, usage: total };
+  return { ...task, usage: total, steps: (task.steps ?? 0) + 1 };
 }
 
 const MAX_SUMMARISED_TASKS = 10;

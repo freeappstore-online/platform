@@ -88,4 +88,42 @@ describe("agent backlog (#1044)", () => {
     const post = agent.mock.calls.find(([url]) => (url as string).endsWith("/approve"))!;
     expect(JSON.parse(post[1]?.body as string)).toEqual({ aiConfig: { provider: "openai", model: "gpt-4o" } });
   });
+
+  it("shows the budget, a task stopped at its budget, and the orchestrator's publish (#1045)", () => {
+    const text = formatBacklog(sid, {
+      tasks: [
+        { id: id(1), status: "needs_input", title: "Timer", question: "I stopped this task because it used its step budget.", budgetStop: true },
+        { id: id(2), status: "completed", title: "Publish the draft", origin: "publish" },
+      ],
+      orchestrator: {
+        items: [],
+        budget: {
+          settings: { taskSteps: 25, taskTokens: 1_500_000, projectSteps: 400, projectTokens: 10_000_000 },
+          project: { steps: 400, tokens: 2_000_000 },
+          task: { id: id(1), steps: 25, tokens: 900_000, stepCap: 25, tokenCap: 1_500_000 },
+          paused: true,
+        },
+      },
+    });
+    expect(text).toContain("needs you: Timer - stopped at its budget: I stopped this task");
+    expect(text).toContain("done: Publish the draft (publish by the orchestrator)");
+    expect(text).toContain("Budget: project 400/400 steps, 2,000,000/10,000,000 tokens - REACHED, the backlog is paused");
+    expect(text).toContain("Latest task: 25/25 steps, 900,000/1,500,000 tokens.");
+    expect(formatBacklog(sid, { orchestrator: { items: [] } })).not.toContain("Budget:");
+  });
+
+  it("publishes and changes the budget through the orchestrator's own routes", async () => {
+    const api = vi.fn(async () => Response.json({ session: { id: sid } }));
+    const agent = vi.fn(async (url: string, _init?: RequestInit) => Response.json(url.endsWith("/history") ? history : history.orchestrator));
+    const withBinding = { ...context, apiService: binding(api), agentService: binding(agent) };
+    await editAgentBacklog(withBinding, sid, { action: "publish" });
+    const publish = agent.mock.calls.find(([url]) => (url as string).endsWith("/orchestrator/publish"))!;
+    expect(JSON.parse(publish[1]?.body as string)).toEqual({ aiConfig: { provider: "anthropic", model: "claude-sonnet-4-6" } });
+    await editAgentBacklog(withBinding, sid, { action: "budget", budget: { projectSteps: 800 }, provider: "openai" });
+    const budget = agent.mock.calls.find(([url]) => (url as string).endsWith("/orchestrator/settings"))!;
+    expect(JSON.parse(budget[1]?.body as string)).toEqual({
+      budget: { projectSteps: 800 },
+      aiConfig: { provider: "openai", model: "gpt-4o" },
+    });
+  });
 });

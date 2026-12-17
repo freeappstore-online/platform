@@ -34,6 +34,8 @@ interface Server {
   messages: Array<{ role: string; content: string; at: number }>;
   active: boolean;
   tasks: Array<Record<string, unknown>>;
+  /** Budget caps and use, as the orchestrator reports them (#1045). */
+  budget?: Record<string, unknown>;
   /** Resolves the held stream of the running task. */
   release?: () => void;
 }
@@ -59,6 +61,7 @@ async function serve(page: Page, server: Server, calls: Array<{ path: string; bo
     provider: null,
     active: server.active,
     waiting: [],
+    budget: server.budget ?? null,
   });
   const stream = (events: Array<{ type: string; data: string }>) =>
     events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
@@ -142,6 +145,11 @@ async function serve(page: Page, server: Server, calls: Array<{ path: string; bo
             ? { ...row, title: String(body.title), prompt: String(body.prompt) }
             : row,
         );
+      } else if (path === '/settings') {
+        const settings = server.budget?.settings as Record<string, number>;
+        server.budget = { ...server.budget, settings: { ...settings, ...(body.budget as object) } };
+      } else if (path === '/publish') {
+        server.messages = [{ role: 'assistant', content: 'Publishing the draft.', at: now }];
       } else if (path === '/approve') {
         // The first task starts; the rest wait their turn.
         const [first, ...rest] = server.items;
@@ -323,5 +331,70 @@ test('reordering the upcoming tasks while one runs leaves the started task where
     ),
   ).toBe(true);
   server.release?.();
+  expect(errors).toEqual([]);
+});
+
+test('the Publish draft button goes to the orchestrator, and the menu shows and edits the budget', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const calls: Array<{ path: string; body: unknown }> = [];
+  const server: Server = {
+    items: [],
+    awaitingApproval: false,
+    messages: [],
+    active: false,
+    tasks: [
+      {
+        id: id(1),
+        prompt: 'Do the Timer screen task',
+        title: 'Timer screen',
+        status: 'needs_input',
+        startedAt: now,
+        question:
+          'I stopped this task because it used its step budget (25 of 25 model steps). Continue with more budget (one more allowance), or skip the task?',
+        options: ['Continue with more budget', 'Skip this task'],
+        budgetStop: true,
+        steps: 25,
+        activities: [],
+        changedFiles: [],
+      },
+    ],
+    budget: {
+      settings: { taskSteps: 25, taskTokens: 1500000, projectSteps: 400, projectTokens: 10000000 },
+      project: { steps: 25, tokens: 600000 },
+      task: { id: id(1), steps: 25, tokens: 600000, stepCap: 25, tokenCap: 1500000 },
+      paused: false,
+    },
+  };
+  await serve(page, server, calls);
+  await page.goto(`${origin}/build/app/${projectId}`);
+
+  // A task that hit its cap waits for the user, with the reason and the two ways on.
+  const tile = page.locator('button', { hasText: 'Timer screen' });
+  await expect(tile).toContainText('Needs you');
+
+  await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
+  const budget = page.getByLabel('Budget', { exact: true });
+  await expect(budget).toContainText('Steps per task (25 / 25 used)');
+  await expect(budget).toContainText('Steps per project (25 / 400 used)');
+  await expect(budget).toContainText('Tokens per project (600,000 / 10,000,000 used)');
+  await budget.getByLabel('Steps per project', { exact: true }).fill('800');
+  await budget.getByLabel('Steps per project', { exact: true }).blur();
+  await expect.poll(() => calls.at(-1)?.path).toBe('/settings');
+  expect(calls.at(-1)?.body).toMatchObject({
+    budget: { projectSteps: 800 },
+    aiConfig: { provider: 'anthropic' },
+  });
+  await expect(budget).toContainText('Steps per project (25 / 800 used)');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+  // Publish draft is the orchestrator's publish, not a prompt for a task.
+  await page.getByRole('button', { name: 'Publish draft', exact: true }).click();
+  await expect.poll(() => calls.at(-1)?.path).toBe('/publish');
+  expect(calls.at(-1)?.body).toMatchObject({ aiConfig: { provider: 'anthropic' } });
+  expect(calls.map((call) => call.path)).not.toContain('/add');
   expect(errors).toEqual([]);
 });

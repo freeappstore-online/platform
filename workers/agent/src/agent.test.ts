@@ -32,7 +32,7 @@ describe("prepareTurn type errors (#1019)", () => {
     const prompt = prepared.messages.at(-1)!.content;
     expect(prompt).toContain("Fix it");
     expect(prompt).toContain(error);
-    expect(prompt).toContain("deploy is refused until they are fixed");
+    expect(prompt).toContain("publishing is refused until they are fixed");
     expect(prepared.systemPrompt).not.toContain(error);
     expect(prepareTurn(aiConfig, [], "Fix it", storeConfig, { ...context, typeErrors: [] }).messages.at(-1)!.content).toBe("Fix it");
   });

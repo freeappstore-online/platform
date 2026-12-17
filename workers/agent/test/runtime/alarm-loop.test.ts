@@ -19,10 +19,11 @@ function stubFor(sessionId: string) {
 }
 
 /** Start a turn the way the builder does, then close the tab straight away. */
-async function startTurnAndLeave(sessionId: string, message: string) {
-  // These tests follow one turn. A failed turn would queue a fix and start it (#1044), so the backlog waits for approval.
+async function startTurnAndLeave(sessionId: string, message: string, { orchestrate = false } = {}) {
+  // These tests follow one turn. A failed turn would queue a fix and start it (#1044), and a finished one that changed
+  // files is published (#1045), so the backlog waits for approval unless the test follows the orchestrator.
   await runInDurableObject(stubFor(sessionId), (_instance, state) =>
-    state.storage.put("backlog", { items: [], awaitingApproval: true, approved: false, attempts: {}, proceed: [] }),
+    state.storage.put("backlog", { items: [], awaitingApproval: !orchestrate, approved: orchestrate, attempts: {}, proceed: [], dirty: false }),
   );
   await env.DB.prepare("INSERT OR IGNORE INTO agent_sessions (session_id, user_id, name) VALUES (?, 'gh:1', 'New App')").bind(sessionId).run();
   const res = await exports.default.fetch(
@@ -98,7 +99,7 @@ async function sessionRow(sessionId: string) {
 async function history(sessionId: string) {
   const res = await exports.default.fetch(new Request(`https://agent.freeappstore.online/session/${sessionId}/history`, { headers: ALICE }));
   return (await res.json()) as {
-    tasks: Array<{ id: string; status: string; reason?: string; completedAt?: number }>;
+    tasks: Array<{ id: string; status: string; origin?: string; reason?: string; completedAt?: number }>;
     messages: Array<{
       role: string;
       content: string;
@@ -166,7 +167,7 @@ describe("alarm loop on a real Durable Object (#41)", () => {
   it("runs the backlog's tasks one after another through the worker route, with the tab closed (#1044)", async () => {
     const id = "alarm-backlog";
     await env.DB.prepare("INSERT OR IGNORE INTO agent_sessions (session_id, user_id, name) VALUES (?, 'gh:1', 'New App')").bind(id).run();
-    for (const prompt of ["build a timer", "build a timer again"]) {
+    for (const prompt of ["explain the timer", "explain the alarm"]) {
       const res = await exports.default.fetch(
         new Request(`https://agent.freeappstore.online/session/${id}/orchestrator/add`, {
           method: "POST",
@@ -306,41 +307,21 @@ async function live(sessionId: string, lastEventId?: string) {
 }
 
 describe("deploy turn on a real Durable Object (#38)", () => {
-  async function importDictionary(id: string) {
-    await env.DB.prepare("INSERT OR IGNORE INTO apps (id, owner_login, created_at) VALUES ('dict', 'alice', 0)").run();
-    const response = await exports.default.fetch(new Request(`https://agent.freeappstore.online/session/${id}/import`, {
-      method: "POST", headers: { ...ALICE, "Content-Type": "application/json" }, body: JSON.stringify({ appId: "dict" }),
-    }));
-    expect(response.status).toBe(200);
+  /** Wait until the orchestrator's publish task (a task of its own) has finished. */
+  async function waitForPublish(id: string, count: number, timeoutMs: number) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const { alarm, pending } = await doState(id);
+      const done = (await history(id)).tasks.filter((task) => task.status === "completed" && task.origin === "publish");
+      if (done.length >= count && !pending) return;
+      if (alarm !== null) await runDurableObjectAlarm(stubFor(id));
+      else await sleep(20);
+    }
+    throw new Error(`publish ${count} of ${id} did not finish`);
   }
 
-  it("keeps repairing after several diagnostic reads and confirms the retried deployment (#980)", async () => {
-    const id = "repair-continuity";
-    await importDictionary(id);
-    await startTurnAndLeave(id, "repair dictionary deployment");
-    await waitForTurnEnd(id, { evictBetween: true, timeoutMs: 40_000 });
-    const messages = (await history(id)).messages;
-    expect(messages.at(-1)?.content).toBe("Dictionary repaired and live.");
-    expect(messages.flatMap((message) => message.toolCalls ?? []).filter((call) => call.name === "get_build_logs")).toHaveLength(3);
-    const saved = await runInDurableObject(stubFor(id), (_instance, state) => storedSession<{ deployStatus: { phase: string } }>(state.storage));
-    expect(saved?.deployStatus.phase).toBe("live");
-    expect(saved?.files["web/src/App.tsx"]).toContain("Updated title");
-    const errors = JSON.parse((await sessionRow(id))!.errors ?? "[]");
-    expect(errors.some((error: { source: string }) => error.source === "agent-incomplete")).toBe(false);
-  }, 45_000);
-
-  it("stops repeated successful log reads with a visible unresolved-repair error (#980)", async () => {
-    const id = "repair-readloop";
-    await importDictionary(id);
-    await startTurnAndLeave(id, "repair readloop dictionary deployment");
-    await waitForTurnEnd(id, { timeoutMs: 30_000 });
-    expect((await history(id)).messages.at(-1)?.content).toContain("repair was still unresolved");
-    const row = (await sessionRow(id))!;
-    expect(row.output_tokens).toBe(220); // one failed deployment + ten diagnostic rounds
-    expect(JSON.parse(row.errors ?? "[]")).toContainEqual(expect.objectContaining({ source: "agent-incomplete" }));
-  }, 35_000);
   it(
-    "runs model → push_update → CI poll → follow-up through real alarms, with deploy status in the live stream",
+    "a task updates the draft, then the orchestrator publishes: push_update, CI poll and deploy status in the live stream (#1045)",
     async () => {
       const id = "deploy-turn";
       await env.DB.prepare("INSERT OR IGNORE INTO apps (id, owner_login, created_at) VALUES ('dict', 'alice', 0)").run();
@@ -354,22 +335,26 @@ describe("deploy turn on a real Durable Object (#38)", () => {
       );
       expect(imported.status).toBe(200);
 
-      await startTurnAndLeave(id, "update the title");
+      await startTurnAndLeave(id, "update the title", { orchestrate: true });
       // push_update polls GitHub Actions after an 8s pause (DEPLOY_POLL_INTERVAL_MS).
-      await waitForTurnEnd(id, { timeoutMs: 25_000 });
+      await waitForPublish(id, 1, 25_000);
 
-      // Every phase ran: main → main-infra → followup, and the turn ended cleanly.
-      expect(await pendingOf(id)).toBeUndefined();
+      // The task only updated the draft; the publish ran as its own task and turn.
+      const tasks = (await history(id)).tasks;
+      expect(tasks.map((task) => [task.origin ?? "user", task.status])).toEqual([
+        ["user", "completed"],
+        ["publish", "completed"],
+      ]);
       const { events } = await live(id);
       const types = events.map((e) => e.type);
       const phases = events.filter((e) => e.type === "deploy_status").map((e) => (JSON.parse(e.data) as { phase: string }).phase);
       expect(phases).toEqual(["pushing", "building", "live"]);
       expect(events.filter((event) => event.type === "tool_result").map((event) => JSON.parse(event.data))).toContainEqual(
-        expect.objectContaining({ id: "tu_p", tool: "push_update", isError: false, phase: "completed", input: { id: "dict" } }),
+        expect.objectContaining({ tool: "push_update", isError: false, phase: "completed", input: { id: "dict" } }),
       );
       expect(types.at(-1)).toBe("done");
       expect(types).not.toContain("error");
-      expect((await history(id)).messages.at(-1)).toMatchObject({ role: "assistant", content: "Updated and live." });
+      expect((await history(id)).messages.at(-1)).toMatchObject({ role: "assistant", content: expect.stringContaining("LIVE at https://dict.freeappstore.online") });
 
       // The deploy outcome is durable, and no LLM-phase failure was recorded.
       const row = await env.DB.prepare("SELECT deploy_state, errors FROM agent_sessions WHERE session_id = ?")
@@ -386,9 +371,16 @@ describe("deploy turn on a real Durable Object (#38)", () => {
       expect(saved?.files["web/src/App.tsx"]).toContain("Updated title");
       expect(saved?.baselineFiles).toEqual(saved?.files);
 
-      // A second update that changes nothing is skipped, not re-pushed and re-built.
-      await startTurnAndLeave(id, "update the title again");
-      await waitForTurnEnd(id, { timeoutMs: 25_000 });
+      // The Publish draft button takes the same path; with nothing newer the push is skipped, not re-built.
+      const pressed = await exports.default.fetch(
+        new Request(`https://agent.freeappstore.online/session/${id}/orchestrator/publish`, {
+          method: "POST",
+          headers: { ...ALICE, "Content-Type": "application/json" },
+          body: JSON.stringify({ aiConfig: { provider: "anthropic", model: "claude-sonnet-4-6", apiKey: "sk-test" } }),
+        }),
+      );
+      expect(pressed.status).toBe(200);
+      await waitForPublish(id, 2, 25_000);
       const second = await live(id);
       const secondPhases = second.events
         .filter((e) => e.type === "deploy_status")

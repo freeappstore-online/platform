@@ -9,15 +9,18 @@ import {
   type BacklogState,
   emptyBacklog,
   failureKey,
+  listingFrom,
   MAX_FIX_ATTEMPTS,
   MAX_FIXES_PER_TASK,
   makeItem,
   needsApproval,
   orchestratorContext,
   planFailure,
+  publishMessage,
   reorderBacklog,
   resetFailures,
   resolveId,
+  shouldPublish,
   startBlock,
 } from "./orchestrator";
 
@@ -292,5 +295,80 @@ describe("the orchestrator's view of the project", () => {
     const item = makeItem({ prompt: `${"long ".repeat(60)}` }, "user", now);
     expect(item.title.length).toBeLessThanOrEqual(80);
     expect(item.id).toMatch(/^[a-f0-9-]{36}$/);
+  });
+});
+
+describe("publishing (#1045)", () => {
+  const dirty = { ...emptyBacklog(true), dirty: true };
+  const done = (over: Partial<PromptTask> = {}) => task(1, { changedFiles: ["a.ts"], ...over });
+
+  it("publishes when the backlog has no more work and the draft changed", () => {
+    expect(shouldPublish(dirty, done(), [done()])).toBe(true);
+  });
+
+  it("waits while work is queued, unless the finished task was a milestone", () => {
+    const queued = addItems(dirty, [{ prompt: "next" }], "orchestrator", now).backlog;
+    expect(shouldPublish(queued, done(), [done()])).toBe(false);
+    expect(shouldPublish(queued, done({ milestone: true }), [done({ milestone: true })])).toBe(true);
+  });
+
+  it("does not publish an unchanged draft, a failed task, its own publish, a proposal or while a task waits", () => {
+    expect(shouldPublish(emptyBacklog(true), done(), [done()])).toBe(false);
+    expect(shouldPublish(dirty, done({ status: "failed" }), [])).toBe(false);
+    expect(shouldPublish(dirty, done({ origin: "publish" }), [])).toBe(false);
+    expect(shouldPublish({ ...dirty, awaitingApproval: true }, done(), [done()])).toBe(false);
+    expect(shouldPublish(dirty, done(), [done(), task(2, { status: "needs_input" })])).toBe(false);
+  });
+
+  it("builds a valid store listing from the planner's proposal, with the project's words as fallback", () => {
+    const fallback = { name: "Pomodoro timer", description: "A timer.", categories: ["utilities", "productivity"], connected: false };
+    expect(listingFrom({}, fallback)).toMatchObject({
+      id: "pomodoro-timer",
+      name: "Pomodoro timer",
+      category: "utilities",
+      type: "standalone",
+      description: "A timer.",
+    });
+    const proposed = listingFrom(
+      { id: "Free Focus!", name: "Focus", category: "Productivity", icon: "<script>", iconBg: "red", description: "Stay focused." },
+      { ...fallback, connected: true },
+    );
+    expect(proposed).toMatchObject({ id: "focus", category: "productivity", type: "connected", icon: "&#128241;", iconBg: "#f0f9ff" });
+    expect(listingFrom({ id: "1" }, { ...fallback, name: "" }).id).toMatch(/^[a-z][a-z0-9-]{1,30}$/);
+  });
+
+  it("describes an update by the tasks finished since", () => {
+    expect(publishMessage([task(1, { title: "Timer" }), task(2, { title: "Alarm" })])).toBe("Update: Timer; Alarm");
+    expect(publishMessage([], "Custom")).toBe("Custom");
+  });
+
+  it("the planner's publish tool is applied as a request, and tasks can be marked milestones", () => {
+    const applied = applyOrchestratorCalls({ backlog: emptyBacklog(true), tasks: [], needsApproval: false, now }, [
+      { id: "1", name: "publish", input: { message: "Ship it", name: "App" } },
+      {
+        id: "2",
+        name: "create_tasks",
+        input: {
+          tasks: [
+            { title: "A", prompt: "a", milestone: true },
+            { title: "B", prompt: "b" },
+          ],
+        },
+      },
+    ]);
+    expect(applied.effects.publish).toMatchObject({ message: "Ship it", listing: { name: "App" } });
+    expect(applied.backlog.items.map((item) => item.milestone)).toEqual([true, undefined]);
+  });
+
+  it("a failed publish counts together across publishes, so the fix limit holds", () => {
+    const publish = (n: number) => task(n, { origin: "publish", fixOf: "publish", status: "failed", title: "Publish the draft" });
+    let backlog = emptyBacklog(true);
+    const kinds: string[] = [];
+    for (let n = 1; n <= 3; n++) {
+      const planned = planFailure(backlog, { task: publish(n), kind: "deploy", text: "Build failed: Cannot find module 'x'" }, [], now);
+      backlog = planned.backlog;
+      kinds.push(planned.decision.action);
+    }
+    expect(kinds).toEqual(["fix", "fix", "ask"]);
   });
 });

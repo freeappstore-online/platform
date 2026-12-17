@@ -5,7 +5,7 @@ import { useProjects, type Project } from "./useProjects";
 import { activityFromEvent, activitySummary, applyActivity, finishActivities, restoreMessages, type ActivityMessage } from "../lib/agent-progress";
 
 import { readPromptTask, upsertPromptTask, type PromptTask } from "../../../../../../packages/cli/src/lib/prompt-tasks";
-import { readOrchestratorView, type OrchestratorView } from "../../../../../../packages/cli/src/lib/backlog";
+import { type BudgetSettings, readOrchestratorView, type OrchestratorView } from "../../../../../../packages/cli/src/lib/backlog";
 import { useAuth } from "./useAuth";
 
 export type { Project };
@@ -39,7 +39,7 @@ const DEFAULT_MSG: ChatMessage[] = [{ role: "system", content: "Describe the app
 
 /** A project with no backlog yet (and every project from before the orchestrator). */
 export const EMPTY_ORCHESTRATOR: OrchestratorView = {
-  items: [], awaitingApproval: false, messages: [], model: null, provider: null, active: false, waiting: [],
+  items: [], awaitingApproval: false, messages: [], model: null, provider: null, active: false, waiting: [], budget: null,
 };
 
 export function useAgent() {
@@ -623,6 +623,17 @@ export function useAgent() {
     await withErrorNote(() => callOrchestrator("/remove", { id }));
   }, [callOrchestrator, withErrorNote]);
 
+  /** Publish the draft through the orchestrator: the Publish draft button (#1045). A refusal shows as a note in the orchestrator chat. */
+  const publishDraft = useCallback(async (aiConfig: AIConfig) => {
+    subscribePush();
+    await withErrorNote(() => callOrchestrator("/publish", { aiConfig }));
+  }, [subscribePush, callOrchestrator, withErrorNote]);
+
+  /** Change step and token caps; the server keeps the ones left out. A raised project cap starts a held backlog. */
+  const setBudget = useCallback(async (budget: Partial<BudgetSettings>, aiConfig: AIConfig) => {
+    await withErrorNote(() => callOrchestrator("/settings", { budget, aiConfig }));
+  }, [callOrchestrator, withErrorNote]);
+
   /** The planner's own model for this provider; null goes back to the cheaper default. */
   const setOrchestratorModel = useCallback(async (provider: string, model: string | null) => {
     await withErrorNote(() => callOrchestrator("/settings", { provider, model }));
@@ -643,7 +654,7 @@ export function useAgent() {
     messages, tasks, orchestrator, planning, isStreaming, isLoadingHistory, historyError, tokensIn, tokensOut, deployState,
     projects: projectsMgr.projects, currentProjectId: projectsMgr.currentId,
     projectsLoading: projectsMgr.loading, projectsError: projectsMgr.loadError, reloadProjects: projectsMgr.reload,
-    sendMessage, addTask, answerTask, approveBacklog, reorderBacklog, updateBacklogItem, removeBacklogItem, setOrchestratorModel,
+    sendMessage, addTask, answerTask, approveBacklog, reorderBacklog, updateBacklogItem, removeBacklogItem, setOrchestratorModel, publishDraft, setBudget,
     createProject, switchProject, openApp, retryHistory: loadHistory,
   };
 }

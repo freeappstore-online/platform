@@ -21,7 +21,6 @@ import { registerConsoleReloadGuard } from "../../console-update";
 import { saveBuilderDraft, useBuilderDraftInput } from "../../useBuilderDraftInput";
 import { PROVIDERS, MODEL_OPTIONS, fetchVaultStatus, getKey, getDefaultProvider, toVaultProvider, fromVaultProvider, type VaultKeyStatus } from "../lib/ai-keys";
 
-const PUBLISH_DRAFT_PROMPT = "Publish the current draft without rewriting its features. Use the normal deploy or push_update action, run the required Actions checks, and report the deployment outcome honestly. A provisioned repository alone is not a live app.";
 
 export function Create() {
   const { user, loading, signIn } = useAuth();
@@ -137,7 +136,7 @@ export function Create() {
   const waitingTasks = agent.tasks.filter((task) => task.status === "needs_input");
   const publishDraft = () => {
     setMobileTab("chat");
-    void agent.addTask(PUBLISH_DRAFT_PROMPT, aiConfig(), "Publish the draft");
+    void agent.publishDraft(aiConfig());
   };
   const upcoming = agent.orchestrator.items;
   const approveBacklog = () => void agent.approveBacklog(aiConfig());
@@ -169,6 +168,7 @@ export function Create() {
       backlog: {
         awaitingApproval: agent.orchestrator.awaitingApproval,
         upcoming: upcoming.map(({ id, title, origin, attempt }) => ({ id, title, origin, attempt })),
+        budget: agent.orchestrator.budget ?? null,
         recent: agent.orchestrator.messages.slice(-6).map(({ role, content }) => ({ role, content })),
       },
       waitingTasks: waitingTasks.map(({ id, prompt, question, options }) => ({ id, prompt, question: question ?? "", options: options ?? [] })),

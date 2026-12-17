@@ -14,6 +14,7 @@ export interface BacklogHistory {
     origin?: string;
     attempt?: number;
     question?: string | null;
+    budgetStop?: boolean;
   }>;
   orchestrator?: {
     items?: Array<{ id: string; title: string; origin: string; attempt?: number }>;
@@ -21,6 +22,13 @@ export interface BacklogHistory {
     messages?: Array<{ role: string; content: string }>;
     waiting?: string[];
     active?: boolean;
+    /** Step and token budget (#1045); absent from an older agent worker. */
+    budget?: {
+      settings: { taskSteps: number; taskTokens: number; projectSteps: number; projectTokens: number };
+      project: { steps: number; tokens: number };
+      task: { id: string; steps: number; tokens: number; stepCap: number; tokenCap: number } | null;
+      paused: boolean;
+    } | null;
   };
 }
 
@@ -51,9 +59,10 @@ export function formatBacklog(sessionId: string, history: BacklogHistory): strin
   if (!tasks.length) lines.push("  none yet");
   for (const task of tasks.slice(-20)) {
     const title = oneLine(task.title ?? task.prompt ?? "", 80);
-    const origin = task.origin === "fix" ? ` (fix, attempt ${task.attempt ?? 1})` : "";
+    const origin =
+      task.origin === "fix" ? ` (fix, attempt ${task.attempt ?? 1})` : task.origin === "publish" ? " (publish by the orchestrator)" : "";
     lines.push(
-      `  [${task.id.slice(0, 8)}] ${STATUS[task.status] ?? task.status}: ${title}${origin}${task.status === "needs_input" && task.question ? ` - asks: ${oneLine(task.question, 200)}` : ""}`,
+      `  [${task.id.slice(0, 8)}] ${STATUS[task.status] ?? task.status}: ${title}${origin}${task.status === "needs_input" && task.question ? ` - ${task.budgetStop ? "stopped at its budget" : "asks"}: ${oneLine(task.question, 200)}` : ""}`,
     );
   }
   lines.push("Upcoming (run order, one at a time):");
@@ -64,6 +73,14 @@ export function formatBacklog(sessionId: string, history: BacklogHistory): strin
       `  ${index + 1}. [${item.id.slice(0, 8)}] ${oneLine(item.title, 80)}${item.origin === "fix" ? ` (fix, attempt ${item.attempt ?? 1})` : ""}`,
     );
   });
+  const budget = view.budget;
+  if (budget) {
+    const { project, settings, task } = budget;
+    lines.push(
+      `Budget: project ${project.steps}/${settings.projectSteps} steps, ${project.tokens.toLocaleString("en-US")}/${settings.projectTokens.toLocaleString("en-US")} tokens${budget.paused ? " - REACHED, the backlog is paused (raise it with agent_backlog_edit action budget)" : ""}.` +
+        (task ? ` Latest task: ${task.steps}/${task.stepCap} steps, ${task.tokens.toLocaleString("en-US")}/${task.tokenCap.toLocaleString("en-US")} tokens.` : ""),
+    );
+  }
   const last = (view.messages ?? []).filter((message) => message.role === "assistant").at(-1);
   if (last) lines.push(`Orchestrator: ${oneLine(last.content, 400)}`);
   return lines.join("\n");
@@ -100,8 +117,17 @@ async function agentCall(context: BacklogContext, sessionId: string, path: strin
   return context.agentService ? context.agentService.fetch(url, init) : fetch(url, init);
 }
 
+export interface BudgetEdit {
+  taskSteps?: number;
+  taskTokens?: number;
+  projectSteps?: number;
+  projectTokens?: number;
+}
+
 export type BacklogEdit =
   | { action: "approve"; provider?: string; model?: string }
+  | { action: "publish"; provider?: string; model?: string }
+  | { action: "budget"; budget: BudgetEdit; provider?: string; model?: string }
   | { action: "reorder"; order: string[] }
   | { action: "remove"; task_id: string };
 
@@ -133,10 +159,11 @@ export async function editAgentBacklog(context: BacklogContext, sessionId: strin
   const ids = items.map((item) => item.id);
   let path: string;
   let body: Record<string, unknown>;
-  if (edit.action === "approve") {
+  if (edit.action === "approve" || edit.action === "publish" || edit.action === "budget") {
     const provider = edit.provider ?? "anthropic";
-    path = "/approve";
-    body = { aiConfig: { provider, model: edit.model ?? DEFAULT_MODELS[provider] ?? "claude-sonnet-4-6" } };
+    path = edit.action === "approve" ? "/approve" : edit.action === "publish" ? "/publish" : "/settings";
+    const aiConfig = { provider, model: edit.model ?? DEFAULT_MODELS[provider] ?? "claude-sonnet-4-6" };
+    body = edit.action === "budget" ? { budget: edit.budget, aiConfig } : { aiConfig };
   } else if (edit.action === "reorder") {
     const order = edit.order.map((ref) => resolve(ref, ids));
     if (order.some((id) => id === null))
@@ -197,13 +224,13 @@ export function registerBacklogTools(server: McpServer, context: () => BacklogCo
   server.registerTool(
     "agent_backlog_edit",
     {
-      title: "Approve or reorder a VibeCode backlog",
+      title: "Approve, reorder, publish or set the budget of a VibeCode backlog",
       description:
-        "Approve a proposed backlog (a new app's first one, so its tasks start), reorder upcoming tasks (list their ids in the new order; unlisted ones follow), or remove one upcoming task. Started tasks cannot be moved. Tasks always run one at a time, in order. Requires runtime permission and a session you own; approving starts model work using your key vault.",
+        "Approve a proposed backlog (a new app's first one, so its tasks start), reorder upcoming tasks (list their ids in the new order; unlisted ones follow), remove one upcoming task, publish the draft, or set the step and token caps (action budget; raising the project cap restarts a paused backlog). Started tasks cannot be moved. Tasks always run one at a time, in order. Tasks never deploy: the orchestrator publishes the draft by itself when the backlog has no more work, after the type check and compliance checks pass, and action publish does it now (not while a task is running); a failed deploy becomes a fix task. A task that reaches its budget waits for an answer (agent_build with task_id: Continue with more budget, or Skip this task). Requires runtime permission and a session you own; approving and publishing use your key vault.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         session_id: z.string().describe("Session id from agent_build or the Console URL"),
-        action: z.enum(["approve", "reorder", "remove"]),
+        action: z.enum(["approve", "reorder", "remove", "publish", "budget"]),
         order: z
           .array(z.string())
           .max(30)
@@ -215,18 +242,27 @@ export function registerBacklogTools(server: McpServer, context: () => BacklogCo
           .optional()
           .describe("For approve: which vaulted key runs the tasks (default anthropic)."),
         model: z.string().optional(),
+        task_steps: z.number().int().optional().describe("For budget: model steps one task may use (default 25)."),
+        task_tokens: z.number().int().optional().describe("For budget: input plus output tokens one task may use (default 1,500,000)."),
+        project_steps: z.number().int().optional().describe("For budget: model steps for the whole project (default 400)."),
+        project_tokens: z.number().int().optional().describe("For budget: tokens for the whole project (default 10,000,000)."),
       },
     },
-    async ({ session_id, action, order, task_id, provider, model }) => {
+    async ({ session_id, action, order, task_id, provider, model, task_steps, task_tokens, project_steps, project_tokens }) => {
       const c = context();
       const denied = await requirePermission(c.safety, "runtime", "agent_backlog_edit");
       if (denied) return denied;
       if (action === "reorder" && !order?.length) return fail("reorder needs order: the upcoming task ids in the new order.");
       if (action === "remove" && !task_id) return fail("remove needs task_id.");
+      const budget: BudgetEdit = { taskSteps: task_steps, taskTokens: task_tokens, projectSteps: project_steps, projectTokens: project_tokens };
+      if (action === "budget" && Object.values(budget).every((value) => value === undefined))
+        return fail("budget needs at least one of task_steps, task_tokens, project_steps, project_tokens.");
       const edit: BacklogEdit =
-        action === "approve"
+        action === "approve" || action === "publish"
           ? { action, provider, model }
-          : action === "reorder"
+          : action === "budget"
+            ? { action, budget, provider, model }
+            : action === "reorder"
             ? { action, order: order ?? [] }
             : { action, task_id: task_id ?? "" };
       return editAgentBacklog(c, session_id, edit);

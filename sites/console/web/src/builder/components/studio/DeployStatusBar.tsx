@@ -47,7 +47,7 @@ export function DeployDetails({ status, deployState, appId, onRetry, retryConfig
   const retry = () => {
     const error = deployState?.error ?? "unknown error";
     onSwitchToChat();
-    onRetry(`The last deploy failed with the following error. Please fix the issue and redeploy:\n\n\`\`\`\n${error}\n\`\`\``, retryConfig);
+    onRetry(`The last deploy failed with the following error. Please fix the issue in the draft; the orchestrator publishes it again when the work is done:\n\n\`\`\`\n${error}\n\`\`\``, retryConfig);
   };
   return (
     <div className="flex flex-col gap-2">

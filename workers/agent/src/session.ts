@@ -4,10 +4,12 @@
 import { activityPayload, readActivity } from "../../../packages/cli/src/lib/agent-activity";
 import {
   type BacklogItem,
+  type BudgetUse,
   MAX_ORCHESTRATOR_MESSAGES,
   type OrchestratorMessage,
   type OrchestratorView,
   orchestratorDefaultModel,
+  readBudgetSettings,
 } from "../../../packages/cli/src/lib/backlog";
 import { boundPromptTask } from "../../../packages/cli/src/lib/prompt-tasks";
 import { failedToolResult, publicEvent, publicHistory, toolResultEvent } from "./activity";
@@ -29,6 +31,16 @@ import {
   UNFINISHED_VISIBLE_ERROR,
   unfinishedTask,
 } from "./agent";
+import {
+  type BudgetState,
+  budgetQuestion,
+  budgetView,
+  emptyBudget,
+  projectOverBudget,
+  readBudgetState,
+  taskOverBudget,
+  tokensOf,
+} from "./budget";
 import { explainChecks, readCheckDiagnostic } from "./check-diagnostics";
 import type { StoreConfig } from "./config";
 import { getConfig } from "./config";
@@ -44,14 +56,21 @@ import {
   type BacklogState,
   emptyBacklog,
   type FailureReport,
+  type Listing,
+  listingFrom,
+  makeItem,
   needsApproval,
   ORCHESTRATOR_TOOLS,
   orchestratorContext,
   orchestratorSystemPrompt,
+  PUBLISH_ROOT,
+  type PublishRequest,
   planFailure,
+  publishMessage,
   removeItem,
   reorderBacklog,
   resetFailures,
+  shouldPublish,
   startBlock,
   updateItem,
   waitingBlocks,
@@ -214,6 +233,7 @@ const OLDER_TURN_ID_KEY = "olderTurnId";
 const BACKLOG_KEY = "backlog";
 const ORCH_MESSAGES_KEY = "orchMessages";
 const ORCH_SETTINGS_KEY = "orchSettings";
+const BUDGET_KEY = "budget";
 /** What starts a task: the model, and the caller's token for infra tools. */
 interface RunCreds {
   aiConfig: AIConfig;
@@ -274,6 +294,10 @@ export interface PendingTurn {
   failureReason?: string;
   /** Set when the agent called ask_user: the turn ends and its task waits for the answer. */
   question?: { text: string; options: string[] };
+  /** Set when a budget cap stopped the task: it waits with the budget question (#1045). */
+  budgetStop?: boolean;
+  /** An orchestrator publish: infraQueue holds the deploy call and no model runs (#1045). */
+  publish?: boolean;
   /** The latest deploy error of this turn, cleared by a later live deploy. The orchestrator turns it into a fix task (#1044). */
   deployError?: string;
 }
@@ -680,6 +704,8 @@ export class AgentSession implements DurableObject {
         return this.handleBacklogEdit(request, "update");
       case "POST /orchestrator/remove":
         return this.handleBacklogEdit(request, "remove");
+      case "POST /orchestrator/publish":
+        return this.handlePublish(request);
       case "POST /orchestrator/settings":
         return this.handleOrchestratorSettings(request);
       default:
@@ -848,7 +874,7 @@ export class AgentSession implements DurableObject {
   /** Persist a turn, arm the alarm and record its task. `resume` continues a waiting task under its id; `item` is the backlog task starting. */
   private async beginTurn(
     creds: RunCreds,
-    turn: { turnId: string; message: string; resume: boolean; item?: BacklogItem; chained?: boolean },
+    turn: { turnId: string; message: string; resume: boolean; item?: BacklogItem; chained?: boolean; publish?: ToolCall },
   ): Promise<PendingTurn> {
     const { aiConfig, authHeader } = creds;
     const session = await this.load();
@@ -865,14 +891,15 @@ export class AgentSession implements DurableObject {
       message: turn.message,
       aiConfig,
       authHeader,
-      phase: "main",
+      phase: turn.publish ? "main-infra" : "main",
       loopIndex: 0,
       retries: 0,
       messagesCursor: session.messages.length - 1,
-      prepared: prepareTurn(aiConfig, history, turn.message, this.config, { ...ctx, previewErrors }),
+      prepared: turn.publish ? null : prepareTurn(aiConfig, history, turn.message, this.config, { ...ctx, previewErrors }),
       newMessages: [{ role: "user", content: turn.message, turnId }],
       anyToolCalls: false,
-      infraQueue: [],
+      infraQueue: turn.publish ? [turn.publish] : [],
+      ...(turn.publish ? { publish: true } : {}),
       infraResults: [],
       turnSaved: false,
       heartbeat: now,
@@ -898,8 +925,9 @@ export class AgentSession implements DurableObject {
     await this.state.storage.delete("turnEvents"); // pre-#43 compatibility key; do not replay stale turns.
     const resumed = turn.resume ? await this.state.storage.get<PromptTask>(taskKey(turnId)) : undefined;
     if (resumed) {
-      const { question: _q, options: _o, completedAt: _c, result: _r, reason: _why, ...rest } = resumed;
-      await this.storeTask({ ...rest, status: "running" });
+      const { question: _q, options: _o, completedAt: _c, result: _r, reason: _why, budgetStop, ...rest } = resumed;
+      // Answering a budget stop grants one more allowance, whichever answer the user gives.
+      await this.storeTask({ ...rest, status: "running", ...(budgetStop ? { extended: (rest.extended ?? 0) + 1 } : {}) });
     } else {
       await this.storeTask({
         id: turnId,
@@ -914,6 +942,7 @@ export class AgentSession implements DurableObject {
               origin: turn.item.origin,
               attempt: turn.item.attempt,
               ...(turn.item.fixOf ? { fixOf: turn.item.fixOf } : {}),
+              ...(turn.item.milestone ? { milestone: true } : {}),
             }
           : {}),
       });
@@ -1096,6 +1125,7 @@ export class AgentSession implements DurableObject {
       completedAt: Date.now(),
       ...(waiting
         ? {
+            ...(pending.budgetStop ? { budgetStop: true } : {}),
             question: taskText(waiting.text, 1000),
             ...(waiting.options.length ? { options: waiting.options.map((o) => taskText(o, 100)) } : {}),
           }
@@ -1194,6 +1224,8 @@ export class AgentSession implements DurableObject {
       return this.finishLlmPhase(session, pending, `step-limit: ${message}`);
     }
     if (!pending.prepared) return this.finishLlmPhase(session, pending);
+    const overBudget = await this.taskBudgetStop(pending);
+    if (overBudget) return this.stopForBudget(session, pending, overBudget);
     pending.totalSteps = (pending.totalSteps ?? pending.loopIndex) + 1;
 
     const files = new Map(Object.entries(session.files));
@@ -1214,6 +1246,8 @@ export class AgentSession implements DurableObject {
     addUsage(session.tokenUsage, counted.usage);
     const usedTask = await this.state.storage.get<PromptTask>(taskKey(pending.turnId));
     if (usedTask) await this.storeTask(taskUsage(usedTask, counted.usage));
+    const used = await this.readBudget();
+    await this.writeBudget({ ...used, steps: used.steps + 1 });
 
     const scrub = scrubber(pending.aiConfig);
     switch (step.kind) {
@@ -1445,6 +1479,7 @@ export class AgentSession implements DurableObject {
       pending.infraResults.push(result);
       if (pending.infraResults.length < pending.infraQueue.length) return 0;
     }
+    if (pending.publish) return this.finishPublish(session, pending);
 
     // All infra tools done: one tool_result message matching the assistant's calls.
     session.messages.push({ role: "tool_result", content: "", toolResults: pending.infraResults, turnId: pending.turnId });
@@ -1473,6 +1508,60 @@ export class AgentSession implements DurableObject {
     pending.prepared = prepareTurn(pending.aiConfig, followup.history, followUpPrompt, this.config, followup.ctx);
     pending.newMessages = [{ role: "user", content: followUpPrompt, internal: true }];
     return 0;
+  }
+
+  /** The orchestrator's publish ran: record the outcome as the task's result. No model reads it. A failure becomes a fix task in afterTurn. */
+  private async finishPublish(session: SessionState, pending: PendingTurn): Promise<"done"> {
+    const result = pending.infraResults[0];
+    const content = result?.content ?? "The publish did not run.";
+    const summary = taskText(scrubber(pending.aiConfig)(content.split("\n")[0] ?? content), 500);
+    if (result?.isError !== false) {
+      pending.failureReason = summary;
+      pending.deployError ??= taskText(scrubber(pending.aiConfig)(content), 3000);
+    }
+    session.messages.push({
+      role: "assistant",
+      content: result?.isError === false ? content.slice(0, 2000) : summary,
+      turnId: pending.turnId,
+    });
+    capMessages(session);
+    pending.turnSaved = true;
+    await this.save();
+    await this.syncToD1();
+    return "done";
+  }
+
+  // ── Budgets (#1045) ──
+
+  private async readBudget(): Promise<BudgetState> {
+    const stored = await this.state.storage.get(BUDGET_KEY);
+    return stored ? readBudgetState(stored) : emptyBudget();
+  }
+
+  private async writeBudget(budget: BudgetState): Promise<void> {
+    await this.state.storage.put(BUDGET_KEY, budget);
+  }
+
+  private async projectUse(budget?: BudgetState): Promise<BudgetUse> {
+    const session = await this.load();
+    return { steps: (budget ?? (await this.readBudget())).steps, tokens: tokensOf(session.tokenUsage) };
+  }
+
+  /** Why the running task may not take another model call, or null. */
+  private async taskBudgetStop(pending: PendingTurn): Promise<string | null> {
+    const task = await this.state.storage.get<PromptTask>(taskKey(pending.turnId));
+    return task ? taskOverBudget((await this.readBudget()).settings, task) : null;
+  }
+
+  /** The task stops at its cap and waits for the user, who can give it more budget or skip it. */
+  private async stopForBudget(session: SessionState, pending: PendingTurn, reason: string): Promise<number | "done"> {
+    const question = budgetQuestion(reason);
+    pending.question = question;
+    pending.budgetStop = true;
+    pending.anyToolCalls = false;
+    pending.newMessages.push({ role: "assistant", content: question.text });
+    this.commitPhaseMessages(session, pending);
+    return this.finishLlmPhase(session, pending);
   }
 
   private async stopIncompleteTurn(session: SessionState, pending: PendingTurn, message: string): Promise<"done"> {
@@ -1557,6 +1646,7 @@ export class AgentSession implements DurableObject {
     const tasks = await this.readTasks();
     const backlog = await this.readBacklog(tasks);
     const settings = await this.state.storage.get<{ provider: string; model: string }>(ORCH_SETTINGS_KEY);
+    const budget = await this.readBudget();
     return {
       items: backlog.items,
       awaitingApproval: backlog.awaitingApproval,
@@ -1565,6 +1655,7 @@ export class AgentSession implements DurableObject {
       provider: settings?.provider ?? null,
       active: !!(await this.state.storage.get("pendingTurn")),
       waiting: tasks.filter((task) => task.status === "needs_input").map((task) => task.id),
+      budget: budgetView(budget, await this.projectUse(budget), tasks),
     };
   }
 
@@ -1592,6 +1683,7 @@ export class AgentSession implements DurableObject {
     if (startBlock(backlog, tasks)) return null;
     const [item, ...rest] = backlog.items;
     if (!item) return null;
+    if (await this.projectBudgetHolds(backlog)) return null;
     await this.writeBacklog({
       ...backlog,
       items: rest,
@@ -1601,27 +1693,132 @@ export class AgentSession implements DurableObject {
     return item;
   }
 
+  /** The project cap holds the backlog. Says so once in the orchestrator chat; raising the cap lifts it. */
+  private async projectBudgetHolds(backlog: BacklogState): Promise<boolean> {
+    const budget = await this.readBudget();
+    const reason = projectOverBudget(budget.settings, await this.projectUse(budget));
+    if (!reason) {
+      if (budget.reported) await this.writeBudget({ ...budget, reported: false });
+      return false;
+    }
+    if (!budget.reported) {
+      await this.writeBudget({ ...budget, reported: true });
+      const count = backlog.items.length;
+      await this.pushOrchMessage(
+        "assistant",
+        `I paused the backlog: ${reason}. ${count === 1 ? "One task is" : `${count} tasks are`} waiting. Raise the budget in the conversation menu (the three dots) and they start again.`,
+      );
+    }
+    return true;
+  }
+
   /** What follows a turn: a failed task or deploy gets a fix (or a question), then the next task starts. */
   private async afterTurn(pending: PendingTurn): Promise<void> {
+    const creds: RunCreds = { aiConfig: pending.aiConfig, authHeader: pending.authHeader };
     try {
       const task = await this.state.storage.get<PromptTask>(taskKey(pending.turnId));
       if (task && task.status !== "needs_input") {
         const failed = task.status === "failed" || task.status === "interrupted";
         if (pending.deployError) await this.handleFailure({ task, kind: "deploy", text: pending.deployError });
         else if (failed) await this.handleFailure({ task, kind: "task", text: task.reason ?? "The task stopped without a result." });
+        else if (task.status === "completed" && (await this.afterFinished(task, creds))) return;
       }
-      await this.scheduleNext({ aiConfig: pending.aiConfig, authHeader: pending.authHeader });
+      await this.scheduleNext(creds);
     } catch (err) {
       this.logError("orchestrator", scrubber(pending.aiConfig)(String(err)));
       await this.save();
     }
   }
 
+  /** A task finished well. Track unpublished changes and publish when its group is done. Returns true when a publish started. */
+  private async afterFinished(task: PromptTask, creds: RunCreds): Promise<boolean> {
+    const tasks = await this.readTasks();
+    let backlog = await this.readBacklog(tasks);
+    const dirty = task.origin === "publish" ? false : backlog.dirty || task.changedFiles.length > 0;
+    if (dirty !== backlog.dirty) {
+      backlog = { ...backlog, dirty };
+      await this.writeBacklog(backlog);
+    }
+    if (!shouldPublish(backlog, task, tasks)) return false;
+    const refused = await this.startPublish(creds, {});
+    if (refused) await this.pushOrchMessage("assistant", `The work is done but I could not publish it: ${refused}`);
+    return !refused;
+  }
+
+  /** Publish the draft as the orchestrator's own task. Returns why it could not start, or null. */
+  private async startPublish(
+    creds: RunCreds,
+    request: { message?: string; listing?: Record<string, unknown>; byUser?: boolean },
+  ): Promise<string | null> {
+    if (await this.state.storage.get("pendingTurn")) return "a task is running; the draft is published when the work is done";
+    if (!this.deployEnv()) return "the deploy environment is not available";
+    const session = await this.load();
+    const tasks = await this.readTasks();
+    const now = Date.now();
+    let call: ToolCall;
+    if (session.appId) {
+      call = {
+        id: crypto.randomUUID(),
+        name: "push_update",
+        input: { id: session.appId, message: publishMessage(tasks, request.message) },
+      };
+    } else {
+      const listing = await this.firstListing(creds, session, tasks, request.listing);
+      call = { id: crypto.randomUUID(), name: "deploy", input: { ...listing } };
+    }
+    if (request.byUser) await this.writeBacklog(resetFailures(await this.readBacklog(tasks), PUBLISH_ROOT));
+    const item = makeItem({ title: "Publish the draft", prompt: "Publish the draft" }, "publish", now, { fixOf: PUBLISH_ROOT });
+    await this.beginTurn(creds, { turnId: item.id, message: item.prompt, resume: false, item, chained: true, publish: call });
+    return null;
+  }
+
+  /** The store listing of a first publish: the planner's proposal from the project's tasks, cleaned, with the project's own words as fallback. */
+  private async firstListing(
+    creds: RunCreds,
+    session: SessionState,
+    tasks: PromptTask[],
+    given?: Record<string, unknown>,
+  ): Promise<Listing> {
+    let proposed = given ?? {};
+    if (!proposed.name) {
+      const summary = tasks
+        .filter((task) => task.status === "completed")
+        .slice(0, 12)
+        .map((task) => `- ${taskText(task.title ?? task.prompt, 300)}`)
+        .join("\n");
+      const system = `Choose the store listing for the app below by calling publish once, with id, name, category, icon, iconBg and description. Categories: ${this.config.categories}. Reply with no other text.\n\nThe app was built by these tasks:\n${summary || "- (none yet)"}`;
+      const models = [...new Set([await this.orchestratorModel(creds.aiConfig), creds.aiConfig.model])];
+      for (const model of models) {
+        const reply = await runOrchestratorModel(
+          { ...creds.aiConfig, model },
+          system,
+          [{ role: "user", content: "Choose the listing." }],
+          ORCHESTRATOR_TOOLS.filter((tool) => tool.name === "publish"),
+          this.env,
+        );
+        addUsage(session.tokenUsage, reply.usage);
+        if (!reply.error) {
+          proposed = reply.calls.find((call) => call.name === "publish")?.input ?? {};
+          break;
+        }
+      }
+      await this.save();
+    }
+    const first = tasks[0];
+    return listingFrom(proposed, {
+      name: session.appName ?? (first ? taskText(first.title ?? first.prompt, 60) : ""),
+      description: first?.prompt ?? "",
+      categories: this.config.categories.split(",").map((category) => category.trim().toLowerCase()),
+      connected: session.preset === "connected",
+    });
+  }
+
   private async handleFailure(report: FailureReport): Promise<void> {
     const tasks = await this.readTasks();
     const { backlog, decision } = planFailure(await this.readBacklog(tasks), report, tasks, Date.now());
     await this.writeBacklog(backlog);
-    if (decision.action === "ask") {
+    // A failed publish has no conversation to resume: after the fix limit it only reports.
+    if (decision.action === "ask" && report.task.origin !== "publish") {
       const root = tasks.find((task) => task.id === decision.rootId) ?? report.task;
       await this.storeTask({
         ...root,
@@ -1632,7 +1829,12 @@ export class AgentSession implements DurableObject {
       });
       await this.sendPush("Your task needs an answer");
     }
-    await this.pushOrchMessage("assistant", decision.message);
+    await this.pushOrchMessage(
+      "assistant",
+      decision.action === "ask" && report.task.origin === "publish"
+        ? "The publish still fails after the automatic fixes. Tell me when to try again, or press Publish draft."
+        : decision.message,
+    );
   }
 
   private async handleOrchestratorMessage(request: Request): Promise<Response> {
@@ -1660,6 +1862,7 @@ export class AgentSession implements DurableObject {
       tasks,
       backlog: before,
       firstBacklog: needsApproval(before, { appId: session.appId, taskCount: tasks.length }),
+      budget: budgetView(await this.readBudget(), await this.projectUse(), tasks),
     })}`;
     const chat = alternating((await this.readOrchMessages()).slice(-12)).map(
       (row) => ({ role: row.role, content: row.content }) as Message,
@@ -1702,10 +1905,14 @@ export class AgentSession implements DurableObject {
 
   /** What the model's calls ask of the session itself. Returns notes for the user when one could not be done. */
   private async runEffects(
-    effects: { answers: Array<{ taskId: string; text: string }>; cancelWaiting: string[] },
+    effects: { answers: Array<{ taskId: string; text: string }>; cancelWaiting: string[]; publish: PublishRequest | null },
     creds: RunCreds,
   ): Promise<string[]> {
     const notes: string[] = [];
+    if (effects.publish) {
+      const refused = await this.startPublish(creds, { message: effects.publish.message, listing: effects.publish.listing, byUser: true });
+      if (refused) notes.push(`I could not publish: ${refused}.`);
+    }
     for (const id of effects.cancelWaiting) {
       const task = await this.state.storage.get<PromptTask>(taskKey(id));
       if (task?.status !== "needs_input") continue;
@@ -1779,9 +1986,31 @@ export class AgentSession implements DurableObject {
     return reply(await this.orchestratorView());
   }
 
+  /** The console's Publish draft button and Remote AI publish_draft: the same path as the orchestrator's own publish. */
+  private async handlePublish(request: Request): Promise<Response> {
+    const body = await request.json<{ aiConfig?: AIConfig }>().catch(() => null);
+    const invalid = this.aiConfigError(body?.aiConfig);
+    if (invalid) return json({ error: invalid }, 400, request, this.config.domain);
+    const creds: RunCreds = { aiConfig: body?.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
+    const refused = await this.startPublish(creds, { byUser: true });
+    if (refused) return json({ error: `Could not publish: ${refused}.` }, 409, request, this.config.domain);
+    return json(await this.orchestratorView(), 200, request, this.config.domain);
+  }
+
   private async handleOrchestratorSettings(request: Request): Promise<Response> {
-    const body = await request.json<{ provider?: unknown; model?: unknown }>().catch(() => null);
+    const body = await request.json<{ provider?: unknown; model?: unknown; budget?: unknown; aiConfig?: AIConfig }>().catch(() => null);
     if (!body || typeof body !== "object") return json({ error: "invalid JSON body" }, 400, request, this.config.domain);
+    if (body.budget && typeof body.budget === "object") {
+      // Caps the request leaves out stay as they are.
+      const current = await this.readBudget();
+      await this.writeBudget({ ...current, settings: readBudgetSettings({ ...current.settings, ...body.budget }), reported: false });
+      // A raised cap lets a held backlog start again.
+      const creds = this.aiConfigError(body.aiConfig)
+        ? null
+        : { aiConfig: body.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
+      await this.scheduleNext(creds);
+      return json(await this.orchestratorView(), 200, request, this.config.domain);
+    }
     if (typeof body.provider === "string" && typeof body.model === "string" && body.model.trim() && body.model.length <= 100)
       await this.state.storage.put(ORCH_SETTINGS_KEY, { provider: body.provider.slice(0, 40), model: body.model.trim() });
     else await this.state.storage.delete(ORCH_SETTINGS_KEY);
@@ -2129,6 +2358,7 @@ export class AgentSession implements DurableObject {
     const taskIds = (await this.state.storage.get<string[]>(TASK_IDS_KEY)) ?? [];
     await this.state.storage.delete([
       BACKLOG_KEY,
+      BUDGET_KEY,
       ORCH_MESSAGES_KEY,
       OLDER_TURN_ID_KEY,
       TASK_IDS_KEY,

@@ -124,6 +124,21 @@ describe("builder remote AI tools (#1015)", () => {
     expect(s.control.publishDraft).toHaveBeenCalled();
   });
 
+  it("reports the budget and the publish path in the conversation (#1045)", () => {
+    const budget = {
+      settings: { taskSteps: 25, taskTokens: 1_500_000, projectSteps: 400, projectTokens: 10_000_000 },
+      project: { steps: 400, tokens: 12_000 },
+      task: { id: "t9", steps: 25, tokens: 900, stepCap: 25, tokenCap: 1_500_000 },
+      paused: true,
+    };
+    const r = setup({ backlog: { awaitingApproval: false, upcoming: [], recent: [], budget } }).call("get_conversation");
+    expect(r.backlog.budget).toEqual({ project: { steps: 400, tokens: 12_000 }, caps: budget.settings, paused: true, current_task: budget.task });
+    expect(setup().call("get_conversation").backlog.budget).toBeNull();
+    const tools = Object.fromEntries(builderTools(() => null).map((t) => [t.name, t]));
+    expect(tools.publish_draft!.description).toMatch(/orchestrator publishes/);
+    expect(tools.get_conversation!.description).toMatch(/budget/);
+  });
+
   it("shows a waiting task's question and lets the assistant answer it (#1043)", () => {
     const waiting = [{ id: "t1", prompt: "restyle it", question: "Which colour?", options: ["Blue", "Green"] }];
     const { control, call } = setup({ waitingTasks: waiting });

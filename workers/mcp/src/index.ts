@@ -563,7 +563,7 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
       {
         title: "Build with the VibeCode agent",
         description:
-          "Send a plain-English message to a VibeCode project's orchestrator. It plans the request as tasks in a backlog (a new app's first backlog waits for your approval: agent_backlog_edit approve) and the VibeCode agent runs them one at a time, in order, writing the code and deploying the app. It uses the AI key stored in your FreeAppStore key vault for the chosen provider. Runs in the background and returns a session_id to check with agent_backlog and agent_status. Continuing a session can change files of that session's existing app.",
+          "Send a plain-English message to a VibeCode project's orchestrator. It plans the request as tasks in a backlog (a new app's first backlog waits for your approval: agent_backlog_edit approve) and the VibeCode agent runs them one at a time, in order, writing the code into the draft; the orchestrator itself publishes the draft once the backlog is done (after the type check and compliance checks), within step and token budgets. It uses the AI key stored in your FreeAppStore key vault for the chosen provider. Runs in the background and returns a session_id to check with agent_backlog and agent_status. Continuing a session can change files of that session's existing app.",
         annotations: OVERWRITE,
         inputSchema: {
           prompt: z

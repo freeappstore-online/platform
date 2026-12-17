@@ -140,6 +140,16 @@ const FILE_TOOLS: ToolDef[] = [
   },
 ];
 
+/** Deploys belong to the orchestrator (#1045): the task agent is not offered these and is refused when it calls them. */
+export const PUBLISH_TOOLS = new Set(["deploy", "push_update"]);
+const PUBLISH_REFUSAL =
+  "Tasks do not deploy. Your changes are saved in the draft. The orchestrator publishes it when the work is done, after the type check and compliance checks pass. Finish the task and say what you changed.";
+
+/** The tools a task agent is given: everything except the orchestrator's publish tools. */
+export function taskToolDefinitions(config: StoreConfig): ToolDef[] {
+  return getToolDefinitions(config).filter((tool) => !PUBLISH_TOOLS.has(tool.name));
+}
+
 /** Handled by the session, not executed: the task pauses until the user answers. */
 export const ASK_USER = "ask_user";
 
@@ -356,6 +366,9 @@ export async function executeTool(
   const { name, input, id } = toolCall;
 
   switch (name) {
+    case "deploy":
+    case "push_update":
+      return { id, content: `Error: ${PUBLISH_REFUSAL}`, isError: true };
     case "install_capabilities": {
       const ids = input.capabilities;
       if (

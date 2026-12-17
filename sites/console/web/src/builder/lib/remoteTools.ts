@@ -1,4 +1,5 @@
 import type { RuntimeTool } from "@freeappstore/sdk";
+import type { BudgetView } from "../../../../../../packages/cli/src/lib/backlog";
 import type { ChatMessage, DeployState, Project } from "../hooks/useAgent";
 
 /** What the open builder page shows right now. */
@@ -16,6 +17,8 @@ export interface BuilderSnapshot {
     awaitingApproval: boolean;
     upcoming: Array<{ id: string; title: string; origin: string; attempt: number }>;
     recent: Array<{ role: string; content: string }>;
+    /** Step and token budget use; absent from an older agent worker. */
+    budget?: BudgetView | null;
   };
   /** Tasks paused on a question to the user (status needs_input). */
   waitingTasks: Array<{ id: string; prompt: string; question: string; options: string[] }>;
@@ -70,6 +73,14 @@ function conversation(s: BuilderSnapshot, limit: number) {
       awaiting_approval: s.backlog.awaitingApproval,
       upcoming: s.backlog.upcoming.map((t, i) => ({ position: i + 1, task_id: t.id, title: clip(t.title, 80), kind: t.origin === "fix" ? "fix" : "task", attempt: t.attempt })),
       orchestrator_recent: s.backlog.recent.map((m) => ({ role: m.role, content: clip(m.content, 400) })),
+      budget: s.backlog.budget
+        ? {
+            project: { steps: s.backlog.budget.project.steps, tokens: s.backlog.budget.project.tokens },
+            caps: s.backlog.budget.settings,
+            paused: s.backlog.budget.paused,
+            current_task: s.backlog.budget.task,
+          }
+        : null,
     },
     // Tasks waiting for the user's answer; reply with answer_task.
     needs_you: s.waitingTasks.map((t) => ({ task_id: t.id, task: clip(t.prompt, 200), question: clip(t.question, 600), options: t.options })),
@@ -109,7 +120,7 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
     },
     {
       name: "get_conversation",
-      description: "Read the open project as the page shows it: recent chat messages, whether a build is running, the backlog (upcoming tasks in run order, and whether a proposed plan awaits approval), tasks waiting for you, deploy state, preview URL and the AI provider/key status.",
+      description: "Read the open project as the page shows it: recent chat messages, whether a build is running, the backlog (upcoming tasks in run order, and whether a proposed plan awaits approval), step and token budget use (a task that hits its cap waits in needs_you; a reached project cap pauses the backlog), tasks waiting for you, deploy state, preview URL and the AI provider/key status.",
       inputSchema: {
         type: "object",
         properties: { limit: { type: "integer", minimum: 1, maximum: 30, description: "Most recent messages to return (default 10)." } },
@@ -259,7 +270,7 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
     },
     {
       name: "publish_draft",
-      description: "Press the page's Publish draft button for the open project: the agent deploys the current draft to the store. Available only when the page enables that button.",
+      description: "Press the page's Publish draft button for the open project: the orchestrator publishes the current draft to the store (tasks never deploy themselves). It runs the type check and compliance checks first, and a failed deploy becomes a fix task. Available only when the page enables that button.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       readOnly: false,
       destructive: false,
@@ -273,7 +284,7 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
         if (s.workspaceActive) return { error: "The draft preview is still building. Try again shortly." };
         if (!s.keyReady) return { error: `No usable AI key for ${s.provider}. The user must add one in Profile → AI Providers.` };
         c.publishDraft();
-        return { started: true, hint: "Follow the deploy with get_conversation." };
+        return { started: true, hint: "Follow the deploy with get_conversation: the publish is its own task, and a failure queues a fix task." };
       },
     },
   ];

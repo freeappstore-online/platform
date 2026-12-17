@@ -25,6 +25,8 @@ export interface PromptTask {
   attempt?: number;
   /** For a fix: the task whose failure it repairs. */
   fixOf?: string;
+  /** The draft is published once this task is done. */
+  milestone?: boolean;
   result?: string;
   reason?: string;
   /** What the agent asked; set while status is needs_input. */
@@ -37,6 +39,12 @@ export interface PromptTask {
   truncated?: boolean;
   checks?: Array<{ name: string; status: 'pass' | 'fail' }>;
   usage?: TaskUsage;
+  /** Model calls this task has made, across its resumes (#1045). */
+  steps?: number;
+  /** How many times the user granted more budget after a cap stop; each adds one full allowance. */
+  extended?: number;
+  /** needs_input because a budget cap stopped the task, not because the agent asked. */
+  budgetStop?: boolean;
 }
 
 export const MAX_PROMPT_TASKS = 50;
@@ -117,6 +125,7 @@ export function readPromptTask(value: unknown): PromptTask | null {
       ? { attempt: Math.floor(task.attempt) }
       : {}),
     ...(typeof task.fixOf === 'string' ? { fixOf: task.fixOf.slice(0, 40) } : {}),
+    ...(task.milestone === true ? { milestone: true } : {}),
     ...(typeof task.completedAt === 'number' && Number.isFinite(task.completedAt)
       ? { completedAt: task.completedAt }
       : {}),
@@ -158,6 +167,9 @@ export function readPromptTask(value: unknown): PromptTask | null {
       })
       .slice(0, 50),
     ...readTaskUsage(task.usage),
+    ...(count(task.steps) ? { steps: count(task.steps) } : {}),
+    ...(count(task.extended) ? { extended: count(task.extended) } : {}),
+    ...(task.budgetStop === true ? { budgetStop: true } : {}),
     ...(typeof task.deployment === 'string' &&
     ['provisioning', 'pushing', 'building', 'verifying', 'deploying', 'live', 'error'].includes(
       task.deployment,

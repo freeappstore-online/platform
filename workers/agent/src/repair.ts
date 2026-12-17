@@ -1,6 +1,8 @@
+import { BUDGET_LIMITS } from "../../../packages/cli/src/lib/backlog";
 import type { ToolCall, ToolResult } from "./providers/types";
 
-export const MAX_MODEL_STEPS = 25;
+/** The ceiling a task's step budget can be raised to; the budget stops a task well before it by default. */
+export const MAX_MODEL_STEPS = BUDGET_LIMITS.taskSteps.max;
 export const MAX_INFRA_FOLLOWUPS = 10;
 export const MAX_FAILED_DEPLOYMENTS = 3;
 export interface RepairProgress {

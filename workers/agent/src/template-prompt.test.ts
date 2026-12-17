@@ -41,7 +41,7 @@ describe("effective builder prompt contract (#377)", () => {
       "without overwriting edited generated files",
       "write_file locks",
       "NO payments and NO ads",
-      "CANNOT modify, deploy to, or push code to apps created by other users",
+      "CANNOT modify or push code to apps created by other users",
     ])
       expect(prompt).toContain(text);
   });
