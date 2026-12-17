@@ -235,6 +235,28 @@ describe("a repo that moved under the session (#1048)", () => {
     expect(pendingOf(store)).toBeUndefined();
   });
 
+  it("giving up a held task drops its hold, so nothing of it is left behind", async () => {
+    const repo = new FakeRepo(REPO_AT_IMPORT);
+    mockGitHub(repo);
+    const { state, store, env } = await openApp(repo);
+    store.set(`file:${TEXTS}`, "export const texts = ['my edit'];");
+    const session = new AgentSession(state, env);
+    repo.commit({ [TEXTS]: "export const texts = ['624 sourced texts'];" });
+    await orch(session, "/add", { prompt: "Add a footer", title: "Footer", aiConfig: cfg });
+    const [held] = tasksOf(store);
+    expect(store.has(`repoHold:${held.id}`)).toBe(true);
+
+    plannerMock.mockResolvedValue({
+      text: "",
+      calls: [{ id: "c", name: "cancel_task", input: { task_id: held.id } }],
+      usage: { input: 0, output: 0 },
+    });
+    await orch(session, "/message", { message: "forget the footer", aiConfig: cfg });
+
+    expect(taskOf(store, held.id).status).toBe("interrupted");
+    expect(store.has(`repoHold:${held.id}`)).toBe(false);
+  });
+
   it("'keep the repo's version' takes the repo's file and then runs the task", async () => {
     const repo = new FakeRepo(REPO_AT_IMPORT);
     mockGitHub(repo);
@@ -366,6 +388,23 @@ describe("publishing never pushes a stale baseline (#1048)", () => {
     expect(taskOf(store, held.id).status).toBe("completed");
   });
 
+  it("answers a held publish through the orchestrator too: that is where the console sends every publish answer", async () => {
+    const repo = new FakeRepo(REPO_AT_IMPORT);
+    mockGitHub(repo);
+    const { store, session } = await draftWithEdit(repo);
+    repo.commit({ "web/src/App.tsx": "export default () => 'owner';" });
+    await orch(session, "/publish", { aiConfig: cfg });
+    const held = tasksOf(store).at(-1);
+    infraMock.mockResolvedValue("Pushed update. LIVE.");
+
+    const res = await orch(session, "/answer", { taskId: held.id, answer: held.options[0], aiConfig: cfg });
+    expect(res.status).toBe(200);
+    expect(pendingOf(store)?.publish).toBe(true);
+    await drain(session, store);
+    expect(taskOf(store, held.id).status).toBe("completed");
+    expect(store.has(`repoHold:${held.id}`)).toBe(false);
+  });
+
   it("records the commit a push landed, and a refused push (repo moved mid-publish) is retried against the new head, not fixed by the model", async () => {
     const repo = new FakeRepo(REPO_AT_IMPORT);
     mockGitHub(repo);
@@ -391,6 +430,25 @@ describe("publishing never pushes a stale baseline (#1048)", () => {
     expect(second.repoHead).toBe("c1");
     expect(second.files.get("web/public/narration.json")).toBe('{"voices":2}');
     expect(savedSession(store).repoHead).toBe("pushed-sha");
+  });
+});
+
+describe("a first publish that waits for its listing", () => {
+  it("does not take over a task that started while the listing was being chosen", async () => {
+    const { state, store } = fakeState();
+    const session = new AgentSession(state, fakeEnv());
+    const running = { turnId: "running-task", phase: "main", heartbeat: Date.now() };
+    plannerMock.mockImplementation(async () => {
+      // The user sends a prompt while the planner picks the listing.
+      store.set("pendingTurn", running);
+      return { text: "", calls: [], usage: { input: 0, output: 0 } };
+    });
+
+    const res = await orch(session, "/publish", { aiConfig: cfg });
+
+    expect(res.status).toBe(409);
+    expect(store.get("pendingTurn")).toEqual(running);
+    expect(tasksOf(store)).toEqual([]);
   });
 });
 

@@ -47,6 +47,7 @@ import { getConfig } from "./config";
 import { corsHeaders, json } from "./cors";
 import type { DeployEnv, DeployStatus } from "./deploy";
 import { sessionDiagnostics } from "./diagnostics";
+import { ACTION_LIMIT_NOTICE, continuationPrompt, MAX_INFRA_FOLLOWUPS, MAX_MODEL_STEPS } from "./followup";
 import type { Env } from "./index";
 import { editAccess, executeInfraTool, readAppOwner } from "./infra-exec";
 import {
@@ -94,16 +95,6 @@ import {
 } from "./prompt-tasks";
 import { AI_SOURCES, type AIConfig, type AiSource, type Message, type TokenUsage, type ToolCall, type ToolResult } from "./providers/types";
 import { type PushSubscription, sendWebPush } from "./push";
-import {
-  actionLimitNotice,
-  continuationPrompt,
-  MAX_FAILED_DEPLOYMENTS,
-  MAX_INFRA_FOLLOWUPS,
-  MAX_MODEL_STEPS,
-  REPAIR_ATTEMPT_LIMIT,
-  REPAIR_UNRESOLVED,
-  trackRepair,
-} from "./repair";
 import { fetchRepoFiles } from "./repo-import";
 import { type ConflictPolicy, fetchRepoHead, REPO_MOVED_PREFIX, type RepoSyncResult, syncFromRepo } from "./repo-sync";
 import { SEARCH_PROGRESS_ERROR, type SearchProgress, searchProgress, searchProgressPrompt } from "./search-progress";
@@ -311,10 +302,6 @@ export interface PendingTurn {
   followups?: number;
   /** Turn-wide model budget survives diagnostic infra phase transitions. */
   totalSteps?: number;
-  deploymentRequested?: boolean;
-  repairPending?: boolean;
-  failedDeployments?: number;
-  repairNudged?: boolean;
   /** True once the main phase's messages are committed. */
   turnSaved: boolean;
   /** Date.now() at the last completed step. */
@@ -1410,7 +1397,6 @@ export class AgentSession implements DurableObject {
     return stepDelayMs(pending.aiConfig);
   }
 
-  /** A final reply can still leave the original deployment repair unresolved. */
   private async finishFinalStep(
     session: SessionState,
     pending: PendingTurn,
@@ -1418,17 +1404,6 @@ export class AgentSession implements DurableObject {
     empty: boolean,
   ): Promise<number | "done"> {
     const emit = this.emitter(pending);
-    if (pending.repairPending) {
-      if (!pending.repairNudged) {
-        pending.repairNudged = true;
-        appendStallNudge(prepared.messages, pending.newMessages, continuationPrompt(pending, false, true, session.deployStatus?.phase));
-        this.commitPhaseMessages(session, pending);
-        pending.loopIndex++;
-        return stepDelayMs(pending.aiConfig);
-      }
-      this.commitPhaseMessages(session, pending);
-      return this.stopIncompleteTurn(session, pending, REPAIR_UNRESOLVED);
-    }
     const unfinished = unfinishedTask(pending.newMessages, pending.anyToolCalls);
     const stall = readOnlyStallAction(pending.newMessages, pending.anyToolCalls, session.appId, pending.nudged ?? false);
     if (stall === "nudge") {
@@ -1505,7 +1480,6 @@ export class AgentSession implements DurableObject {
       const files = new Map(Object.entries(session.files));
       const baselineFiles = new Map(Object.entries(session.baselineFiles));
       let toolResult: string;
-      let reportedPhase: string | undefined;
       try {
         toolResult = await executeInfraTool(tc, {
           appId: session.appId,
@@ -1525,7 +1499,6 @@ export class AgentSession implements DurableObject {
           typeErrors: () => this.currentTypeErrors(session),
           onDeployStatus: async (status) => {
             if (this.abandonedTurns.has(pending.turnId)) return;
-            reportedPhase = status.phase;
             if (status.phase === "error") pending.deployError = status.error;
             else if (status.phase === "live") pending.deployError = undefined;
             session.deployStatus = status;
@@ -1560,7 +1533,6 @@ export class AgentSession implements DurableObject {
       if (sourceChanged) delete session.previewDiagnostics;
       session.baselineFiles = Object.fromEntries(baselineFiles);
       const result = { id: tc.id, content: boundedToolOutput(toolResult), isError: failedToolResult(tc.name, { content: toolResult }) };
-      trackRepair(pending, tc, result, reportedPhase);
       await emit({ type: "tool_result", data: JSON.stringify(toolResultEvent(tc, result)) });
       pending.infraResults.push(result);
       if (pending.infraResults.length < pending.infraQueue.length) return 0;
@@ -1572,16 +1544,14 @@ export class AgentSession implements DurableObject {
     capMessages(session);
     const hasError = pending.infraResults.some((r) => r.isError === true);
     const followups = pending.followups ?? 0;
-    if ((pending.failedDeployments ?? 0) >= MAX_FAILED_DEPLOYMENTS) return this.stopIncompleteTurn(session, pending, REPAIR_ATTEMPT_LIMIT);
     if (followups >= MAX_INFRA_FOLLOWUPS || (pending.totalSteps ?? 0) >= MAX_MODEL_STEPS)
-      return this.stopIncompleteTurn(session, pending, actionLimitNotice(pending.repairPending));
+      return this.stopIncompleteTurn(session, pending, ACTION_LIMIT_NOTICE);
     await this.save();
     await this.syncToD1();
 
     // Reads advance the original task, not a synthetic "summarise" task.
     pending.followups = followups + 1;
-    const diagnosticOnly = pending.infraQueue.every((call) => call.name !== "deploy" && call.name !== "push_update");
-    const followUpPrompt = continuationPrompt(pending, hasError, diagnosticOnly, session.deployStatus?.phase);
+    const followUpPrompt = continuationPrompt(pending.message, hasError);
     pending.phase = "followup";
     pending.loopIndex = 0;
     pending.retries = 0;
@@ -1858,7 +1828,6 @@ export class AgentSession implements DurableObject {
     if (session.appId) {
       const blocked = await this.repoGatePublish(creds, session, request);
       if (blocked) return blocked;
-      if (await this.state.storage.get("pendingTurn")) return "a task started meanwhile; the draft is published when the work is done";
     }
     const tasks = await this.readTasks();
     const now = Date.now();
@@ -1873,6 +1842,8 @@ export class AgentSession implements DurableObject {
       const listing = await this.firstListing(creds, session, tasks, request.listing);
       call = { id: crypto.randomUUID(), name: "deploy", input: { ...listing } };
     }
+    // The repo gate and the listing's model call let other requests in: a task may have started meanwhile.
+    if (await this.state.storage.get("pendingTurn")) return "a task started meanwhile; the draft is published when the work is done";
     if (request.byUser) {
       await this.writeBacklog(resetFailures(await this.readBacklog(tasks), PUBLISH_ROOT));
       // A publish that waits for an answer is replaced by this one.
@@ -2022,6 +1993,7 @@ export class AgentSession implements DurableObject {
   private async closeWaiting(task: PromptTask, reason: string): Promise<void> {
     const { question: _q, options: _o, ...rest } = task;
     await this.storeTask({ ...rest, status: "interrupted", reason, completedAt: Date.now() });
+    await this.state.storage.delete(repoHoldKey(task.id));
   }
 
   /** The user's answer to a publish that kept failing: Stop leaves it, anything else publishes once more with the count at zero. */
@@ -2033,6 +2005,13 @@ export class AgentSession implements DurableObject {
       return null;
     }
     return this.startPublish(creds, { byUser: true });
+  }
+
+  /** Resume a waiting task with the user's answer, its failures counting from zero. Returns why it could not start, or null. */
+  private async resumeWaiting(creds: RunCreds, task: PromptTask, answer: string): Promise<string | null> {
+    await this.writeBacklog(resetFailures(await this.readBacklog(), task.fixOf ?? task.id));
+    const started = await this.beginTurn(creds, { turnId: task.id, message: answer, resume: true });
+    return "held" in started ? started.held : null;
   }
 
   /** The store listing of a first publish: the planner's proposal from the project's tasks, cleaned, with the project's own words as fallback. */
@@ -2178,9 +2157,7 @@ export class AgentSession implements DurableObject {
     }
     for (const id of effects.cancelWaiting) {
       const task = await this.state.storage.get<PromptTask>(taskKey(id));
-      if (task?.status !== "needs_input") continue;
-      const { question: _q, options: _o, ...rest } = task;
-      await this.storeTask({ ...rest, status: "interrupted", reason: "Given up by the user.", completedAt: Date.now() });
+      if (task?.status === "needs_input") await this.closeWaiting(task, "Given up by the user.");
     }
     const answer = effects.answers[0];
     if (answer) {
@@ -2192,9 +2169,8 @@ export class AgentSession implements DurableObject {
           const refused = await this.answerPublish(creds, waiting, answer.text);
           if (refused) notes.push(`I could not publish: ${refused}.`);
         } else if (waiting?.status === "needs_input") {
-          await this.writeBacklog(resetFailures(await this.readBacklog(), waiting.fixOf ?? waiting.id));
-          const started = await this.beginTurn(creds, { turnId: answer.taskId, message: answer.text, resume: true });
-          if ("held" in started) notes.push(started.held);
+          const held = await this.resumeWaiting(creds, waiting, answer.text);
+          if (held) notes.push(held);
         }
       }
     }
@@ -2300,10 +2276,15 @@ export class AgentSession implements DurableObject {
     const invalid = this.aiConfigError(body?.aiConfig);
     if (invalid) return json({ error: invalid }, 400, request, this.config.domain);
     const task = typeof body?.taskId === "string" ? await this.state.storage.get<PromptTask>(taskKey(body.taskId)) : undefined;
-    if (!task || !(await this.asksAboutPublish(task)))
+    // The console sends every answer to a waiting publish here: one that kept failing, and one held on a repo conflict.
+    if (task?.status !== "needs_input" || task.origin !== "publish")
       return json({ error: "That publish is not waiting for an answer." }, 400, request, this.config.domain);
     const creds: RunCreds = { aiConfig: body?.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
-    const refused = await this.answerPublish(creds, task, typeof body?.answer === "string" ? body.answer : "");
+    const answer = typeof body?.answer === "string" ? body.answer : "";
+    const failed = await this.asksAboutPublish(task);
+    if (!failed && (await this.state.storage.get("pendingTurn")))
+      return json({ error: "A task is running; answer when it has finished." }, 409, request, this.config.domain);
+    const refused = failed ? await this.answerPublish(creds, task, answer) : await this.resumeWaiting(creds, task, answer);
     if (refused) return json({ error: `Could not publish: ${refused}.` }, 409, request, this.config.domain);
     return json(await this.orchestratorView(), 200, request, this.config.domain);
   }
@@ -2669,8 +2650,13 @@ export class AgentSession implements DurableObject {
   private async handleReset(request: Request): Promise<Response> {
     const running = await this.state.storage.get<PendingTurn>("pendingTurn");
     if (running) this.abandonedTurns.add(running.turnId);
-    const latestTurnId = await this.state.storage.get<string>(LATEST_TURN_ID_KEY);
     const taskIds = (await this.state.storage.get<string[]>(TASK_IDS_KEY)) ?? [];
+    // Every turn's event log (the latest and the one before it) and every repo hold goes with the project.
+    const perTurn = [
+      ...(await this.state.storage.list({ prefix: turnEventsKey("") })).keys(),
+      ...(await this.state.storage.list({ prefix: repoHoldKey("") })).keys(),
+    ];
+    this.eventBuffer = null;
     await this.state.storage.delete([
       BACKLOG_KEY,
       BUDGET_KEY,
@@ -2681,7 +2667,7 @@ export class AgentSession implements DurableObject {
       "pendingTurn",
       "turnEvents",
       LATEST_TURN_ID_KEY,
-      ...(latestTurnId ? [turnEventsKey(latestTurnId)] : []),
+      ...perTurn,
     ]);
     await this.state.storage.deleteAlarm();
     this.session = this.freshSession({
