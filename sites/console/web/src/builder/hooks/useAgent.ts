@@ -62,6 +62,8 @@ export function useAgent() {
   const [deployState, setDeployState] = useState<DeployState | null>(null);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
   const isStreamingRef = useRef(isStreaming);
   isStreamingRef.current = isStreaming;
   // Set just before loadHistory's setMessages so the D1-sync effect skips that
@@ -301,6 +303,14 @@ export function useAgent() {
     } catch { /* push subscription failed — continue without */ }
   }, [sessionId]);
 
+  /** Show the orchestrator's view. Tasks come from the history, so when the view's waiting tasks differ from the ones shown
+   *  as waiting (given up, answered elsewhere, a publish held on a repo conflict), the tasks are stale: load them again. */
+  const showView = useCallback((view: OrchestratorView) => {
+    setOrchestrator(view);
+    const shown = tasksRef.current.filter((task) => task.status === "needs_input").map((task) => task.id).sort().join();
+    if (shown !== [...view.waiting].sort().join() && !isStreamingRef.current) void loadHistoryRef.current();
+  }, []);
+
   /** Read the orchestrator's state: its chat, the upcoming tasks and whether a task runs. */
   const fetchOrchestrator = useCallback(async (): Promise<OrchestratorView | null> => {
     if (!sessionId) return null;
@@ -309,9 +319,9 @@ export function useAgent() {
     if (!res.ok) return null;
     const view = readOrchestratorView(await res.json());
     if (!view || sessionIdRef.current !== sessionId || accountIdRef.current !== accountId) return null;
-    setOrchestrator(view);
+    showView(view);
     return view;
-  }, [sessionId]);
+  }, [sessionId, showView]);
 
   /**
    * Follow the server's work: `answer` answers a waiting task (its turn streams back); with no
@@ -568,10 +578,10 @@ export function useAgent() {
     }
     const view = readOrchestratorView(await res.json());
     if (!view || sessionIdRef.current !== sessionId || accountIdRef.current !== accountId) return null;
-    setOrchestrator(view);
+    showView(view);
     if (view.active) followRef.current();
     return view;
-  }, [sessionId]);
+  }, [sessionId, showView]);
 
   const withErrorNote = useCallback(async (action: () => Promise<unknown>) => {
     try { await action(); } catch (err) {

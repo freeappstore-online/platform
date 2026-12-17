@@ -15,11 +15,11 @@ import { RemoteAiButton } from "../components/RemoteAiButton";
 import { useRemoteAi } from "../hooks/useRemoteAi";
 import type { StudioSettings } from "../components/studio/types";
 import { useAuth } from "../hooks/useAuth";
-import { useAgent, type AIConfig } from "../hooks/useAgent";
+import { useAgent } from "../hooks/useAgent";
 import { useSpeech } from "../hooks/useSpeech";
 import { registerConsoleReloadGuard } from "../../console-update";
 import { saveBuilderDraft, useBuilderDraftInput } from "../../useBuilderDraftInput";
-import { PROVIDERS, MODEL_OPTIONS, fetchVaultStatus, getKey, getDefaultProvider, toVaultProvider, fromVaultProvider, type VaultKeyStatus } from "../lib/ai-keys";
+import { PROVIDERS, MODEL_OPTIONS, aiConfigFor, fetchVaultStatus, getKey, getDefaultProvider, toVaultProvider, fromVaultProvider, type VaultKeyStatus } from "../lib/ai-keys";
 
 
 export function Create() {
@@ -136,7 +136,7 @@ export function Create() {
     keyReady, keyStatus,
     voice: speech,
   };
-  const aiConfig = () => ({ provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig);
+  const aiConfig = () => aiConfigFor({ provider, model, temperature });
   // Send any local key we still have (legacy fallback). If empty, the agent
   // worker resolves the key from the platform vault server-side using the
   // user's auth token — so keys never need to be retyped after Profile setup.
@@ -496,12 +496,12 @@ export function Create() {
                 {appId && <button type="button" onClick={() => navigate(`/app/${appId}/keys`)} className="shrink-0 cursor-pointer border-0 bg-transparent font-semibold text-muted">APIs</button>}</p>}
               {deploy && <DeployDetails status={deploy} deployState={agent.deployState} appId={appId}
                 onRetry={(msg, cfg) => agent.addTask(msg, cfg, "Retry the deploy")}
-                retryConfig={{ provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig}
+                retryConfig={aiConfig()}
                 onSwitchToChat={() => setMobileTab("chat")} />}
             </>}
             onRepair={() => {
               setMobileTab("chat");
-              void agent.addTask("Fix the current browser preview errors and update the draft. Keep it as a draft; do not deploy.", { provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig, "Fix the preview errors");
+              void agent.addTask("Fix the current browser preview errors and update the draft. Keep it as a draft; do not deploy.", aiConfig(), "Fix the preview errors");
             }}
           />
         </div>

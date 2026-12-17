@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { Agent, AIConfig } from "../../hooks/useAgent";
+import type { Agent } from "../../hooks/useAgent";
 import type { StudioSettings } from "./types";
 import { SettingsPanel } from "./SettingsPanel";
 import { CopyLogButton } from "./CopyLogButton";
-import { getKey, MODEL_OPTIONS } from "../../lib/ai-keys";
+import { aiConfigFor, MODEL_OPTIONS } from "../../lib/ai-keys";
 import {
   BUDGET_LIMITS,
   type BudgetSettings,
@@ -66,7 +66,7 @@ export function ConversationMenu({ agent, settings, onAllProjects }: {
 /** Hold the backlog: the running task finishes, nothing starts or publishes until Resume (#1049). */
 function PauseBacklog({ agent, settings }: { agent: Agent; settings: StudioSettings }) {
   const paused = agent.orchestrator.paused;
-  const aiConfig = () => ({ provider: settings.provider, model: settings.model, apiKey: getKey(settings.provider), temperature: settings.temperature, maxTokens: 16384 }) as AIConfig;
+  const aiConfig = () => aiConfigFor(settings);
   return (
     <button
       type="button"
@@ -113,7 +113,7 @@ const BUDGET_FIELDS: Array<{ key: keyof BudgetSettings; label: string; scope: "t
 function Budget({ agent, settings }: { agent: Agent; settings: StudioSettings }) {
   const budget = agent.orchestrator.budget;
   if (!budget) return null;
-  const aiConfig = () => ({ provider: settings.provider, model: settings.model, apiKey: getKey(settings.provider), temperature: settings.temperature, maxTokens: 16384 }) as AIConfig;
+  const aiConfig = () => aiConfigFor(settings);
   const used = (scope: "task" | "project", unit: "steps" | "tokens") => (scope === "project" ? budget.project[unit] : budget.task?.[unit] ?? 0);
   const cap = (field: (typeof BUDGET_FIELDS)[number]) =>
     field.scope === "task" && budget.task ? (field.unit === "steps" ? budget.task.stepCap : budget.task.tokenCap) : budget.settings[field.key];

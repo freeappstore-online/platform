@@ -253,6 +253,23 @@ it('follows a task the server is already running when the project opens', async 
   expect(lives).toBe(1)
   expect(agent.messages.some((message) => message.content === 'Working on it.')).toBe(true)
 })
+it('reloads the tasks when the orchestrator says a waiting task is no longer waiting', async () => {
+  const waiting = { ...promptTask, status: 'needs_input', question: 'Which one?', options: ['A', 'B'] }
+  let loads = 0
+  await mount((url) => {
+    if (url.endsWith('/session/A/history')) {
+      loads++
+      // The second load is after the orchestrator gave the task up.
+      return json({ messages: [{ role: 'user', content: 'Fix wrapping', turnId: taskId }], tasks: [loads === 1 ? waiting : { ...waiting, status: 'interrupted', reason: 'Given up by the user.' }], orchestrator: view({ waiting: loads === 1 ? [taskId] : [] }) })
+    }
+    if (url.endsWith('/orchestrator/pause')) return json(view({ waiting: [] }))
+    return json(view())
+  })
+  expect(agent.tasks[0]).toMatchObject({ status: 'needs_input' })
+  await act(async () => agent.pauseBacklog())
+  await settle()
+  expect(agent.tasks[0]).toMatchObject({ status: 'interrupted' })
+})
 it('clears task history and rejects late responses when the signed-in account changes', async () => {
   const old = deferred()
   let loads = 0

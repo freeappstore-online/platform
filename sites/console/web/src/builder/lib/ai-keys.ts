@@ -4,6 +4,7 @@
  */
 
 import { authHeaders, getSession, API_URL } from "./api";
+import type { AIConfig } from "../hooks/useAgent";
 
 export interface ProviderConfig {
   type: string;
@@ -205,6 +206,11 @@ export function saveKey(provider: string, key: string) {
 
 export function getKey(provider: string): string {
   return getSavedKeys()[provider] || "";
+}
+
+/** What a request to the agent sends for the chosen model: any local key we still have (else the worker resolves it from the vault). */
+export function aiConfigFor({ provider, model, temperature }: { provider: string; model: string; temperature: number }): AIConfig {
+  return { provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 };
 }
 
 export function deleteAllLocalKeys() {
