@@ -190,28 +190,21 @@ exported providers instead of patching Shell's DOM. See
 
 ### Phones: top bar, bottom tabs, content first
 
-Apps are mobile-first PWAs. On a phone:
+Apps are mobile-first PWAs. The following are SDK Shell patterns, not a
+required composition. A custom frame is valid if it meets the
+[small-phone checklist](ui-rules.md#small-phone-ui-checklist).
 
-- **One top bar.** The Shell topbar is the only bar at the top. Screen actions
-  (new, import, edit, export, back) go into it through `headerActions`, as icon
-  buttons with an `aria-label` and a 44px target. No second toolbar, tab row or
-  logo strip under it, no app name or logo repeated in the page, no per-screen
-  action bar above the content. The bar keeps a fixed height at every text size.
-- **Tabs at the bottom, opt in.** For three to five primary screens set
-  `navPlacement="bottom"` on `Shell`: below 1024px wide the same `nav` renders as a
-  fixed bottom tab bar (icon over a label; the label may grow with the text size up
-  to a cap), the top bar keeps the title area and actions, and the status bar is not
-  rendered because the tab bar owns the bottom safe area. `PageHeader` titles are
-  hidden visually above it, since the bar already shows the screen. On a touch phone in
-  landscape it stays at the bottom, icon only. From 1024px wide, and by default,
-  tabs stay in the top bar. With the default (`navPlacement="top"`) on a phone,
-  tabs and actions win over the app name when space is short.
-- **Detail screens** put back, the title and that screen's actions in the topbar. A
-  component deeper in the tree can render its actions into a header slot with
-  `createPortal`. A media-player-style bottom transport on a playing screen is fine.
-- **Content first.** No big marketing-style screen heading ("Your songbook", "Find
-  your next song", hero intros). Content starts right under the top bar. Keep the
-  `<h1>` for screen readers and focus, visually hidden.
+- **Shell top bar.** The Shell provides a single fixed-height top bar.
+  `headerActions` is a convenient slot for actions such as back, new, and edit.
+  For icon buttons, keep accessible names and 44px touch targets.
+- **Optional bottom tabs.** With `navPlacement="bottom"`, below 1024px the SDK
+  moves navigation to a bottom tab bar that owns the safe area; the SDK status
+  bar is then hidden. In touch landscape it uses compact icons. At 1024px and
+  above, or when using the default placement, navigation stays in the top bar.
+- **Custom layout.** An app can use top or bottom navigation, a useful action row,
+  or both bars with distinct roles. Keep screen-wide controls reachable at both
+  ends of long content. Avoid duplicate navigation and decorative rows that
+  crowd out the task; a short title, help, or a media transport can be useful.
 
 ```tsx
 <Shell

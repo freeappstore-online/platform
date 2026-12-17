@@ -37,11 +37,16 @@ Exercise one representative flow with synthetic data:
    both the URL and the correct app screen. Also test direct Profile entry.
 8. Check the [UI rules](ui-rules.md) and run `fas screencheck`. At 320px and enlarged text, inspect actual controls, not only scrollWidth. Cropped
    inputs, overlapping actions and focus loss can all occur without horizontal overflow.
-9. At 390px wide, check every screen, including detail screens, against the
-   [phone navigation rule](ui.md#phones-top-bar-bottom-tabs-content-first): exactly one bar at the
-   top (plus the bottom tab bar if the app opts in, with no status bar under it); no logo or title strip, tab row or action row under it; the first content is
-   visible without scrolling past a big decorative heading. `fas screencheck` warns
-   about the first screen only.
+9. At a small phone width, check every primary and detail screen against the
+   [small-phone checklist](ui-rules.md#small-phone-ui-checklist). Content or the
+   next useful action should be visible without passing a decorative heading.
+   For long content, operate a screen-wide action at both ends without scrolling
+   back to find it. Check normal and enlarged text, and verify installed behavior
+   using the [Home Screen recipe](ui-rules.md#installed-phone-pwa-stable-app-bars).
+   A custom layout is valid if it meets those outcomes. Some current
+   `fas screencheck` geometry findings apply Shell assumptions to custom
+   headers or action rows; review the actual task before requesting a redesign
+   ([#1041](https://github.com/freeappstore-online/platform/issues/1041)).
 
 If browser execution is unavailable, say which flows were not exercised. Do not label
 the app “tested” on the strength of a build alone.
