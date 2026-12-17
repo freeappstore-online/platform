@@ -5,7 +5,7 @@ import { useAppStatuses, type DevStatus } from "../hooks/useAppStatuses";
 import { RemoteAiButton } from "./RemoteAiButton";
 import { DeleteProject, isPublished } from "./DeleteProject";
 
-/** A draft not opened for this long is offered for cleanup (#1055). */
+/** A draft not changed for this long is offered for cleanup (#1055). */
 export const STALE_DRAFT_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function MyAppsConsole({ projects, loading, error, onRetry, currentId, onSelect, onNewChat, onDelete }: {
@@ -157,7 +157,7 @@ export function MyAppsConsole({ projects, loading, error, onRetry, currentId, on
   );
 }
 
-/** Clear drafts nobody opened for 30 days: preview the list, confirm in the page, then delete one by one (a refused one stays). */
+/** Clear drafts nobody changed for 30 days: preview the list, confirm in the page, then delete one by one (a refused one stays). */
 function StaleDrafts({ drafts, onDelete }: { drafts: Project[]; onDelete: (id: string) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -182,7 +182,7 @@ function StaleDrafts({ drafts, onDelete }: { drafts: Project[]; onDelete: (id: s
       {result && <p role="status" className="m-0 mt-1 text-muted">{result}</p>}
       {open && (
         <div role="alertdialog" aria-label="Delete old drafts" className="text-left p-3 border rounded-control border-line bg-panel">
-          <p className="m-0 mb-2 text-ink">These drafts were not opened for 30 days. Delete them and their chats? This cannot be undone.</p>
+          <p className="m-0 mb-2 text-ink">These drafts have not changed for 30 days. Delete them and their chats? This cannot be undone.</p>
           <ul className="m-0 mb-2 pl-4 text-muted">
             {drafts.map((p) => <li key={p.id}>{p.name}</li>)}
           </ul>
