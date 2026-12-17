@@ -1488,7 +1488,8 @@ generationRoutes.get('/generation/models', (c) => {
  * app, under the claim's own rules. A console session or a native device
  * (`ndev_`) sees every app; `?appId=` narrows to one app and then takes the
  * claim's auth exactly (that app's session too). Models are not matched here:
- * each set names its model, and the device decides what it can run.
+ * each set names its model, and the device decides what it can run. Sets within
+ * each app follow eligible job priority so older set-by-set runners honor it (#1052).
  */
 generationRoutes.get('/generation/open', async (c) => {
   c.header('Cache-Control', 'private, no-store');
@@ -1512,7 +1513,7 @@ generationRoutes.get('/generation/open', async (c) => {
      FROM generation_sets s JOIN apps a ON a.id = s.app_id AND ${FAS_APP_ROWS}
      JOIN generation_jobs j ON j.set_id = s.id
      WHERE (?3 IS NULL OR s.app_id = ?3) AND ${generationClaimable('?1', '?2')}
-     GROUP BY s.id ORDER BY s.app_id, s.created_at, s.id`,
+     GROUP BY s.id ORDER BY s.app_id, MAX(j.priority) DESC, s.created_at, s.id`,
   )
     .bind(who.id, Date.now(), appId ?? null)
     .all<SetRow & { oneliner: string | null; open: number }>();

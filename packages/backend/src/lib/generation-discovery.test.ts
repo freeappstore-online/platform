@@ -102,4 +102,69 @@ describe.skipIf(!hasSqlite)('generation app visibility', () => {
     expect(result.apps[0]?.counts).toEqual({ total: 1, accepted: 1, unfinished: 0, eligible: 0 });
     expect(result.apps[0]?.sets[0]?.open).toBe(0);
   });
+
+  it.each(['', '&include=all'])(
+    'offers higher-priority language sets first without changing eligibility (%s)',
+    async (include) => {
+      const { db, d1 } = setup();
+      for (const [id, language, createdAt, attestation] of [
+        ['english', 'en', 1, 0],
+        ['zero', 'en', 2, 0],
+        ['mandarin', 'zh', 3, 0],
+        ['attested', 'zh', 4, 1],
+      ] as const) {
+        db.prepare(`INSERT INTO generation_sets
+        (id,app_id,kind,model,model_version,params,formats,max_bytes,replicas,created_by,created_at,language,require_attestation)
+        VALUES (?,'books','tts','kokoro','v1.0','{}','["audio/mp4"]',1000,1,'u',?,?,?)`).run(
+          id,
+          createdAt,
+          language,
+          attestation,
+        );
+      }
+      for (const [id, set, priority, status] of [
+        ['english-open', 'english', 900, 'open'],
+        // Completed high-priority work must not promote this set above Mandarin.
+        ['english-done', 'english', 10000, 'accepted'],
+        ['zero-open', 'zero', 0, 'open'],
+        ['mandarin-open', 'mandarin', 1000, 'open'],
+        ['attested-open', 'attested', 10000, 'open'],
+      ] as const) {
+        db.prepare(`INSERT INTO generation_jobs
+        (id,set_id,app_id,key,input,status,priority,created_at)
+        VALUES (?,?,'books',?,'{"text":"Hello."}',?,?,0)`).run(id, set, id, status, priority);
+      }
+      const key = 'a'.repeat(64);
+      const response = await app.request(
+        `/v1/generation/open?appId=books${include}`,
+        {
+          headers: { Authorization: `Bearer ${await signSession('u', key, { aud: 'console' })}` },
+        },
+        { DB: d1, SESSION_SIGNING_KEY: key },
+      );
+      expect(response.status).toBe(200);
+      const result = (await response.json()) as {
+        apps: {
+          appId: string;
+          counts?: { total: number; accepted: number; eligible: number };
+          sets: { setId: string; open: number }[];
+        }[];
+      };
+      expect(result.apps).toHaveLength(1);
+      expect(result.apps[0]?.sets).toEqual([
+        expect.objectContaining({ setId: 'mandarin', open: 1 }),
+        expect.objectContaining({ setId: 'english', open: 1 }),
+        expect.objectContaining({ setId: 'books', open: 1 }),
+        expect.objectContaining({ setId: 'zero', open: 1 }),
+        ...(include ? [expect.objectContaining({ setId: 'attested', open: 0 })] : []),
+      ]);
+      if (include)
+        expect(result.apps[0]?.counts).toMatchObject({ total: 6, accepted: 1, eligible: 4 });
+      // Discovery is read-only: ordering must not take a lease or alter accepted audio.
+      expect(db.prepare('SELECT COUNT(*) AS n FROM generation_leases').get()).toEqual({ n: 0 });
+      expect(
+        db.prepare("SELECT status FROM generation_jobs WHERE id='english-done'").get(),
+      ).toEqual({ status: 'accepted' });
+    },
+  );
 });

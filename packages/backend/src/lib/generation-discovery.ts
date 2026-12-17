@@ -1,7 +1,10 @@
 import { FAS_APP_ROWS } from './apps.js';
 import { approvedModel } from './generation-models.js';
 
-/** Extended discovery for native app selection; eligibility stays the claim route's predicate. */
+/**
+ * Extended discovery for native app selection; eligibility stays the claim route's predicate.
+ * Older desktop runners try sets in response order, so order by eligible priority (#1052).
+ */
 export async function generationDiscovery(
   db: D1Database,
   user: string,
@@ -23,7 +26,10 @@ export async function generationDiscovery(
        FROM generation_sets s JOIN apps a ON a.id = s.app_id AND ${FAS_APP_ROWS}
        LEFT JOIN generation_jobs j ON j.set_id = s.id
        WHERE (?3 IS NULL OR s.app_id = ?3)
-       GROUP BY s.id ORDER BY s.app_id, s.created_at, s.id`,
+       GROUP BY s.id
+       ORDER BY s.app_id,
+         MAX(CASE WHEN ${eligibleSql} THEN j.priority END) DESC,
+         s.created_at, s.id`,
     )
     .bind(user, now, appId)
     .all<{
