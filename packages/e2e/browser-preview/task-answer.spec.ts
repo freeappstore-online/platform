@@ -226,5 +226,14 @@ test('a waiting task shows its question and the answer resumes that task', async
   await expect(page.getByText('Teal').first()).toBeVisible();
   await page.getByRole('button', { name: 'Back to backlog', exact: true }).click();
   await expect(row).toContainText('Done');
+
+  // A finished task takes a follow-up in its own thread (#1053).
+  await row.click();
+  await page.getByLabel('Follow up on this task').fill('Make the digits bigger');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => chats.length).toBe(2);
+  expect(chats[1]).toEqual({ message: 'Make the digits bigger', taskId: waitingId });
+  await expect(page.getByText('Applied Make the digits bigger.')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/build/app/${projectId}/task/${waitingId}$`));
   expect(errors).toEqual([]);
 });

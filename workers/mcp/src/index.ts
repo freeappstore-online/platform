@@ -581,7 +581,7 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
             .string()
             .optional()
             .describe(
-              'Answer a task that is waiting for you (agent_activity / agent_status show "Needs you" with its task id): prompt is then your answer and resumes that task. Needs session_id.',
+              'Answer a task that is waiting for you (agent_activity / agent_status show "Needs you" with its task id), or follow up on a finished task: prompt is then your answer or follow-up and resumes that task in its own thread. Use the full task id. Needs session_id.',
             ),
         },
       },

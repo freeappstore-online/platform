@@ -25,3 +25,21 @@ describe("TaskThread result", () => {
     expect(html.match(/Summary/g)?.length).toBe(1);
   });
 });
+
+describe("TaskThread follow-up (#1053)", () => {
+  const thread = (status: PromptTask["status"], origin?: PromptTask["origin"]) =>
+    renderToStaticMarkup(
+      <TaskThread
+        turn={turn("Done.")}
+        task={{ ...task("Done."), status, ...(origin ? { origin } : {}) }}
+        renderMessage={({ message }) => <p key="m">{message.content}</p>}
+        onAnswer={() => {}}
+      />,
+    );
+  it("offers a follow-up box on a finished task, not on a running task or a publish", () => {
+    expect(thread("completed")).toContain('aria-label="Follow up on this task"');
+    expect(thread("failed")).toContain('aria-label="Follow up on this task"');
+    expect(thread("running")).not.toContain("Follow up on this task");
+    expect(thread("completed", "publish")).not.toContain("Follow up on this task");
+  });
+});

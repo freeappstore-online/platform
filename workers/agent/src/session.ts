@@ -846,17 +846,32 @@ export class AgentSession implements DurableObject {
     }
 
     if (body.taskId !== undefined) {
-      const waiting = typeof body.taskId === "string" ? await this.state.storage.get<PromptTask>(taskKey(body.taskId)) : undefined;
-      if (waiting?.status !== "needs_input") {
-        return json({ error: "That task is not waiting for an answer." }, 400, request, this.config.domain);
+      const task = typeof body.taskId === "string" ? await this.state.storage.get<PromptTask>(taskKey(body.taskId)) : undefined;
+      if (!task || task.status === "running") {
+        return json({ error: "That task is not waiting for an answer and has not finished." }, 400, request, this.config.domain);
       }
-      if (await this.asksAboutPublish(waiting))
+      if (await this.asksAboutPublish(task))
         return json(
           { error: "A publish is answered through the orchestrator (POST /orchestrator/answer)." },
           400,
           request,
           this.config.domain,
         );
+      if (task.status !== "needs_input") {
+        // A follow-up on a finished task (#1053): not a publish, and like a new prompt it waits for any task that asks the user.
+        if (task.origin === "publish")
+          return json({ error: "A publish has no conversation. Send a new message instead." }, 400, request, this.config.domain);
+        const tasks = await this.readTasks();
+        if (waitingBlocks(await this.readBacklog(tasks), tasks)) {
+          const waitingTask = tasks.find((other) => other.status === "needs_input");
+          return json(
+            { error: "A task is waiting for your answer. Answer it first.", taskId: waitingTask?.id },
+            409,
+            request,
+            this.config.domain,
+          );
+        }
+      }
     } else {
       // A new prompt does not start while a task waits for its answer; the orchestrator decides what runs (#1044).
       const tasks = await this.readTasks();
@@ -1006,8 +1021,9 @@ export class AgentSession implements DurableObject {
     const resumed = turn.resume ? await this.state.storage.get<PromptTask>(taskKey(turnId)) : undefined;
     if (resumed) {
       const { question: _q, options: _o, completedAt: _c, result: _r, reason: _why, budgetStop, ...rest } = resumed;
-      // Answering a budget stop grants one more allowance, whichever answer the user gives.
-      await this.storeTask({ ...rest, status: "running", ...(budgetStop ? { extended: (rest.extended ?? 0) + 1 } : {}) });
+      // Answering a budget stop, or following up on a finished task (#1053), grants one more allowance.
+      const more = budgetStop || resumed.status !== "needs_input";
+      await this.storeTask({ ...rest, status: "running", ...(more ? { extended: (rest.extended ?? 0) + 1 } : {}) });
     } else {
       await this.storeTask({ ...freshTask(turnId, taskText(scrubber(aiConfig)(turn.message)), now, turn.item), status: "running" });
     }

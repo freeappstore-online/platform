@@ -182,6 +182,10 @@ export function Create() {
         recent: agent.orchestrator.messages.slice(-6).map(({ role, content }) => ({ role, content })),
       },
       waitingTasks: waitingTasks.map(({ id, prompt, question, options }) => ({ id, prompt, question: question ?? "", options: options ?? [] })),
+      finishedTasks: agent.tasks
+        .filter((task) => task.status !== "running" && task.status !== "needs_input" && task.origin !== "publish")
+        .slice(-10)
+        .map(({ id, title, prompt, status }) => ({ id, title: title ?? prompt, status })),
       deployState: agent.deployState,
       previewUrl,
       provider,

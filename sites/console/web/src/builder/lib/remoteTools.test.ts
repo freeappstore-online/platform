@@ -16,6 +16,7 @@ function snapshot(over: Partial<BuilderSnapshot> = {}): BuilderSnapshot {
     isLoadingHistory: false,
     backlog: { awaitingApproval: false, paused: false, upcoming: [], recent: [] },
     waitingTasks: [],
+    finishedTasks: [],
     deployState: null,
     previewUrl: null,
     provider: "anthropic",
@@ -159,10 +160,17 @@ describe("builder remote AI tools (#1015)", () => {
     const waiting = [{ id: "t1", prompt: "restyle it", question: "Which colour?", options: ["Blue", "Green"] }];
     const { control, call } = setup({ waitingTasks: waiting });
     expect(call("get_conversation").needs_you).toEqual([{ task_id: "t1", task: "restyle it", question: "Which colour?", options: ["Blue", "Green"] }]);
-    expect(call("answer_task", { task_id: "nope", answer: "Blue" }).error).toMatch(/No task with that id/);
+    expect(call("answer_task", { task_id: "nope", answer: "Blue" }).error).toMatch(/No waiting or finished task has that id/);
     expect(control.answerTask).not.toHaveBeenCalled();
     expect(call("answer_task", { task_id: "t1", answer: "Blue" })).toMatchObject({ answered: "t1" });
     expect(control.answerTask).toHaveBeenCalledWith("t1", "Blue");
     expect(setup({ waitingTasks: waiting, isStreaming: true }).call("answer_task", { task_id: "t1", answer: "Blue" }).error).toMatch(/build is running/);
+  });
+
+  it("lists finished tasks and sends a follow-up into one (#1053)", () => {
+    const { control, call } = setup({ finishedTasks: [{ id: "t2", title: "Add dark mode", status: "completed" }] });
+    expect(call("get_conversation").recent_tasks).toEqual([{ task_id: "t2", title: "Add dark mode", status: "completed" }]);
+    expect(call("answer_task", { task_id: "t2", answer: "Make the toggle bigger" })).toMatchObject({ answered: "t2" });
+    expect(control.answerTask).toHaveBeenCalledWith("t2", "Make the toggle bigger");
   });
 });

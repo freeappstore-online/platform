@@ -24,6 +24,8 @@ export interface BuilderSnapshot {
   };
   /** Tasks paused on a question to the user (status needs_input). */
   waitingTasks: Array<{ id: string; prompt: string; question: string; options: string[] }>;
+  /** The latest finished tasks that take a follow-up (#1053), oldest first. */
+  finishedTasks: Array<{ id: string; title: string; status: string }>;
   deployState: DeployState | null;
   previewUrl: string | null;
   provider: string;
@@ -89,6 +91,8 @@ function conversation(s: BuilderSnapshot, limit: number) {
     },
     // Tasks waiting for the user's answer; reply with answer_task.
     needs_you: s.waitingTasks.map((t) => ({ task_id: t.id, task: clip(t.prompt, 200), question: clip(t.question, 600), options: t.options })),
+    // Finished tasks; answer_task sends a follow-up into one's own thread.
+    recent_tasks: s.finishedTasks.map((t) => ({ task_id: t.id, title: clip(t.title, 120), status: t.status })),
     draft_preview_busy: s.workspaceActive,
     deploy: s.deployState,
     ai: { provider: s.provider, model: s.model, key_ready: s.keyReady, key_status: s.keyStatus },
@@ -205,12 +209,12 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
     },
     {
       name: "answer_task",
-      description: "Answer the question a task is waiting on (get_conversation lists them under needs_you). The task resumes with your answer, like typing into that task's reply box. Not available while a task is running.",
+      description: "Answer the question a task is waiting on (get_conversation's needs_you), or follow up on a finished task (recent_tasks): the task resumes in its own thread with your message, like typing into that task's reply box. Not available while a task is running.",
       inputSchema: {
         type: "object",
         properties: {
-          task_id: { type: "string", minLength: 1, maxLength: 64, description: "task_id from needs_you." },
-          answer: { type: "string", minLength: 1, maxLength: 6000, description: "The answer, in plain words (or one of the suggested options)." },
+          task_id: { type: "string", minLength: 1, maxLength: 64, description: "task_id from needs_you or recent_tasks." },
+          answer: { type: "string", minLength: 1, maxLength: 6000, description: "The answer or follow-up, in plain words (or one of the suggested options)." },
         },
         required: ["task_id", "answer"],
         additionalProperties: false,
@@ -226,7 +230,8 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
         if (typeof answer !== "string") return answer;
         const s = c.snapshot();
         if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project first." };
-        if (!s.waitingTasks.some((t) => t.id === taskId)) return { error: "No task with that id is waiting for an answer. Call get_conversation and use a task_id from needs_you." };
+        if (!s.waitingTasks.some((t) => t.id === taskId) && !s.finishedTasks.some((t) => t.id === taskId))
+          return { error: "No waiting or finished task has that id. Call get_conversation and use a task_id from needs_you or recent_tasks." };
         if (s.isStreaming) return { error: "A build is running. Wait until get_conversation shows streaming: false." };
         c.answerTask(taskId, answer);
         return { answered: taskId, hint: "Follow progress with get_conversation." };

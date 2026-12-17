@@ -1409,6 +1409,50 @@ describe("durable per-prompt task history (#996)", () => {
     await session.fetch(new Request("https://agent/reset", { method: "POST", headers }));
     expect([...store.keys()].some((key) => key.startsWith("promptTask:"))).toBe(false);
   });
+  it("a follow-up resumes a finished task under its id, with one more allowance (#1053)", async () => {
+    const { state, store } = fakeState();
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    await (await session.fetch(chatRequest("Add a dark mode"))).body?.cancel();
+    scriptSteps({ kind: "final", appended: [assistant("Dark mode added.")] });
+    await drain(session, store);
+    const id = store.get("latestTurnId") as string;
+    const followUp = (message: string, taskId: string) =>
+      session.fetch(
+        new Request("https://agent/chat", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ message, taskId, aiConfig: { provider: "anthropic", model: "m", apiKey: API_KEY } }),
+        }),
+      );
+    const res = await followUp("Make the toggle bigger", id);
+    expect(res.status).toBe(200);
+    await res.body?.cancel();
+    expect(store.get(`promptTask:${id}`)).toMatchObject({ status: "running", extended: 1 });
+    scriptSteps({ kind: "final", appended: [assistant("Bigger now.")] });
+    await drain(session, store);
+    expect(store.get("promptTaskIds")).toEqual([id]);
+    expect(store.get(`promptTask:${id}`)).toMatchObject({ status: "completed", result: "Bigger now." });
+    const thread = (savedSession(store) as any).messages.filter((message: any) => message.turnId === id && message.role === "user");
+    expect(thread.map((message: any) => message.content)).toEqual(["Add a dark mode", "Make the toggle bigger"]);
+
+    // Not for a publish task, nor while another task waits on the user.
+    store.set(`promptTask:${id}`, { ...(store.get(`promptTask:${id}`) as object), origin: "publish" });
+    expect((await followUp("again", id)).status).toBe(400);
+    store.set(`promptTask:${id}`, { ...(store.get(`promptTask:${id}`) as object), origin: "user" });
+    store.set("promptTaskIds", [id, "waiting"]);
+    store.set("promptTask:waiting", {
+      id: "waiting",
+      prompt: "Q",
+      status: "needs_input",
+      question: "Which?",
+      startedAt: 1,
+      activities: [],
+      changedFiles: ["web/src/App.tsx"],
+    });
+    expect((await followUp("again", id)).status).toBe(409);
+    expect((await followUp("again", "nope")).status).toBe(400);
+  });
   it("keeps an unfinished search loop failed even when the app was already live", async () => {
     const { state, store } = fakeState();
     const { env } = fakeEnv();
@@ -1615,16 +1659,19 @@ describe("task threads and ask_user (#1043)", () => {
     ).toHaveLength(2);
   });
 
-  it("refuses an answer for a task that is not waiting", async () => {
+  it("refuses a reply to a running or unknown task; a finished one takes a follow-up (#1053)", async () => {
     const { state, store } = fakeState();
     const session = new AgentSession(state, fakeEnv().env);
     scriptSteps({ kind: "final", appended: [assistant("ok")] });
     await (await session.fetch(chatRequest())).body?.cancel();
     const id = (await pendingOf(store))!.turnId;
+    expect((await session.fetch(reply(id, "hello"))).status).toBe(409); // a task runs
     await drain(session, store);
-    expect((await session.fetch(reply(id, "hello"))).status).toBe(400);
     expect((await session.fetch(reply("00000000-0000-0000-0000-000000000000", "hello"))).status).toBe(400);
-    expect(store.has("pendingTurn")).toBe(false);
+    const followUp = await session.fetch(reply(id, "hello"));
+    expect(followUp.status).toBe(200);
+    await followUp.body?.cancel();
+    expect(store.get(`promptTask:${id}`)).toMatchObject({ status: "running" });
   });
 
   it("keeps messages from before task threads in a task's context", async () => {

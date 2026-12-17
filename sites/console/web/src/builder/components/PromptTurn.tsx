@@ -76,6 +76,35 @@ export function TaskThread({
   const replies = turn.items.flatMap((item) => (item.kind === "message" && item.message.role === "assistant" ? [item.message.content.trim()] : []));
   const result = task?.result?.trim();
   const showResult = !!result && !replies.some((reply) => reply === result || reply.endsWith(result));
+  const waiting = task?.status === "needs_input";
+  // A finished task takes a follow-up in its own thread (#1053); a publish has no conversation.
+  const canFollowUp = !!task && !waiting && task.status !== "running" && task.origin !== "publish" && !!onAnswer;
+  const replyForm = (
+      <form
+        className="flex gap-1"
+        onSubmit={(event) => {
+          event.preventDefault();
+          answerNow(answer);
+        }}
+      >
+        <input
+          value={answer}
+          onChange={(event) => setAnswer(event.target.value)}
+          disabled={answerDisabled}
+          aria-label={waiting ? "Your answer" : "Follow up on this task"}
+          placeholder={answerDisabled ? "Wait for the current build to finish" : waiting ? "Type your answer" : "Follow up on this task"}
+          maxLength={6000}
+          className="min-w-0 flex-1 rounded-[0.35rem] border border-line bg-paper px-1.5 py-1 text-[0.84rem] text-ink"
+        />
+        <button
+          type="submit"
+          disabled={answerDisabled || !answer.trim()}
+          className="cursor-pointer rounded-[0.35rem] border-0 bg-accent px-2.5 py-1 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {waiting ? "Answer" : "Send"}
+        </button>
+      </form>
+  );
   return (
     <div className="flex flex-col gap-1.5">
       {turn.items.map((item, i) =>
@@ -108,30 +137,7 @@ export function TaskThread({
               ))}
             </div>
           )}
-          <form
-            className="flex gap-1"
-            onSubmit={(event) => {
-              event.preventDefault();
-              answerNow(answer);
-            }}
-          >
-            <input
-              value={answer}
-              onChange={(event) => setAnswer(event.target.value)}
-              disabled={answerDisabled}
-              aria-label="Your answer"
-              placeholder={answerDisabled ? "Wait for the current build to finish" : "Type your answer"}
-              maxLength={6000}
-              className="min-w-0 flex-1 rounded-[0.35rem] border border-line bg-paper px-1.5 py-1 text-[0.84rem] text-ink"
-            />
-            <button
-              type="submit"
-              disabled={answerDisabled || !answer.trim()}
-              className="cursor-pointer rounded-[0.35rem] border-0 bg-accent px-2.5 py-1 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Answer
-            </button>
-          </form>
+          {replyForm}
         </div>
       )}
       {task && task.status !== "running" && task.status !== "needs_input" && (
@@ -143,6 +149,7 @@ export function TaskThread({
           {task.changedFiles.length > 0 && <p className="m-0 break-words">Changed: {task.changedFiles.join(", ")}</p>}
         </div>
       )}
+      {canFollowUp && replyForm}
     </div>
   );
 }
