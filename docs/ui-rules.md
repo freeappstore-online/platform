@@ -18,19 +18,28 @@ Use this checklist for phone layouts, especially at 320–390 CSS px in portrait
 Also check the same workflow on a phone in landscape. This section does not set
 tablet or desktop layout requirements. The rules below it still apply.
 
+- **Required outcomes:** core supported tasks work from the Home Screen and in the
+  browser; controls stay readable and reachable at normal and enlarged text;
+  persistent bars stay put without hiding content.
+- **Recommended defaults:** start with the task, make primary destinations one tap
+  away, and keep labels concise. The examples and recipes show ways to meet
+  those outcomes, not the only approved layouts.
+- **App-owned choices:** navigation placement, visual style, typography, screen
+  composition, and custom frames. Aim for a UI that feels at home on a phone,
+  not one that copies the look of a native app.
+
 - **Reflow, don't shrink the interface to fit.** Don't force a smaller root font
   size or scale the app as a workaround for a narrow screen. Stack panels, wrap
   controls, or move secondary tools into a labelled menu. Let reading text follow
   the user's text-size setting. For example, put mixer controls on a second row
   rather than shrinking every label and control to fit on one line.
-- **Make the main sections one tap away.** An app with two or three primary
-  sections shows them directly in the phone navigation, not behind a hamburger.
-  A hamburger is optional, not a required part of the template. Use a labelled
-  overflow menu only for secondary destinations when it helps.
-- **Use icons on small phones.** Show recognizable icons without visible text
-  in the compact phone bar; keep accessible names, a visible selected state,
-  and 44 × 44 CSS px touch targets. Icon plus text is fine where there is room
-  on larger screens. Clarify ambiguous icons rather than making people guess.
+- **Prefer one-tap access to the main sections.** With two or three primary
+  sections, start with direct navigation rather than a hamburger. A labelled
+  overflow menu is optional and useful for secondary destinations.
+- **Use recognizable icons and labels that fit.** Icon-only is a compact option
+  when the meaning is clear. Keep a short visible label when it helps people
+  understand the destination, including on small phones. Keep accessible names,
+  a visible selected state, and 44 × 44 CSS px touch targets either way.
 - **Choose top, bottom, or both.** Use a top bar, a bottom bar, or both when
   each has a distinct job, such as top-level actions above and primary
   destinations below. Don't duplicate the same navigation in both bars.
@@ -72,7 +81,7 @@ mode as well as in the browser. Test a real install; a responsive screenshot
 or a manifest alone does not establish this. Do not claim that features work
 offline unless they were designed and verified to do so.
 
-Use the SDK Shell first. For a custom frame with persistent bars, give the
+Use the SDK Shell first. One reliable option for a custom frame with persistent bars is to give the
 middle content one vertical scroll region. Keep the header and bottom bar as
 siblings *outside* it. A top bar can be omitted, as can a bottom bar. If there
 are two bottom rows, such as playback and navigation, stack them in one footer
@@ -256,7 +265,7 @@ Fixed in: [books fc64a9c](https://github.com/freeappstore-online/books/commit/fc
 18. **Use one top bar at most; bottom navigation is optional.** If present,
     the Shell top bar stays one row high at every width and text size. On small
     phones, follow the [small-phone checklist](#small-phone-ui-checklist) for
-    direct icon navigation and optional overflow. The SDK supports top or
+    direct navigation, compact labels, and optional overflow. The SDK supports top or
     bottom placement, and apps can compose distinct bars when needed. Current
     SDK defaults may still show labels or a menu; this is the design rule,
     not a claim that the default renderer has changed. See
