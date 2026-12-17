@@ -23,11 +23,20 @@ tablet or desktop layout requirements. The rules below it still apply.
   controls, or move secondary tools into a labelled menu. Let reading text follow
   the user's text-size setting. For example, put mixer controls on a second row
   rather than shrinking every label and control to fit on one line.
+- **Make the main sections one tap away.** An app with two or three primary
+  sections shows them directly in the phone navigation, not behind a hamburger.
+  A hamburger is optional, not a required part of the template. Use a labelled
+  overflow menu only for secondary destinations when it helps.
+- **Use icons on small phones.** Show recognizable icons without visible text
+  in the compact phone bar; keep accessible names, a visible selected state,
+  and 44 × 44 CSS px touch targets. Icon plus text is fine where there is room
+  on larger screens. Clarify ambiguous icons rather than making people guess.
+- **Choose top, bottom, or both.** Use a top bar, a bottom bar, or both when
+  each has a distinct job, such as top-level actions above and primary
+  destinations below. Don't duplicate the same navigation in both bars.
 - **Keep the main task obvious.** Give the primary action a clear label and keep
-  it reachable. Collapse optional details before hiding core actions. Use the
-  SDK's phone navigation by default; avoid a second competing row of navigation.
-  If a workflow spans screens, preserve in-progress work, such as a playing mix,
-  when the user switches tabs or goes back.
+  it reachable. Collapse optional details before hiding core actions. Preserve
+  in-progress work, such as a playing mix, when the user switches tabs or goes back.
 - **Design for fingers, the keyboard, and screen edges.** Apply the touch-target,
   input, and safe-area rules below. Check that the focused input and its next
   action remain reachable with the keyboard open, and that the last item scrolls
@@ -131,10 +140,12 @@ Fixed in: [books 73ba1d0](https://github.com/freeappstore-online/books/commit/73
 
 ## Accessibility
 
-14. **Contrast holds in both themes.** Text, icons, highlights and selection marks
-    meet WCAG AA (4.5:1 text, 3:1 large text and UI parts) in light and dark. Use
-    the token colours (`text-ink`, `text-muted`, `bg-panel`); a highlight behind
-    text needs ink-coloured text. *Verify by hand,* both themes.
+14. **Every app supports light and dark themes and user-controlled text size.**
+    Keep Settings → Appearance reachable. The SDK Shell provides these controls
+    by default; custom frames must preserve equivalent controls and apply the
+    preference across screens. Text, icons, highlights, and selection marks
+    must retain WCAG AA contrast in both themes. Use the theme tokens and
+    check both themes at default and enlarged text with real app content.
 15. **Respect `prefers-reduced-motion`.** Wrap non-essential animation and
     transitions in `@media (prefers-reduced-motion: no-preference)` (or turn them
     off under `reduce`), including auto-playing and parallax effects. *Verify by
@@ -153,15 +164,17 @@ Fixed in: [books fc64a9c](https://github.com/freeappstore-online/books/commit/fc
 
 ## The frame belongs to the SDK
 
-18. **One top bar; on phones, tabs go at the bottom.** The Shell top bar is the only
-    bar at the top, one row high at every width and text size. Screen actions go in
-    it as icon buttons with an `aria-label`. For three to five primary screens,
-    opt in to the Shell's bottom tab bar (`navPlacement="bottom"`): on phones the
-    tabs sit at the bottom, the top bar keeps the actions, and the status
-    bar is not rendered. Wider screens keep tabs in the top bar. See
-    [Phones: top bar, bottom tabs, content first](ui.md#phones-top-bar-bottom-tabs-content-first).
-    *Verify:* **checked** (a top bar that is not 49px fails the run; the bottom tab bar's
-    height and the status bar under it warn).
+18. **Use one top bar at most; bottom navigation is optional.** If present,
+    the Shell top bar stays one row high at every width and text size. On small
+    phones, follow the [small-phone checklist](#small-phone-ui-checklist) for
+    direct icon navigation and optional overflow. The SDK supports top or
+    bottom placement, and apps can compose distinct bars when needed. Current
+    SDK defaults may still show labels or a menu; this is the design rule,
+    not a claim that the default renderer has changed. See
+    [phone layout and SDK behavior](ui.md#phones-top-bar-bottom-tabs-content-first).
+    *Verify:* **checked** (a Shell top bar that is not 49px fails the run;
+    bottom-bar height and status-bar overlap warn). Check direct navigation,
+    icon names, and tap targets by hand.
 19. **Don't fight the frame.** Take bar sizes, safe areas and the status bar from the
     SDK; don't restate or override its classes. An app with its own bottom bar (a
     player) sets `statusBar={false}` and pads the safe area itself, or puts
