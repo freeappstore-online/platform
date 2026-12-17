@@ -270,6 +270,23 @@ it('reloads the tasks when the orchestrator says a waiting task is no longer wai
   await settle()
   expect(agent.tasks[0]).toMatchObject({ status: 'interrupted' })
 })
+it('answers a waiting publish through the orchestrator, and a skipped task through /chat then shows it ended (#1058)', async () => {
+  const waitingPublish = { ...promptTask, id: '00000000-0000-0000-0000-0000000000a1', origin: 'publish', status: 'needs_input', question: 'Publish keeps failing', options: ['Try again', 'Stop'] }
+  const stopped = { ...promptTask, status: 'needs_input', question: 'Out of budget', options: ['Continue with more budget', 'Skip this task'], budgetStop: true }
+  let skipped = false
+  const seen: string[] = []
+  await mount((url, init) => {
+    if (url.endsWith('/session/A/history')) return json({ messages: [{ role: 'user', content: 'Fix wrapping', turnId: taskId }], tasks: [waitingPublish, skipped ? { ...stopped, status: 'interrupted', reason: 'Skipped by you.' } : stopped], orchestrator: view() })
+    if (url.endsWith('/orchestrator/answer')) { seen.push(`answer ${JSON.parse(init!.body as string).taskId}`); return json(view()) }
+    if (url.endsWith('/chat')) { skipped = true; seen.push(`chat ${JSON.parse(init!.body as string).taskId}`); return json(view()) }
+    return json(view())
+  })
+  await act(async () => agent.answerTask(waitingPublish.id, 'Stop', config))
+  await act(async () => agent.answerTask(taskId, 'Skip this task', config))
+  await settle()
+  expect(seen).toEqual([`answer ${waitingPublish.id}`, `chat ${taskId}`])
+  expect(agent.tasks.find((task) => task.id === taskId)).toMatchObject({ status: 'interrupted' })
+})
 it('clears task history and rejects late responses when the signed-in account changes', async () => {
   const old = deferred()
   let loads = 0

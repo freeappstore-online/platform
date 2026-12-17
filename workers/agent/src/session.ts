@@ -839,13 +839,14 @@ export class AgentSession implements DurableObject {
       if (!task || task.status === "running") {
         return json({ error: "That task is not waiting for an answer and has not finished." }, 400, request, this.config.domain);
       }
-      if (await this.asksAboutPublish(task))
-        return json(
-          { error: "A publish is answered through the orchestrator (POST /orchestrator/answer)." },
-          400,
-          request,
-          this.config.domain,
-        );
+      // A publish that waits (Try again / Stop, or held on a repo conflict) is answered by the orchestrator, whichever endpoint the client used (#1058).
+      if (task.status === "needs_input" && task.origin === "publish") return this.answerPublishTask(request, task, body);
+      // Skipping a task that stopped at its budget ends it; any other answer gives it more budget (#1058).
+      if (task.status === "needs_input" && task.budgetStop && stopsPublish(body.message)) {
+        await this.closeWaiting(task, "Skipped by you.");
+        await this.scheduleNext({ aiConfig: body.aiConfig, authHeader: request.headers.get("Authorization") || undefined });
+        return json(await this.orchestratorView(), 200, request, this.config.domain);
+      }
       if (task.status !== "needs_input") {
         // A follow-up on a finished task (#1053): not a publish, and like a new prompt it waits for any task that asks the user.
         if (task.origin === "publish")
@@ -2061,7 +2062,11 @@ export class AgentSession implements DurableObject {
     await this.writeBacklog(backlog);
     // A publish that keeps failing waits for the user too (Try again / Stop): its answer goes to /orchestrator/answer, not to a model.
     if (decision.action === "ask") {
-      const root = tasks.find((task) => task.id === decision.rootId) ?? report.task;
+      // The publish's own failures count under PUBLISH_ROOT, but its fix tasks fail too: the question sits on the publish, never on a fix (#1058).
+      const root =
+        decision.rootId === PUBLISH_ROOT
+          ? ([...tasks].reverse().find((task) => task.origin === "publish") ?? report.task)
+          : (tasks.find((task) => task.id === decision.rootId) ?? report.task);
       await this.storeTask({
         ...root,
         status: "needs_input",
@@ -2273,14 +2278,18 @@ export class AgentSession implements DurableObject {
   /** The console's answer to a publish that waits (Try again / Stop). */
   private async handleAnswerPublish(request: Request): Promise<Response> {
     const body = await request.json<{ taskId?: string; answer?: string; aiConfig?: AIConfig }>().catch(() => null);
-    const invalid = this.aiConfigError(body?.aiConfig);
-    if (invalid) return json({ error: invalid }, 400, request, this.config.domain);
     const task = typeof body?.taskId === "string" ? await this.state.storage.get<PromptTask>(taskKey(body.taskId)) : undefined;
     // The console sends every answer to a waiting publish here: one that kept failing, and one held on a repo conflict.
     if (task?.status !== "needs_input" || task.origin !== "publish")
       return json({ error: "That publish is not waiting for an answer." }, 400, request, this.config.domain);
-    const creds: RunCreds = { aiConfig: body?.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
-    const answer = typeof body?.answer === "string" ? body.answer : "";
+    return this.answerPublishTask(request, task, { message: body?.answer, aiConfig: body?.aiConfig });
+  }
+
+  private async answerPublishTask(request: Request, task: PromptTask, body: { message?: string; aiConfig?: AIConfig }): Promise<Response> {
+    const invalid = this.aiConfigError(body.aiConfig);
+    if (invalid) return json({ error: invalid }, 400, request, this.config.domain);
+    const creds: RunCreds = { aiConfig: body.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
+    const answer = typeof body.message === "string" ? body.message : "";
     const failed = await this.asksAboutPublish(task);
     if (!failed && (await this.state.storage.get("pendingTurn")))
       return json({ error: "A task is running; answer when it has finished." }, 409, request, this.config.domain);

@@ -1965,6 +1965,41 @@ describe("orchestrator: backlog, sequential runs, failures (#1044)", () => {
     expect(taskOf(store, id)).toMatchObject({ status: "completed", extended: 1 });
   });
 
+  it("Skip this task ends a task that stopped at its budget and the backlog goes on (#1058)", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    stepMock.mockImplementation(async (_cfg, _prepared, files: Map<string, string>) => {
+      files.set("web/src/Big.tsx", "// big"); // so the waiting task holds the backlog
+      return {
+        kind: "continue",
+        appended: [
+          assistant("", [{ id: "s", name: "list_files", input: {} }]),
+          { role: "tool_result", content: "", toolResults: [{ id: "s", content: "ok", isError: false }] },
+        ],
+      } as StepOutcome;
+    });
+    await call(session, "/settings", { budget: { taskSteps: 5, projectSteps: 100 }, aiConfig: cfg });
+    await call(session, "/add", { prompt: "Big job", title: "Big", aiConfig: cfg });
+    await drain(session, store);
+    const id = tasksOf(store)[0].id;
+    expect(taskOf(store, id)).toMatchObject({ status: "needs_input", budgetStop: true });
+    await call(session, "/add", { prompt: "Small job", title: "Small", aiConfig: cfg });
+
+    stepMock.mockImplementation(async () => ({ kind: "final", appended: [assistant("Small done.")] }));
+    const res = await session.fetch(
+      new Request("https://agent/chat", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ message: "Skip this task", taskId: id, aiConfig: cfg }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(taskOf(store, id)).toMatchObject({ status: "interrupted", reason: "Skipped by you." });
+    expect(taskOf(store, id).extended).toBeUndefined();
+    expect((await pendingOf(store))?.message).toBe("Small job");
+  });
+
   it("does not start a task while one waits for its answer, unless it changed no files or the user said so", async () => {
     const { state, store } = fakeState({ chain: true });
     const { env } = fakeEnv();

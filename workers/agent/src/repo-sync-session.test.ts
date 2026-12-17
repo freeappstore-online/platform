@@ -501,6 +501,51 @@ describe("a publish that keeps failing (#1049)", () => {
     expect((store.get("backlog") as { attempts: object }).attempts).toEqual({});
   });
 
+  it("asks on the publish, not on a fix task that failed itself (#1058)", async () => {
+    const repo = new FakeRepo(REPO_AT_IMPORT);
+    mockGitHub(repo);
+    const { state, store, env } = await openApp(repo);
+    store.set(`file:${"web/src/App.tsx"}`, "export default () => 'edited';");
+    const session = new AgentSession(state, env);
+    store.set("backlog", { items: [], awaitingApproval: false, approved: true, attempts: {}, proceed: [], paused: false, dirty: true });
+    infraMock.mockImplementation(async () => "FAILED: build error");
+    // The fixes themselves fail: the model errors out.
+    stepMock.mockImplementation(async () => ({ kind: "threw", message: "fix broke" }) as StepOutcome);
+
+    await orch(session, "/publish", { aiConfig: cfg });
+    for (let n = 0; n < 30 && !tasksOf(store).some((task) => task.status === "needs_input"); n++) await drain(session, store);
+
+    const waiting = tasksOf(store).filter((task) => task.status === "needs_input");
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({ origin: "publish", options: ["Try again", "Stop"] });
+    expect(tasksOf(store).at(-1)?.origin).toBe("fix");
+  });
+
+  it("/chat passes an answer to a waiting publish on to the orchestrator (#1058)", async () => {
+    const repo = new FakeRepo(REPO_AT_IMPORT);
+    mockGitHub(repo);
+    const { state, store, env } = await openApp(repo);
+    const session = new AgentSession(state, env);
+    store.set("promptTaskIds", ["w1"]);
+    store.set("promptTask:w1", {
+      id: "w1",
+      prompt: "Publish the draft",
+      title: "Publish the draft",
+      status: "needs_input",
+      origin: "publish",
+      fixOf: "publish",
+      startedAt: 1,
+      activities: [],
+      changedFiles: [],
+      question: "q",
+      options: ["Try again", "Stop"],
+    });
+    const res = await call(session, "/chat", { message: "Stop", aiConfig: cfg, taskId: "w1" });
+    expect(res.status).toBe(200);
+    expect(taskOf(store, "w1").status).toBe("interrupted");
+    expect(pendingOf(store)).toBeUndefined();
+  });
+
   it("answers a waiting publish with Try again by publishing once more", async () => {
     const repo = new FakeRepo(REPO_AT_IMPORT);
     mockGitHub(repo);

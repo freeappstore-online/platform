@@ -4,6 +4,7 @@ import { McpAgent } from "agents/mcp";
 import { z } from "zod";
 import { VALID_CATEGORIES } from "../../../packages/backend/src/lib/apps";
 import { registerBacklogTools } from "./agent-backlog.js";
+import { type ChatProgress, noteChatEvent } from "./agent-chat-stream.js";
 import { formatAgentActivity, formatAgentStatus } from "./agent-observability.js";
 import { AuthHandler } from "./auth-handler.js";
 import { getDeployStatus } from "./deploy-status.js";
@@ -645,10 +646,8 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
         }
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 110_000); // cap; build continues server-side
-        const phases: string[] = [];
-        let appId: string | null = null;
+        const progress: ChatProgress = { phases: [], appId: null, engineError: null };
         let timedOut = false;
-        let engineError: string | null = null;
         let transportError: string | null = null;
         try {
           const res = await fetch(`${this.env.AGENT_BASE}/session/${sid}/chat`, {
@@ -665,6 +664,13 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
             clearTimeout(timer);
             return toolError(`Agent chat failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
           }
+          // A publish question, or a skipped task, is answered without a turn: the agent replies with the backlog, not a stream.
+          if (res.headers.get("Content-Type")?.includes("application/json")) {
+            clearTimeout(timer);
+            return txt(
+              `✓ Answer sent (session \`${sid}\`). The orchestrator carries on with the backlog; read it with agent_backlog and progress with agent_status session_id="${sid}".`,
+            );
+          }
           const reader = res.body.getReader();
           const dec = new TextDecoder();
           let buf = "";
@@ -678,18 +684,7 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
               const line = p.split("\n").find((l) => l.startsWith("data: "));
               if (!line) continue;
               try {
-                const ev = JSON.parse(line.slice(6));
-                if (ev.type === "deploy" && ev.data) {
-                  try {
-                    const d = JSON.parse(ev.data);
-                    if (d.phase) phases.push(d.phase);
-                    if (d.appId) appId = d.appId;
-                  } catch {
-                    /* */
-                  }
-                }
-                if (ev.type === "error" && typeof ev.data === "string") engineError = ev.data.slice(0, 1000);
-                if (ev.appId) appId = ev.appId;
+                noteChatEvent(progress, JSON.parse(line.slice(6)));
               } catch {
                 /* */
               }
@@ -705,19 +700,20 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
         clearTimeout(timer);
         await audit(this.safety(), {
           tool: "agent_build",
-          action: engineError || transportError ? "error" : "success",
+          action: progress.engineError || transportError ? "error" : "success",
           input: { provider: prov },
           result: { session: sid },
         });
-        if (engineError)
+        if (progress.engineError)
           return toolError(
-            `Agent turn failed (session \`${sid}\`): ${engineError}\nCheck agent_status before retrying; the session may contain partial work.`,
+            `Agent turn failed (session \`${sid}\`): ${progress.engineError}\nCheck agent_status before retrying; the session may contain partial work.`,
           );
         if (transportError)
           return toolError(
             `Could not confirm the agent turn result (session \`${sid}\`): ${transportError.slice(0, 500)}\nCheck agent_status before retrying.`,
           );
-        const last = phases[phases.length - 1];
+        const { appId } = progress;
+        const last = progress.phases.at(-1);
         const liveLine = appId ? `Live (when built): https://${appId}.freeappstore.online` : "";
         return txt(
           `${timedOut ? "⏳ Agent still building" : "✓ Agent turn finished"} (session \`${sid}\`).\n` +
