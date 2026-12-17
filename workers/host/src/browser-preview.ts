@@ -40,7 +40,7 @@ export async function serveBrowserPreview(request: Request, env: Env): Promise<R
   const path = new URL(request.url).pathname;
   const asset = path === "/" ? "/preview/index.html" : path;
   // Never proxy app paths, service workers, console HTML, auth, or arbitrary R2 keys.
-  if (!["/preview/index.html", "/preview/runtime.js", "/preview/files.js"].includes(asset)) {
+  if (!["/preview/index.html", "/preview/runtime.js", "/preview/files.js", "/preview/typecheck.js"].includes(asset)) {
     return new Response("Preview asset not found", { status: 404, headers });
   }
   const consoleRoute = await resolveRoute(env.DB, "console.freeappstore.online");

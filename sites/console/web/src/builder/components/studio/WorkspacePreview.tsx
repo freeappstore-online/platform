@@ -27,6 +27,7 @@ export function WorkspacePreview({ accountId, sessionId, isStreaming, updateSign
   const [repairError, setRepairError] = useState<string | null>(null);
   const [frameStatus, setFrameStatus] = useState<{ id: string; message: string } | null>(null);
   const [schedule, dispatch] = useReducer(previewSchedule, '', emptyPreview);
+  const [typecheck, setTypecheck] = useState<{ scope: string; revision: string; errors: string[] } | null>(null);
   const snapshot = workspace.snapshot;
   const revision = snapshot?.revision;
   const scope = `${accountId}:${sessionId}:${workspace.origin}:${mode}`;
@@ -55,14 +56,16 @@ export function WorkspacePreview({ accountId, sessionId, isStreaming, updateSign
   // Report only failures/success for the latest source, never an obsolete draft.
   const complete = current && current.displayed?.snapshot.revision === revision && !current.candidate;
   const diagnostics = failure ? errors : complete ? [] : null;
-  const diagnosticKey = JSON.stringify(diagnostics);
+  // TypeScript errors of exactly this source (#1019): null until the typecheck has finished for it.
+  const typeErrors = typecheck?.scope === scope && typecheck.revision === revision ? typecheck.errors : null;
+  const diagnosticKey = JSON.stringify([diagnostics, typeErrors]);
   useEffect(() => {
     if (!sessionId || !revision || diagnostics === null || workspace.cached || mode !== 'draft') return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       fetch(`${AGENT_URL}/session/${sessionId}/workspace`, {
         method: 'POST', headers: authHeaders(), signal: controller.signal,
-        body: JSON.stringify({ revision, errors: diagnostics }),
+        body: JSON.stringify({ revision, errors: diagnostics, ...(typeErrors ? { typeErrors } : {}) }),
       }).catch(() => {});
     }, 400);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -74,7 +77,7 @@ export function WorkspacePreview({ accountId, sessionId, isStreaming, updateSign
   const compilingMessage = frameStatus?.id === candidate?.id ? frameStatus?.message : null;
   const status = mode === 'live' ? 'Published app' : failure ? 'Preview needs attention'
     : candidate ? `${displayed ? 'Updating preview' : 'Preparing first preview'}${compilingMessage ? ` · ${compilingMessage}` : '…'}`
-    : displayed ? 'Draft preview' : workspace.cached ? 'Recovered draft' : 'Loading workspace…';
+    : displayed ? `Draft preview${typeErrors?.length ? ` · ${typeErrors.length === 1 ? '1 type error' : `${typeErrors.length} type errors`}` : ''}` : workspace.cached ? 'Recovered draft' : 'Loading workspace…';
 
   return <div className="flex flex-1 min-h-0 flex-col bg-(--paper-deep)">
     {/* One bar, icons only: what is shown · status · page actions · reload · build info (#1025). */}
@@ -128,6 +131,7 @@ export function WorkspacePreview({ accountId, sessionId, isStreaming, updateSign
         {workspace.origin && frames.map((attempt) => <PreviewFrame key={attempt.id} attempt={attempt} origin={workspace.origin!} visible={displayed?.id === attempt.id}
           onStatus={(id, message) => setFrameStatus({ id, message })}
           onRunning={(id) => dispatch({ type: 'running', id })}
+          onTypecheck={(_id, found) => setTypecheck({ scope, revision: attempt.snapshot.revision, errors: found })}
           onError={(id, error) => dispatch({ type: 'error', id, error })} />)}
       </div>}
   </div>;

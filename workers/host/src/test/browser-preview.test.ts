@@ -38,6 +38,9 @@ describe("isolated browser preview origin", () => {
     expect(csp).not.toContain("'unsafe-eval'");
     const js = await serveBrowserPreview(new Request(`${origin}/preview/runtime.js`), env);
     expect(js.headers.get("content-type")).toContain("javascript");
+    // The draft typecheck worker (#1019).
+    const worker = await serveBrowserPreview(new Request(`${origin}/preview/typecheck.js`), env);
+    expect(await worker.text()).toBe("apps/console/.r/release-1/preview/typecheck.js");
   });
 
   it.each(["/index.html", "/sw.js", "/preview/secret.json", "/preview/%2e%2e/index.html", "/app/build", "/preview/runtime.js/extra"])(

@@ -484,6 +484,73 @@ test('local SVG assets and stylesheets retain real browser URLs and CSS order', 
   expect(errors).toEqual([]);
 });
 
+async function typecheckOf(page: Page): Promise<string[]> {
+  type Event = { type: string; errors?: string[] };
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() =>
+          (window as unknown as { previewEvents: Event[] }).previewEvents.some(
+            (event) => event.type === 'typecheck',
+          ),
+        ),
+      { timeout: 150_000 },
+    )
+    .toBe(true);
+  return page.evaluate(
+    () =>
+      (window as unknown as { previewEvents: Event[] }).previewEvents.find(
+        (event) => event.type === 'typecheck',
+      )!.errors!,
+  );
+}
+
+test('the draft is typechecked with its own tsconfig: the starter is clean (#1019)', async ({
+  page,
+}) => {
+  await prepare(page);
+  const files = substituteAppName(
+    getTemplateFiles(APP_STARTER_CONFIG, 'generic', 'standalone'),
+    'preview-test',
+    'Preview Test',
+  );
+  await preview(page, files, '9'.repeat(64));
+  expect(await typecheckOf(page)).toEqual([]);
+});
+
+test('type errors CI would fail on are reported for the revision, with file and position (#1019)', async ({
+  page,
+}) => {
+  await prepare(page);
+  const files = substituteAppName(
+    getTemplateFiles(APP_STARTER_CONFIG, 'generic', 'standalone'),
+    'preview-test',
+    'Preview Test',
+  );
+  // The three mistakes of the lingualisten build that failed CI.
+  files['web/src/App.tsx'] = files['web/src/App.tsx']!.replace(
+    'PageHeader, Shell }',
+    'PageHeader, Shell, type SettingSpec }',
+  );
+  files['web/src/Broken.tsx'] = [
+    'import { useSetting } from "@freeappstore/sdk/ui";',
+    'export function Broken() {',
+    '  const speed = useSetting<string>("speed");',
+    '  const rates: Record<string, number> = {};',
+    '  const tags: string[] = undefined as string[] | undefined;',
+    '  return <p>{rates[speed]}{tags}</p>;',
+    '}',
+  ].join('\n');
+  const events = await preview(page, files, 'd'.repeat(64));
+  // A type error does not stop the draft from running: the preview still compiles.
+  expect(events.some((event) => event.type === 'running')).toBe(true);
+  const errors = await typecheckOf(page);
+  expect(errors.join('\n')).toMatch(/web\/src\/App\.tsx\(\d+,\d+\) TS2305: .*SettingSpec/);
+  expect(errors.join('\n')).toMatch(/web\/src\/Broken\.tsx\(5,\d+\) TS2322: .*string\[\] \| undefined/);
+  expect(errors.join('\n')).toMatch(/web\/src\/Broken\.tsx\(6,\d+\) TS2538: /);
+  expect(errors.every((error) => error.length <= 400)).toBe(true);
+});
+
 test('an early runtime error remains failed when module execution finishes', async ({ page }) => {
   await prepare(page);
   const files = substituteAppName(

@@ -187,5 +187,21 @@ async function start(files) {
     }
     throw error;
   }
-  if (!failed) send('running');
+  if (!failed) { send('running'); typecheck(files); }
+}
+
+/** Typecheck the draft in a worker once it is running, and report what CI's `tsc` would (#1019).
+ *  A check that cannot finish reports nothing: no result must never read as "has errors". */
+function typecheck(files) {
+  let worker;
+  const done = () => { clearTimeout(timer); worker?.terminate(); };
+  const timer = setTimeout(done, 150000);
+  try { worker = new Worker('/preview/typecheck.js'); } catch { clearTimeout(timer); return; }
+  worker.onerror = (event) => { event.preventDefault(); done(); };
+  worker.onmessage = ({ data }) => {
+    if (data?.type === 'result' && Array.isArray(data.errors)) send('typecheck', { errors: data.errors.slice(0, 26).map((error) => String(error).slice(0, 400)) });
+    done();
+  };
+  const sources = Object.entries(files).filter(([path, text]) => typeof text === 'string' && /\.(?:tsx?|json)$/.test(path));
+  worker.postMessage({ type: 'check', files: Object.fromEntries(sources) });
 }

@@ -8,13 +8,15 @@ interface Props {
   onStatus: (id: string, message: string) => void;
   onRunning: (id: string) => void;
   onError: (id: string, error: string) => void;
+  /** What the app's tsc finds in this revision; never called when the check could not finish (#1019). */
+  onTypecheck: (id: string, errors: string[]) => void;
 }
 
 /** A stable runtime instance: source is sent once and compilation finishes once. */
-export function PreviewFrame({ attempt, origin, visible, onStatus, onRunning, onError }: Props) {
+export function PreviewFrame({ attempt, origin, visible, onStatus, onRunning, onError, onTypecheck }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const handlers = useRef({ onStatus, onRunning, onError });
-  handlers.current = { onStatus, onRunning, onError };
+  const handlers = useRef({ onStatus, onRunning, onError, onTypecheck });
+  handlers.current = { onStatus, onRunning, onError, onTypecheck };
   useEffect(() => {
     let channel: MessageChannel | null = null;
     let closed = false;
@@ -37,6 +39,9 @@ export function PreviewFrame({ attempt, origin, visible, onStatus, onRunning, on
         if (data.revision !== attempt.snapshot.revision) return;
         if (data.type === 'status' && typeof data.message === 'string') handlers.current.onStatus(attempt.id, data.message.slice(0, 120));
         if (data.type === 'running' && !failed) { clearTimeout(timeout); handlers.current.onRunning(attempt.id); }
+        if (data.type === 'typecheck' && Array.isArray(data.errors) && data.errors.length <= 26 && data.errors.every((error: unknown) => typeof error === 'string')) {
+          handlers.current.onTypecheck(attempt.id, data.errors.map((error: string) => error.slice(0, 400)));
+        }
         if (data.type === 'error' && typeof data.error === 'string') {
           failed = true;
           clearTimeout(timeout);
