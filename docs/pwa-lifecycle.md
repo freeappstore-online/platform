@@ -37,14 +37,22 @@ after upgrading dependencies so it uses the newly installed SDK.
 
 The SDK owns registration; `injectRegister` is disabled. `skipWaiting` is disabled
 even if an old config requested it. A waiting worker prompts the user to activate.
-After a different worker takes control, a separate button offers page reload.
-Neither a controller change nor another tab's activation reloads a page.
+By default, after a different worker takes control, a separate button offers page
+reload. Neither a controller change nor another tab's activation reloads a page.
+Apps may opt into `startPwa({ reloadOnActivate: true })` to reload once after this
+tab explicitly accepts and completes an update. Busy guards are checked again
+before that reload; if blocked, a manual **Reload app** action remains.
 A page that was hard-reloaded starts without a controlling worker; an update it
 activates is still followed by the reload offer. A click that a busy guard refuses
 tells the user to save or finish their work first.
 The notice also follows the activated worker's own state, since not every browser
 hands such a page to the new worker. If the worker has not activated after 10
-seconds, **Activate update** becomes usable again.
+seconds, **Activate update** becomes usable again, a visible failure explains
+recovery, and `onError` receives the timeout. Message-send failures also surface
+an error and permit retry. A later confirmed activation clears a stale failure
+and offers **Reload app**, without unexpectedly reloading after the timed-out
+attempt. No failure recovery clears caches, unregisters the worker or deletes
+preferences.
 
 Register guards for **every** workflow that has unsaved or active work:
 
@@ -60,7 +68,7 @@ still preserves the current page until its user requests a guarded reload.
 There is no claim that `registerType` alone reloads every tab.
 
 During upgrade from a legacy autoUpdate worker, a newly loaded page uses this
-runtime immediately and never automatically reloads on `controllerchange`. An
+runtime immediately and does not reload for an unrelated `controllerchange`. An
 already open page still running legacy application JavaScript cannot be patched
 retroactively; save work and close/reopen those pages when adopting this release.
 The old active worker may activate the first upgraded worker automatically; the

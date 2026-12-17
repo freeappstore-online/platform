@@ -12,10 +12,11 @@ import { pwaOptions } from './pwa-config.js';
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
-async function setup({ controller = {} as ServiceWorker | null } = {}) {
+async function setup({ controller = {} as ServiceWorker | null, reloadOnActivate = false } = {}) {
   const serviceWorker = new EventTarget() as ServiceWorkerContainer;
   Object.defineProperty(serviceWorker, 'controller', { value: controller, writable: true });
   const waiting = Object.assign(new EventTarget(), { postMessage: vi.fn(), state: 'installed' });
@@ -23,10 +24,11 @@ async function setup({ controller = {} as ServiceWorker | null } = {}) {
   Object.assign(serviceWorker, { register: vi.fn().mockResolvedValue(registration) });
   Object.defineProperty(navigator, 'serviceWorker', { value: serviceWorker, configurable: true });
   const reload = vi.fn();
-  const pwa = startPwa({ reload });
+  const onError = vi.fn();
+  const pwa = startPwa({ reload, reloadOnActivate, onError });
   cleanups.push(pwa.dispose);
   await pwa.ready;
-  return { pwa, serviceWorker, waiting, reload };
+  return { pwa, serviceWorker, waiting, reload, onError };
 }
 it('defers activation with dirty forms and active recordings, and checks again before reload', async () => {
   const { pwa, serviceWorker, waiting, reload } = await setup();
@@ -383,4 +385,64 @@ it('can be disabled without DOM, registration or install listeners while preserv
   pwa.addBusyGuard(guard)();
   expect(guard).not.toHaveBeenCalled();
   pwa.dispose();
+});
+
+it('surfaces a stalled activation and reports it without clearing user data (#910)', async () => {
+  vi.useFakeTimers();
+  const { pwa, waiting, onError, reload } = await setup({ reloadOnActivate: true });
+  pwa.activate();
+  vi.advanceTimersByTime(10_000);
+  expect(document.body.textContent).toContain('The update did not start');
+  expect(onError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'PWA update activation timed out.' }),
+  );
+  waiting.state = 'activated';
+  waiting.dispatchEvent(new Event('statechange'));
+  expect(reload).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain('The update did not start');
+  expect(document.querySelector('button')?.textContent).toBe('Reload app');
+  expect(pwa.reload()).toBe(true);
+});
+
+it('shows send failures and allows an explicitly accepted retry (#910)', async () => {
+  const { pwa, waiting, onError } = await setup();
+  waiting.postMessage.mockImplementationOnce(() => {
+    throw new Error('worker gone');
+  });
+  expect(pwa.activate()).toBe(false);
+  expect(document.body.textContent).toContain('The update could not start');
+  expect(onError).toHaveBeenCalledOnce();
+  expect(pwa.activate()).toBe(true);
+});
+
+it('opts into one reload after accepted activation, deduplicating both browser signals', async () => {
+  const { pwa, waiting, serviceWorker, reload } = await setup({ reloadOnActivate: true });
+  expect(pwa.activate()).toBe(true);
+  expect(reload).not.toHaveBeenCalled();
+  waiting.state = 'activated';
+  waiting.dispatchEvent(new Event('statechange'));
+  Object.defineProperty(serviceWorker, 'controller', { value: {} });
+  serviceWorker.dispatchEvent(new Event('controllerchange'));
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it('rechecks busy guards before an opted-in reload and never reloads later automatically', async () => {
+  const { pwa, waiting, reload } = await setup({ reloadOnActivate: true });
+  let busy = false;
+  pwa.addBusyGuard(() => busy);
+  pwa.activate();
+  busy = true;
+  waiting.state = 'activated';
+  waiting.dispatchEvent(new Event('statechange'));
+  expect(reload).not.toHaveBeenCalled();
+  busy = false;
+  expect(reload).not.toHaveBeenCalled();
+  expect(pwa.reload()).toBe(true);
+});
+
+it('does not opt an unrelated tab activation into automatic reload', async () => {
+  const { serviceWorker, reload } = await setup({ reloadOnActivate: true });
+  Object.defineProperty(serviceWorker, 'controller', { value: {} });
+  serviceWorker.dispatchEvent(new Event('controllerchange'));
+  expect(reload).not.toHaveBeenCalled();
 });

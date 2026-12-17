@@ -1,8 +1,10 @@
-/** Update activation and page reload are deliberately separate user actions. */
+/** Updates require an explicit action; apps may opt into a guarded reload after activation. */
 export interface PwaOptions {
   /** Disable initialization in development or other non-PWA contexts. Defaults to true. */
   enabled?: boolean;
   swUrl?: string;
+  /** Reload only after this tab accepts an update and its busy guards permit it. */
+  reloadOnActivate?: boolean;
   /** Describe only features which actually work without a server. */
   offlineFeatures?: string[];
   /** Called at the moment of each action. Throwing also blocks the action. */
@@ -75,6 +77,8 @@ export function startPwa(options: PwaOptions = {}) {
   let disposed = false;
   let activated = false;
   let activating = false;
+  let reloadRequested = false;
+  let activationError = '';
   const installOwner = Symbol('PWA controller');
   let controller = navigator.serviceWorker?.controller;
   const panel = document.createElement('aside');
@@ -112,18 +116,23 @@ export function startPwa(options: PwaOptions = {}) {
     const waiting = Boolean(registration?.waiting);
     panel.hidden =
       dismissed ||
-      (!waiting && !activated && (navigator.onLine || !options.offlineFeatures?.length));
+      (!waiting &&
+        !activated &&
+        !activationError &&
+        (navigator.onLine || !options.offlineFeatures?.length));
     status.textContent = blocked
       ? 'Save or finish what you are doing, then try again.'
-      : activated
-        ? 'Update activated. Reload when your work is saved.'
-        : waiting
-          ? 'An update is ready. Save edits and finish recordings before updating.'
-          : navigator.onLine
-            ? ''
-            : options.offlineFeatures?.length
-              ? `Offline. Available: ${options.offlineFeatures.join(', ')}.`
-              : '';
+      : activationError
+        ? activationError
+        : activated
+          ? 'Update activated. Reload when your work is saved.'
+          : waiting
+            ? 'An update is ready. Save edits and finish recordings before updating.'
+            : navigator.onLine
+              ? ''
+              : options.offlineFeatures?.length
+                ? `Offline. Available: ${options.offlineFeatures.join(', ')}.`
+                : '';
     action.hidden = !waiting && !activated;
     action.textContent = activated
       ? 'Reload app'
@@ -136,10 +145,15 @@ export function startPwa(options: PwaOptions = {}) {
     const worker = registration?.waiting;
     if (disposed || activating || busy() || !worker) return false;
     activating = true;
+    reloadRequested = Boolean(options.reloadOnActivate);
+    activationError = '';
     try {
       worker.postMessage({ type: 'SKIP_WAITING' });
     } catch (error) {
       activating = false;
+      reloadRequested = false;
+      activationError =
+        'The update could not start. Try again, or close all windows of this app and reopen it.';
       options.onError?.(error);
       render();
       return false;
@@ -148,20 +162,36 @@ export function startPwa(options: PwaOptions = {}) {
     // new worker, so follow the worker itself, and let the user retry if it
     // stays put (#605).
     const settle = () => {
-      if (!activating || worker.state === 'activating') return;
-      activated = worker.state === 'activated';
+      if (disposed || worker.state === 'activating') return;
+      const completed = worker.state === 'activated';
+      if (!activating && !completed) return;
+      activated = completed;
       activating = false;
+      if (completed) activationError = '';
       changedState();
+      finishActivation();
     };
     worker.addEventListener('statechange', settle);
     clearTimeout(retryTimer);
     retryTimer = setTimeout(() => {
       if (!activating) return;
       activating = false;
+      reloadRequested = false;
+      activationError =
+        'The update did not start. Try again, or close all windows of this app and reopen it.';
+      options.onError?.(new Error('PWA update activation timed out.'));
       render();
     }, 10_000);
     render();
     return true;
+  }
+  function finishActivation() {
+    if (!activated || !reloadRequested) return;
+    reloadRequested = false;
+    activationError = '';
+    clearTimeout(retryTimer);
+    // Another tab, a failed attempt or a later-unblocked guard must never trigger a surprise reload.
+    reload();
   }
   function reload() {
     if (disposed || !activated || busy()) return false;
@@ -192,9 +222,11 @@ export function startPwa(options: PwaOptions = {}) {
     if (activating || (controller && next !== controller)) {
       activated = true;
       activating = false;
+      activationError = '';
     }
     controller = next;
     changedState();
+    finishActivation();
   };
   const watched = new Set<ServiceWorker>();
   const watch = () => {
