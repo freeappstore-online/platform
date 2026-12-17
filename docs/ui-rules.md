@@ -46,6 +46,16 @@ tablet or desktop layout requirements. The rules below it still apply.
 - **Keep the main task obvious.** Give the primary action a clear label and keep
   it reachable. Collapse optional details before hiding core actions. Preserve
   in-progress work, such as a playing mix, when the user switches tabs or goes back.
+- **Let content scroll, not the controls people need to operate it.** Essential
+  screen-wide controls are directly reachable when the screen opens and while
+  browsing long content. For example, keep Search and Filter reachable on a song
+  list, or Play/Pause and Stop on a player, without scrolling back through items.
+  A compact toolbar, a persistent action, or a clearly labelled one-tap panel
+  can meet this rule; a fixed bar is not mandatory. Item actions stay beside the
+  item, and long forms and optional settings may scroll or use steps. If controls
+  compete for space, group secondary actions or split the workflow rather than
+  shrinking text or touch targets. Verify at the top and bottom of a long list
+  on a small phone at normal and enlarged text.
 - **Design for fingers, the keyboard, and screen edges.** Apply the touch-target,
   input, and safe-area rules below. Check that the focused input and its next
   action remain reachable with the keyboard open, and that the last item scrolls
