@@ -1,6 +1,6 @@
 # VibeCode Agent
 
-AI-powered app builder for [FreeAppStore](https://freeappstore.online). Users describe an app in natural language, the agent builds it with React + Vite, and deploys it to R2 via GitHub Actions.
+AI-powered app builder for [FreeAppStore](https://freeappstore.online). Users describe an app in natural language, an orchestrator plans the work as a backlog of tasks, the agent builds them one at a time with React + Vite, and the orchestrator publishes the draft to R2 via GitHub Actions (tasks never deploy). See [docs/builder.md](../../docs/builder.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Deployed at `agent.freeappstore.online`. Called by the [VibeCode frontend](https://freeappstore.online/app/build).
 
@@ -11,7 +11,10 @@ Cloudflare Worker + Durable Objects. Each chat session is a DO instance that hol
 ```
 src/
 ├── index.ts          Worker entry — routes to DO sessions
-├── session.ts        Durable Object — chat, deploy, import
+├── session.ts        Durable Object — chat, orchestrator runs, deploy, import
+├── orchestrator.ts   Backlog, fix tasks, planner tools
+├── budget.ts         Step/token budgets
+├── repo-sync.ts      Sync of commits made outside the builder
 ├── agent.ts          Agent loop — system prompt + tool dispatch
 ├── deploy.ts         GitHub repo creation + code push
 ├── infra.ts          Read-only GitHub Actions / audit queries

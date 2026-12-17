@@ -165,7 +165,7 @@ See the full [SDK Reference](sdk.md).
 
 ## Using VibeCode (AI builder)
 
-Don't want to code? Go to [freeappstore.online/app/build](https://freeappstore.online/app/build), describe your app in plain English, and the AI builds and deploys it for you. VibeCode apps start inside the same `Shell`, with working navigation from the first render.
+Don't want to code? Go to [freeappstore.online/app/build](https://freeappstore.online/app/build), describe your app in plain English, and the AI builds it task by task and publishes it for you ([how it works](builder.md)). VibeCode apps start inside the same `Shell`, with working navigation from the first render.
 
 ## Next steps
 

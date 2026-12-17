@@ -19,7 +19,7 @@ it bundles, with the CLI's sign-in (`~/.fas/config.json`), so it behaves exactly
 
 ### Via VibeCode (AI builder)
 
-Go to [freeappstore.online/app/build](https://freeappstore.online/app/build), describe your app, and the AI builds + deploys it.
+Go to [freeappstore.online/app/build](https://freeappstore.online/app/build), describe your app, and the AI plans the work as tasks, builds them and publishes it ([how it works](builder.md)).
 
 ## What `fas publish` does
 

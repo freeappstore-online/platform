@@ -110,6 +110,7 @@ const DEVELOPER_DOCS = [
   'docs/live.md',
   'docs/cli.md',
   'docs/publishing.md',
+  'docs/builder.md',
   'docs/proxy-and-keys.md',
   'docs/platform-limits.md',
   'docs/photo-uploads.md',

@@ -25,11 +25,11 @@
         },
         {
           "name": "agent_build",
-          "description": "Hand a prompt to the VibeCode agent; it writes the code and deploys it (uses your vaulted AI key)"
+          "description": "Hand a prompt to the VibeCode agent: it plans tasks, writes the code, and publishes when they are done (uses your vaulted AI key)"
         },
         {
           "name": "agent_status",
-          "description": "Poll an agent_build session for app id, deploy phase, live URL"
+          "description": "Poll an agent_build session for app id, deploy phase, live URL, a waiting task's question"
         },
         {
           "name": "list_apps",

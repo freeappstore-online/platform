@@ -25,8 +25,9 @@ Remote MCP server for AI agents to interact with the FreeAppStore platform.
 
 | Tool | Auth | Description |
 |------|------|-------------|
-| `agent_build` | FAS token | Hand a natural-language prompt to the VibeCode agent (`agent.freeappstore.online`); it writes the code AND deploys, using your **vaulted AI key** (provider must be in your vault, e.g. anthropic). Long-running; returns a `session_id`. |
-| `agent_status` | FAS token | Poll an `agent_build` session — app id, deploy phase, live URL. |
+| `agent_build` | FAS token | Hand a natural-language prompt to the VibeCode orchestrator (`agent.freeappstore.online`); it plans tasks, the agent writes the code into the draft, and the orchestrator publishes when the backlog is done (tasks never deploy). Uses your **vaulted AI key** (provider must be in your vault, e.g. anthropic). Long-running; returns a `session_id`. |
+| `agent_status` | FAS token | Poll an `agent_build` session — app id, deploy phase, live URL, a waiting task's question. |
+| `agent_backlog` / `agent_backlog_edit` | Own session | Read the backlog and budgets; approve, reorder, remove, publish, pause, resume, set budgets. |
 
 Note: `create_app`/`update_files` need no AI key (the client model is the author);
 `agent_build` needs a funded key in your FreeAppStore vault for the chosen provider.

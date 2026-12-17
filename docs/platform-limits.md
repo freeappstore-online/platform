@@ -116,6 +116,11 @@ AI provider hosts are blocked from app secrets -- use the user key vault.
 | Stored message data per user | 100 MB (bytes, not characters) | `413` |
 | Body of one session write | 2 MB (bytes) | `413` |
 | Messages kept per session | last 300 | Older messages trimmed |
+| Source per project | 5 MB, 200 files, 512 KB per file | Tool error to the agent |
+| Budget per task | 25 steps, 1.5M tokens (steps 5-60) | Task waits for you: continue or skip |
+| Budget per project | 400 steps, 10M tokens | Backlog holds until raised |
+
+The budgets are defaults you can change in the builder. See [VibeCode builder](builder.md).
 
 ## Data rooms
 

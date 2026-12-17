@@ -46,7 +46,7 @@ In Cursor (and other MCP clients), add a server whose command is `npx mcp-remote
 There are **two modes**:
 
 1. **Your editor's AI writes the code, the MCP ships it.** Claude (or Cursor) generates the app locally, then calls the MCP tools to provision and push it: `create_app`, `update_files`, `read_file`, `list_files`.
-2. **You just prompt — the platform's VibeCode agent writes + deploys it.** Hand the build off entirely: `agent_build` kicks off a server-side VibeCode run (using an AI key from your vault), and `agent_status` polls progress. No local code needed.
+2. **You just prompt — the platform's VibeCode agent builds and publishes it.** Hand the build off entirely: `agent_build` hands a prompt to a server-side VibeCode run (using an AI key from your vault), which plans tasks and publishes when they are done; `agent_status` and `agent_backlog` follow progress. No local code needed.
 
 Authenticated tools use your `fas login` session token. Pass it to the server via the mcp-remote `--header` flag:
 

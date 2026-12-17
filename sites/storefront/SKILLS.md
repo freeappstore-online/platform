@@ -1170,7 +1170,7 @@ claude mcp add freeappstore -- \
 The MCP supports both "I write the code" and "the platform writes the code":
 
 1. **Your AI writes the code, MCP ships it.** Use `create_app` to provision + scaffold + deploy, then `update_files` / `read_file` / `list_files` to iterate on the repo. You author every file; the MCP just provisions and pushes.
-2. **You prompt, the platform's VibeCode agent writes + deploys it.** Use `agent_build` with a natural-language prompt — the server-side VibeCode agent writes the code and deploys it for you, using *your* vaulted AI key (so the provider you pick must match a key in your vault). Poll with `agent_status`.
+2. **You prompt, the platform's VibeCode agent writes + deploys it.** Use `agent_build` with a natural-language prompt — the server-side VibeCode orchestrator plans it as tasks, the agent writes the code one task at a time, and the orchestrator publishes the app when they are done, using *your* vaulted AI key (so the provider you pick must match a key in your vault). Follow it with `agent_backlog` and `agent_status`.
 
 ### Tool reference
 
@@ -1187,8 +1187,10 @@ The MCP supports both "I write the code" and "the platform writes the code":
 
 | Tool | Signature | What it does |
 |---|---|---|
-| `agent_build` | `(prompt, provider?, model?, session_id?)` | The platform's VibeCode agent writes + deploys an app from your prompt. `provider` is `anthropic`\|`openai`\|`openrouter`\|`google` and must match a key in your vault. Pass `session_id` to continue an existing build. |
-| `agent_status` | `(session_id)` | Poll a running `agent_build`. |
+| `agent_build` | `(prompt, provider?, model?, session_id?, task_id?)` | The platform's VibeCode agent builds an app from your prompt: the orchestrator plans tasks, they run one at a time, and it publishes when done. `provider` is `anthropic`\|`openai`\|`openrouter`\|`google` and must match a key in your vault. Pass `session_id` to continue a build; add `task_id` to answer a task that is waiting for you or follow up on a finished one. |
+| `agent_status` | `(session_id)` | Poll a running `agent_build`; shows a waiting task's question. |
+| `agent_backlog` | `(session_id)` | The task list: started and upcoming tasks, budget use, awaiting approval or paused. |
+| `agent_backlog_edit` | `(session_id, action, …)` | `approve` a new app's first plan (nothing runs until you do), `reorder` / `remove` upcoming tasks, `publish`, `pause` / `resume`, or `budget` (step and token caps). |
 
 **Inspect & reference:**
 
@@ -1215,7 +1217,8 @@ update_files(app_id="habit-tracker",
 # Mode 2 — you prompt, the VibeCode agent writes + deploys it
 agent_build(prompt="A pomodoro timer with a focus log and dark mode",
             provider="anthropic")
-agent_status(session_id="…")   # poll until deployed
+agent_backlog_edit(session_id="…", action="approve")   # a new app's first plan waits for approval
+agent_status(session_id="…")   # poll until published
 ```
 
 ## Infrastructure

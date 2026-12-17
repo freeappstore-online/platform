@@ -42,13 +42,17 @@ Settings > MCP > Add Server: `npx mcp-remote https://mcp.freeappstore.online/mcp
 | `create_app` | Provision repo + hosting + listing, scaffold template, deploy live at `<id>.freeappstore.online` |
 | `update_files` | Write/overwrite files in an app you own; auto-redeploys in ~30-60s |
 
-### Build — let the VibeCode agent write code (your account + usable AI provider connection)
+### Build — let the VibeCode agent write and publish the code (your account + usable AI provider connection)
 
 | Tool | Description |
 |------|-------------|
-| `agent_build` | Hand a prompt to the VibeCode agent; it writes the code and deploys it |
-| `agent_status` | Poll an agent_build session for progress and live URL |
-| `agent_activity` | Read your conversation with the build agent for a session you own: prompts, replies, tool actions |
+| `agent_build` | Send a message to a VibeCode project's orchestrator. It plans tasks in a backlog, the agent writes the code into the draft one task at a time, and the orchestrator publishes when the backlog is done. Pass `task_id` to answer a waiting task or follow up on a finished one |
+| `agent_status` | Poll a session for progress, a task's question ("Needs you") and live URL |
+| `agent_activity` | Read your conversation with the build agent for a session you own: prompts, replies, tool actions, questions |
+| `agent_backlog` | Read the backlog: started and upcoming tasks, budget use, whether it awaits approval or is paused |
+| `agent_backlog_edit` | `approve` a proposed backlog, `reorder` or `remove` upcoming tasks, `publish` the draft, `pause` / `resume`, or set the step and token caps (`budget`) |
+
+How the backlog, budgets and publishing work: [VibeCode builder](builder.md).
 
 ### Read (any connected account)
 
@@ -108,8 +112,10 @@ Expected tool flow:
 ```
 "Build me a pomodoro timer and deploy it as pomodoro."
 Expected tool flow:
-1. agent_build      → VibeCode agent writes + deploys (uses a supported provider connection or vaulted key)
-2. agent_status     → poll until live URL is ready
+1. agent_build      → orchestrator plans tasks (uses a supported provider connection or vaulted key)
+2. agent_backlog_edit approve → a new app's first plan waits for approval
+3. agent_backlog / agent_status → follow the tasks; answer a waiting one with agent_build + task_id
+4. the orchestrator publishes when the backlog is done; agent_status shows the live URL
 ```
 
 ### Debug a failing deploy
@@ -141,9 +147,9 @@ Expected tool flow:
 - Update files in apps you own (auto-redeploys)
 
 **Agent** (your account + usable AI provider connection):
-- Trigger VibeCode agent builds
-- Poll agent build status
-- Read your agent build conversation
+- Send requests to a project's VibeCode orchestrator and answer its tasks
+- Poll agent build status, read the backlog and the build conversation
+- Approve, reorder, remove, publish, pause, resume and set budgets on the backlog
 
 **Not supported via MCP:**
 - Deleting apps or repos

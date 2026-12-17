@@ -93,6 +93,7 @@ jobs:
             - PWA lifecycle: pwa-lifecycle.md
             - CLI: cli.md
             - Publishing: publishing.md
+            - VibeCode builder: builder.md
             - Proxy & Keys: proxy-and-keys.md
             - Temporary photos: photo-uploads.md
             - Phone companion: native-companion.md

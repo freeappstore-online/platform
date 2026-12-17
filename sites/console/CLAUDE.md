@@ -9,6 +9,9 @@ app management, self-service publish, and the **VibeCode AI builder**.
   auth, which reads the same `fas:session` key the SDK writes, so the session is
   shared. `create.freeappstore.online` now 301s to `/app/build`. Lazy-loaded so it
   stays out of the console's initial bundle. Edit builder code under `web/src/builder/`.
+- Builder behaviour (orchestrator backlog, task threads, budgets, publish, pause, Remote AI tools in
+  `web/src/builder/lib/remoteTools.ts`): see `docs/builder.md` at the repo root. Tasks never deploy; the
+  orchestrator publishes.
 - The router in `web/src/App.tsx` is a small custom path router; it computes a
   `BASE` (`/app` under the storefront proxy, else `''`) so routes work at both
   `freeappstore.online/app/*` and the `console.freeappstore.online` origin.

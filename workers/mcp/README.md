@@ -43,12 +43,12 @@ Streamable HTTP transport at `https://mcp.freeappstore.online/mcp`
 | `read_file` | None | Read one file from a public app repo |
 | `create_app` | FAS token | Provision repo + hosting + listing and scaffold the starter (`dry_run` supported) |
 | `update_files` | Owner | Write/overwrite files in an app you own; auto-redeploys (`dry_run` supported) |
-| `agent_build` | FAS token + AI key | Hand a prompt to the VibeCode agent, which writes and deploys the app |
+| `agent_build` | FAS token + AI key | Send a message to the VibeCode orchestrator: it plans tasks, the agent writes the code into the draft, and the orchestrator publishes when the backlog is done. `task_id` answers a waiting task or follows up on a finished one |
 | `agent_status` | Own session | Check an owned MCP or Console builder session for progress and live URL |
 | `agent_activity` | Own session | Read your conversation with the build agent for a session |
 | `agent_diagnostics` | Own session + read scope | Inspect retained phase, step/check evidence, deployment and preview diagnostics |
-| `agent_backlog` | Own session + read scope | Read the project's backlog: started tasks in time order, then upcoming tasks in run order, and whether a proposed backlog awaits approval |
-| `agent_backlog_edit` | Own session + runtime scope | Approve a proposed backlog, reorder or remove upcoming tasks (started tasks cannot move) |
+| `agent_backlog` | Own session + read scope | Read the project's backlog: started tasks in time order, then upcoming tasks in run order, budget use, and whether a proposed backlog awaits approval or is paused |
+| `agent_backlog_edit` | Own session + runtime scope | `approve` a proposed backlog, `reorder` or `remove` upcoming tasks (started tasks cannot move), `publish` the draft, `pause` / `resume`, set the step and token caps (`budget`) |
 | `mcp_audit_log` | FAS token | Your recent MCP audit events (writes, dry-runs, denials), newest first |
 
 `MCP_READ_ONLY=1` refuses every non-read tool server-wide. `create_app`, `update_files` and

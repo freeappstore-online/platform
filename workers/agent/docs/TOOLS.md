@@ -4,7 +4,7 @@
 
 | Tool | Description | Auth |
 |------|-------------|------|
-| `write_file` | Create or overwrite a project file (max 200 KB) | None |
+| `write_file` | Create or overwrite a project file (max 200 KB; project max 5 MB / 200 files) | None |
 | `edit_file` | Exact-text replacements in an existing file (all-or-nothing) | None |
 | `read_file` | Read a project file as numbered lines, paged (offset/limit) | None |
 | `list_files` | List all project files | None |
@@ -12,12 +12,18 @@
 | `search_files` | Grep across all project files | None |
 | `run_compliance_check` | Validate project against platform rules | None |
 
+`read_file` returns up to 2,000 lines (80,000 characters) per page and ends with
+`[lines A-B of N; continue with offset B+1]`. `edit_file` takes `edits: [{old_text, new_text}]`; each
+`old_text` must occur exactly once and either all edits apply or none. The task agent also has
+`ask_user({question, options?})`, which ends the step and sets the task to `needs_input` until the
+user answers.
+
 ## Infra tools (server-side, needs secrets)
 
 | Tool | Description | Auth |
 |------|-------------|------|
-| `deploy` | Create GitHub repo + push code → GitHub Actions deploys to R2 (preview only — no DNS, no registry) | Session-scoped (sets appId) |
-| `push_update` | Push code update to existing app | Session-scoped (must match appId) |
+| `deploy` | Orchestrator only. Create GitHub repo + push code → GitHub Actions deploys to R2 (preview only — no DNS, no registry) | Session-scoped (sets appId) |
+| `push_update` | Orchestrator only. Push code update to existing app | Session-scoped (must match appId) |
 | `check_deploy_status` | Check GitHub Actions deploy status | Session-scoped |
 | `get_build_logs` | Read GitHub Actions build logs | Session-scoped |
 | `get_ci_results` | Read GitHub Actions check results | Session-scoped |
@@ -25,9 +31,13 @@
 | `list_deployed_apps` | List all apps in registry | Any session |
 | `fetch_url` | Fetch a public HTTPS URL | SSRF-protected |
 
+Task agents are not given `deploy` or `push_update`, and a call to one is refused
+("Tasks do not deploy..."). Tasks update the draft; the orchestrator publishes it as its own task
+(see [docs/builder.md](../../../docs/builder.md)), through the same checks described below.
+
 ## Deploy vs Publish
 
-The `deploy` tool creates a **preview** — not a published store listing:
+The `deploy` tool (run by the orchestrator's publish) creates a **preview** — not a published store listing:
 
 | | Deploy (agent) | Publish (publisher portal) |
 |---|---|---|
@@ -68,13 +78,12 @@ modules the CLI-only `fsFileSource` imports, so `tsc` can check the shared
 files. They are never bundled. A change under `packages/compliance/` redeploys
 the agent (`deploy-agent.yml` paths).
 
-The other rules are advisory: the model is told to fix failures before
-deploying, and app CI gates them after the push. Payments and ads are a hard
-gate. `deploy` and `push_update` run the two shared checks first, next to the
+The other rules are advisory: the model is told to fix failures in the draft, and app CI gates them after the push. Payments and ads are a hard
+gate. The orchestrator's `deploy` and `push_update` run the two shared checks first, next to the
 build sanity preflight. On a failure they push nothing, set the deploy status
 to `error` ("Compliance check failed: No payments (free tier)"), and return a
-`Deploy BLOCKED` result that names the files and the fix, so the model removes
-the code and deploys again. Both stores forbid both, so the gate applies to
+`Deploy BLOCKED` result that names the files and the fix; the failed publish becomes a fix task that
+removes the code, and the orchestrator publishes again. Both stores forbid both, so the gate applies to
 apps and games.
 
 ## Tool execution flow
@@ -87,7 +96,7 @@ Agent loop (agent.ts)
     │
     ├── File tool? → executeTool() locally → result in conversation
     │
-    └── Infra tool? → collect, break loop
+    └── Infra tool? → collect, break loop (task agents: read-only infra tools only)
                           │
                           ▼
                   Session (session.ts)
