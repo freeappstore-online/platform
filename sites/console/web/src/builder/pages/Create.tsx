@@ -8,7 +8,7 @@ import { ChatMessage } from "../components/ChatMessage";
 import { WorkspacePreview } from "../components/studio/WorkspacePreview";
 import { MyAppsConsole } from "../components/MyAppsConsole";
 import { Segmented } from "../components/studio/Segmented";
-import { ConversationMenu } from "../components/studio/ConversationMenu";
+import { BacklogToggle, ConversationMenu } from "../components/studio/ConversationMenu";
 import { Toolbar } from "../components/studio/Toolbar";
 import { DeployDetails, DeployDot, deployStatus } from "../components/studio/DeployStatusBar";
 import { RemoteAiButton } from "../components/RemoteAiButton";
@@ -315,6 +315,7 @@ export function Create() {
           onChange={setMobileTab}
           options={[{ value: "chat", label: "Code" }, { value: "preview", label: previewUrl ? "Preview ●" : "Preview" }]}
         />
+        <BacklogToggle agent={agent} settings={settings} />
         <RemoteAiButton compact />
         <ConversationMenu agent={agent} settings={settings} onAllProjects={() => navigate("/")} />
       </div>

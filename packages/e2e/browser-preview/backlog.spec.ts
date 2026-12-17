@@ -434,11 +434,10 @@ test('the menu pauses the backlog, the backlog header shows Paused with Resume, 
 
   await expect(upcoming(page)).toContainText('Up next · 2');
   await expect(upcoming(page)).not.toContainText('Paused');
-  await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
-  await page.getByRole('button', { name: /Pause backlog/ }).click();
+  // ⏸ on the bar pauses; it turns into ▶.
+  await page.getByRole('button', { name: 'Pause the backlog', exact: true }).click();
   await expect.poll(() => calls.at(-1)?.path).toBe('/pause');
-  await expect(page.getByRole('button', { name: /Resume backlog \(paused\)/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Run the backlog', exact: true })).toBeVisible();
 
   // The backlog header says so and offers Resume.
   await expect(upcoming(page)).toContainText('Paused · Up next · 2');
@@ -446,5 +445,6 @@ test('the menu pauses the backlog, the backlog header shows Paused with Resume, 
   await expect.poll(() => calls.at(-1)?.path).toBe('/resume');
   expect(calls.at(-1)?.body).toMatchObject({ aiConfig: { provider: 'anthropic' } });
   await expect(upcoming(page)).not.toContainText('Paused');
+  await expect(page.getByRole('button', { name: 'Pause the backlog', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });

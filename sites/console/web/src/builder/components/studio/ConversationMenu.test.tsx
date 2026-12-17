@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BudgetView } from "../../../../../../../packages/cli/src/lib/backlog";
 import type { Agent } from "../../hooks/useAgent";
-import { ConversationMenu } from "./ConversationMenu";
+import { BacklogToggle, ConversationMenu } from "./ConversationMenu";
 import type { StudioSettings } from "./types";
 
 vi.mock("./SettingsPanel", () => ({ SettingsPanel: () => null }));
@@ -65,7 +65,7 @@ describe("ConversationMenu budget (#1045)", () => {
   });
 });
 
-describe("ConversationMenu pause (#1049)", () => {
+describe("BacklogToggle ▶/⏸ (#1049)", () => {
   let host: HTMLDivElement;
   const pauseBacklog = vi.fn();
   const resumeBacklog = vi.fn();
@@ -76,23 +76,22 @@ describe("ConversationMenu pause (#1049)", () => {
       pauseBacklog, resumeBacklog, setOrchestratorModel: vi.fn(),
     } as unknown as Agent;
     await act(async () => {
-      createRoot(host).render(<ConversationMenu agent={agent} settings={settings} onAllProjects={() => {}} />);
+      createRoot(host).render(<BacklogToggle agent={agent} settings={settings} />);
     });
-    await act(async () => { host.querySelector<HTMLButtonElement>("button[aria-label='Conversation menu']")!.click(); });
   };
-  const button = (label: RegExp) => [...host.querySelectorAll("button")].find((b) => label.test(b.textContent ?? ""))!;
+  const toggle = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label='${label}']`)!;
   beforeEach(() => { host = document.createElement("div"); document.body.append(host); pauseBacklog.mockReset(); resumeBacklog.mockReset(); });
   afterEach(() => host.remove());
 
   it("pauses a running backlog", async () => {
     await mount(false);
-    await act(async () => { button(/Pause backlog/).click(); });
+    await act(async () => { toggle("Pause the backlog").click(); });
     expect(pauseBacklog).toHaveBeenCalled();
   });
 
   it("resumes a paused one with the selected model's config", async () => {
     await mount(true);
-    await act(async () => { button(/Resume backlog/).click(); });
+    await act(async () => { toggle("Run the backlog").click(); });
     expect(resumeBacklog).toHaveBeenCalledWith(expect.objectContaining({ provider: "anthropic", model: "claude-sonnet-4-6" }));
   });
 });

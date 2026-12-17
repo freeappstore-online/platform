@@ -46,7 +46,6 @@ export function ConversationMenu({ agent, settings, onAllProjects }: {
             </span>
             <CopyLogButton agent={agent} provider={settings.provider} model={settings.model} />
           </div>
-          <PauseBacklog agent={agent} settings={settings} />
           <SettingsPanel {...settings} />
           <PlannerModel agent={agent} provider={settings.provider} model={settings.model} />
           <Budget agent={agent} settings={settings} />
@@ -63,18 +62,21 @@ export function ConversationMenu({ agent, settings, onAllProjects }: {
   );
 }
 
-/** Hold the backlog: the running task finishes, nothing starts or publishes until Resume (#1049). */
-function PauseBacklog({ agent, settings }: { agent: Agent; settings: StudioSettings }) {
+/** ▶ / ⏸ on the bar: hold the backlog (the running task finishes, nothing starts or publishes) or run it again (#1049). */
+export function BacklogToggle({ agent, settings }: { agent: Agent; settings: StudioSettings }) {
   const paused = agent.orchestrator.paused;
   const aiConfig = () => aiConfigFor(settings);
+  const label = paused ? "Run the backlog" : "Pause the backlog";
   return (
     <button
       type="button"
       onClick={() => void (paused ? agent.resumeBacklog(aiConfig()) : agent.pauseBacklog())}
-      title={paused ? "Start the tasks again" : "The running task finishes; nothing else starts or publishes"}
-      className="min-h-10 w-full cursor-pointer rounded-control-sm border border-line bg-paper px-3 text-left font-semibold text-ink"
+      aria-label={label}
+      aria-pressed={paused}
+      title={paused ? "Paused. Start the tasks again" : "Pause: the running task finishes; nothing else starts or publishes"}
+      className={`inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-control-sm border text-[0.9rem] ${paused ? "border-warning bg-paper text-warning" : "border-line bg-paper text-ink"}`}
     >
-      {paused ? "▶ Resume backlog (paused)" : "⏸ Pause backlog"}
+      <span aria-hidden>{paused ? "▶" : "⏸"}</span>
     </button>
   );
 }

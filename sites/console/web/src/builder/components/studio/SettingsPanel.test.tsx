@@ -51,12 +51,13 @@ describe("SettingsPanel", () => {
 });
 
 describe("Toolbar", () => {
-  it("keeps only the project, remote AI and the ⋯ conversation menu", () => {
-    const agent = { projects: [], tokensIn: 10, tokensOut: 20 } as unknown as Agent;
+  it("keeps only the project, ▶/⏸, remote AI and the ⋯ conversation menu", () => {
+    const agent = { projects: [], tokensIn: 10, tokensOut: 20, orchestrator: { paused: false } } as unknown as Agent;
     const html = renderToStaticMarkup(<MemoryRouter><Toolbar agent={agent} settings={settings}
       onBackToConsole={noop} onPickProject={noop} onCreateProject={noop} onOpenApp={noop} /></MemoryRouter>);
     expect(html).toContain("Select project");
     expect(html).toContain('aria-label="Conversation menu"');
+    expect(html).toContain('aria-label="Pause the backlog"');
     expect(html).toContain('aria-expanded="false"');
     // Back, tokens, copy, settings and keys moved into the menu or the one Settings page.
     expect(html).not.toContain("Back to projects");

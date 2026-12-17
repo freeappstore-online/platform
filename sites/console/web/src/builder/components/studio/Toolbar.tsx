@@ -2,10 +2,10 @@ import { useState } from "react";
 import { ProjectPicker } from "../ProjectPicker";
 import type { Agent } from "../../hooks/useAgent";
 import type { StudioSettings } from "./types";
-import { ConversationMenu } from "./ConversationMenu";
+import { BacklogToggle, ConversationMenu } from "./ConversationMenu";
 import { RemoteAiButton } from "../RemoteAiButton";
 
-/** Desktop chat toolbar: project picker · remote AI · ⋯ conversation menu. */
+/** Desktop chat toolbar: project picker · ▶/⏸ backlog · remote AI · ⋯ conversation menu. */
 export function Toolbar({ agent, settings, onBackToConsole, onPickProject, onCreateProject, onOpenApp }: {
   agent: Agent;
   settings: StudioSettings;
@@ -27,6 +27,7 @@ export function Toolbar({ agent, settings, onBackToConsole, onPickProject, onCre
           <span className="text-[0.6rem] shrink-0">▼</span>
         </button>
         <span className="ml-auto" />
+        <BacklogToggle agent={agent} settings={settings} />
         <RemoteAiButton compact />
         <ConversationMenu agent={agent} settings={settings} onAllProjects={onBackToConsole} />
       </div>
