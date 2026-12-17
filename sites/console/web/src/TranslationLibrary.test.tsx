@@ -98,7 +98,7 @@ it('pages and deduplicates entries, then resets cursor and results on filtering'
   select('Dataset', 'fleurs'); await flush()
   expect(new URL(fetch.mock.calls.at(-1)![0]).searchParams.has('cursor')).toBe(false)
   expect(container.querySelector('article')).toBeNull()
-  expect(container.textContent).toContain('No imported translations match')
+  expect(container.textContent).toContain('No translations match')
   expect(container.textContent).toContain('does not generate missing translations or audio')
 })
 
@@ -113,7 +113,7 @@ it('searches either text through the API and never generates missing phrases', a
   act(() => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
   await flush()
   expect(new URL(fetch.mock.calls.at(-1)![0]).searchParams.get('q')).toBe('missing phrase')
-  expect(container.textContent).toContain('No imported translations match')
+  expect(container.textContent).toContain('No translations match')
   expect(fetch.mock.calls.every(([url]) => new URL(url).pathname === '/v1/translations')).toBe(true)
 })
 
@@ -132,7 +132,7 @@ it('ignores late responses after filters change', async () => {
   select('Recordings', 'yes'); await flush()
   await act(async () => resolveOld(Response.json(page()))); await flush()
   expect(container.querySelector('article')).toBeNull()
-  expect(container.textContent).toContain('No imported translations match')
+  expect(container.textContent).toContain('No translations match')
 })
 
 it('keeps loaded results on paging failure and retries the same cursor', async () => {
@@ -154,7 +154,7 @@ it('reports an unavailable API without claiming an empty library', async () => {
   mockFetch(() => fail ? new Response('', { status: 503 }) : Response.json(page()))
   await render()
   expect(container.querySelector('[role="alert"]')!.textContent).toContain("Couldn't load translations")
-  expect(container.textContent).not.toContain('No imported translations match')
+  expect(container.textContent).not.toContain('No translations match')
   fail = false
   act(() => button('Try again').click()); await flush()
   expect(container.querySelectorAll('article')).toHaveLength(1)
@@ -182,7 +182,7 @@ it('reports an exact lookup miss explicitly and only sends public read/lookup re
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
   act(() => button('Look up exact source text').click()); await flush()
-  expect(container.textContent).toContain('Missing: no imported translation for this exact source text.')
+  expect(container.textContent).toContain('Missing: no published translation for this exact source text.')
   expect(container.querySelector('article')).toBeNull()
   expect(fetch.mock.calls.at(-1)![0]).toBe('https://api.freeappstore.online/v1/translations/lookup')
   const init = fetch.mock.calls.at(-1)![1]!
@@ -205,7 +205,7 @@ it('shows exact matches with attribution and respects dataset/audio filters with
   expect(container.textContent).toContain('Exact source lookup: Hello world')
   select('Dataset', 'fleurs'); await flush()
   expect(container.querySelector('article')).toBeNull()
-  expect(container.textContent).toContain('No imported translations match this exact source text and these filters')
+  expect(container.textContent).toContain('No translations match this exact source text and these filters')
   expect(container.textContent).not.toContain('Missing:')
 })
 
@@ -317,7 +317,7 @@ it('ignores an exact lookup response arriving after new filters have loaded', as
   select('Recordings', 'yes'); await flush()
   await act(async () => resolveOld(Response.json({ results: [{ text: entry.sourceText, state: 'found', matches: [entry], total: 1, more: false }] }))); await flush()
   expect(container.querySelector('article')).toBeNull()
-  expect(container.textContent).toContain('No imported translations match this exact source text and these filters')
+  expect(container.textContent).toContain('No translations match this exact source text and these filters')
   expect(container.querySelector('[role="alert"]')).toBeNull()
 })
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { API_URL } from './builder/lib/api'
+import { AudioReport, LibraryReports, type LibraryAuth } from './AudioReports'
 import { BASE } from './SiteNav'
 
 type State = 'all' | 'ready' | 'pending' | 'unavailable'
@@ -24,7 +25,7 @@ const control = 'min-h-[44px] rounded-lg border border-line bg-panel px-3 py-2 t
 const labels = { ready: 'Ready to play', pending: 'Awaiting generation', unavailable: 'Unavailable', missing: 'Missing' }
 
 /** One index of public app recordings and shared speech, preserving their original URLs. */
-export function AudioLibrary() {
+export function AudioLibrary(auth: LibraryAuth = {}) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
   const [state, setState] = useState<State>('all')
@@ -116,7 +117,7 @@ export function AudioLibrary() {
         </select>
       </label>
     </form>
-    <p className="text-sm text-muted">Totals cover the whole library. App recordings play from their existing public files; app ownership, reviews and withdrawal still apply. Shared clips awaiting generation appear separately from ready recordings.</p>
+    <p className="text-sm text-muted">Audio is published after technical checks without waiting for human review. Report issues on any ready clip. Totals cover the whole library. App recordings play from their existing public files; app ownership, reviews and withdrawal still apply. Shared clips awaiting generation appear separately from ready recordings.</p>
     {error && <div role="alert" className="rounded-xl border border-line bg-panel p-4"><p>{error}</p><button className={`${control} mt-3`} type="button" onClick={retry}>Try again</button></div>}
     {loading && <p role="status" className="text-sm text-muted">Loading audio library…</p>}
     {page && !error && <section aria-label="Speech clips" className="space-y-3">
@@ -140,11 +141,13 @@ export function AudioLibrary() {
           if (audio.current && audio.current !== e.currentTarget) audio.current.pause()
           audio.current = e.currentTarget
         }} />}
+        {clip.state === 'ready' && <AudioReport key={clip.url} id={clip.id} version={clip.url} {...auth} />}
         {clip.state === 'unavailable' && <p className="mt-2 text-sm text-muted">This clip needs catalog attention before audio can be available.</p>}
       </article>)}
       {page.clips.length > 0 && <p className="text-sm text-muted">Showing {page.clips.length} matching clips{page.nextCursor ? ' · more available' : ''}.</p>}
       {page.nextCursor && <button type="button" disabled={loading} onClick={() => setCursor(page.nextCursor)} className={control}>Load more clips</button>}
     </section>}
+    <LibraryReports {...auth} />
     <div className="rounded-xl border border-line bg-panel p-5 text-sm">
       <h2 className="font-semibold text-ink">Use audio in your app</h2>
       <p className="mt-2 text-muted">Shared phrases are reusable through the SDK. App recordings keep their source app’s provenance and existing audio URLs. App owners can request new public speech through their publishing workflow.</p>

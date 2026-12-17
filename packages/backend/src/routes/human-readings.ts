@@ -1,4 +1,4 @@
-/** Bounded, publisher-curated human audio contributions (ADR-006, #937). */
+/** Bounded human audio contributions, published after technical checks (ADR-006, #1062). */
 import { Hono } from 'hono';
 import { appExists } from '../lib/apps.js';
 import { HttpError, requireAppOwner, requireAppUser } from '../lib/auth.js';
@@ -36,6 +36,7 @@ interface Reading {
   sha256: string;
   created_at: number;
   note: string | null;
+  reviewed_at: number | null;
 }
 const valid = `FROM human_readings r JOIN human_reading_items i ON i.app_id=r.app_id AND i.key=r.item_key
   AND i.text_hash=r.text_hash AND i.active=1 JOIN apps a ON a.id=r.app_id AND (a.store IS NULL OR a.store='apps')
@@ -46,6 +47,7 @@ const fields = (r: Reading) => ({
   reader: r.reader,
   license: r.license,
   status: r.status,
+  review: r.reviewed_at == null ? 'unreviewed' : 'reviewed',
   bytes: r.bytes,
   contentType: r.content_type,
   durationMs: r.duration_ms,
@@ -147,15 +149,12 @@ humanReadingRoutes.post(`${root}/:key/submissions`, async (c) => {
       .run();
   if (!attempt.meta.changes)
     throw new HttpError(429, 'Too many upload attempts. Try again next hour.');
-  const counts = await c.env.DB.prepare(`SELECT
-    SUM(CASE WHEN user_id=?2 AND created_at>?3 THEN 1 ELSE 0 END) AS daily,
-    SUM(CASE WHEN user_id=?2 AND status='pending' THEN 1 ELSE 0 END) AS mine,
-    SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending
-    FROM human_readings WHERE app_id=?1`)
+  const counts = await c.env.DB.prepare(`SELECT count(*) AS daily FROM human_readings
+    WHERE app_id=? AND user_id=? AND created_at>?`)
     .bind(appId, user.id, Date.now() - 86400_000)
-    .first<{ daily: number; mine: number; pending: number }>();
-  if (counts && (counts.daily >= 5 || counts.mine >= 3 || counts.pending >= 500))
-    throw new HttpError(429, 'Submission limit reached. Wait for review or try again tomorrow.');
+    .first<{ daily: number }>();
+  if (counts && counts.daily >= 5)
+    throw new HttpError(429, 'Daily submission limit reached. Try again tomorrow.');
 
   const item = await c.env.DB.prepare(
     'SELECT text_hash FROM human_reading_items WHERE app_id=? AND key=? AND active=1',
@@ -222,15 +221,13 @@ humanReadingRoutes.post(`${root}/:key/submissions`, async (c) => {
     now = Date.now();
   await c.env.GENERATED.put(objectKey, data, { httpMetadata: { contentType: parsed.type } });
   try {
-    const r =
-      await c.env.DB.prepare(`INSERT INTO human_readings(id,app_id,item_key,text_hash,user_id,reader,license,status,object_key,bytes,content_type,duration_ms,sha256,created_at)
+    const r = (
+      await c.env.DB.batch([
+        c.env.DB.prepare(`INSERT INTO human_readings(id,app_id,item_key,text_hash,user_id,reader,license,status,object_key,bytes,content_type,duration_ms,sha256,created_at)
       SELECT ?1,?2,?3,?4,?5,?6,'CC-BY-4.0','pending',?7,?8,?9,?10,?11,?12
       WHERE (SELECT COUNT(*) FROM human_readings WHERE app_id=?2 AND user_id=?5 AND created_at>?13)<5
-      AND (SELECT COUNT(*) FROM human_readings WHERE app_id=?2 AND user_id=?5 AND status='pending')<3
-      AND (SELECT COUNT(*) FROM human_readings WHERE app_id=?2 AND status='pending')<500
       AND EXISTS(SELECT 1 FROM human_reading_items WHERE app_id=?2 AND key=?3 AND text_hash=?4 AND active=1)
-      AND EXISTS(SELECT 1 FROM users WHERE id=?5)`)
-        .bind(
+      AND EXISTS(SELECT 1 FROM users WHERE id=?5)`).bind(
           id,
           appId,
           c.req.param('key'),
@@ -244,16 +241,32 @@ humanReadingRoutes.post(`${root}/:key/submissions`, async (c) => {
           await hash(data),
           now,
           now - 86400_000,
-        )
-        .run();
+        ),
+        // Insert and publication are one atomic transaction: pending is never a review queue.
+        c.env.DB.prepare(`UPDATE human_readings SET status='withdrawn'
+          WHERE app_id=?1 AND item_key=?2 AND status='approved'
+          AND EXISTS(SELECT 1 FROM human_readings WHERE id=?3 AND status='pending')`).bind(
+          appId,
+          c.req.param('key'),
+          id,
+        ),
+        c.env.DB.prepare(
+          "UPDATE human_readings SET status='approved' WHERE id=? AND status='pending'",
+        ).bind(id),
+      ])
+    )[0]!;
     if (!r.meta.changes)
-      throw new HttpError(429, 'Submission limit reached. Wait for review or try again tomorrow.');
+      throw new HttpError(
+        429,
+        'Daily limit reached or source text changed; refresh and try again tomorrow.',
+      );
   } catch (e) {
     await c.env.GENERATED.delete(objectKey);
     throw e;
   }
   c.header('Cache-Control', 'private, no-store');
-  return c.json({ id, status: 'pending' }, 201);
+  await cleanupHumanReadings(c.env, { appId, expired: true });
+  return c.json({ id, status: 'approved', review: 'unreviewed' }, 201);
 });
 
 humanReadingRoutes.put(`${root}/:id/review`, async (c) => {
@@ -264,11 +277,13 @@ humanReadingRoutes.put(`${root}/:id/review`, async (c) => {
     throw new HttpError(400, 'approve or reject the reading');
   const note = b.note == null || b.note === '' ? null : string(b.note, 500);
   const row = await c.env.DB.prepare(
-    `SELECT r.* ${valid} WHERE r.app_id=? AND r.id=? AND r.status='pending' AND r.created_at>?`,
+    `SELECT r.* ${valid} WHERE r.app_id=? AND r.id=? AND (r.status='approved' OR (r.status='pending' AND r.created_at>?))`,
   )
     .bind(appId, c.req.param('id'), Date.now() - HUMAN_READING_LIMITS.retentionMs)
     .first<Reading>();
-  if (!row) throw new HttpError(409, 'reading is no longer pending for this edition');
+  if (!row) throw new HttpError(409, 'reading is no longer published or pending for this edition');
+  // Old clients may still send approval after upload. Availability is already established.
+  if (row.status === 'approved' && b.status === 'approved') return c.json({ ok: true });
   if (b.status === 'approved' && !(await c.env.GENERATED?.head(row.object_key)))
     throw new HttpError(409, 'audio is unavailable');
   await c.env.DB.batch([
@@ -283,7 +298,7 @@ humanReadingRoutes.put(`${root}/:id/review`, async (c) => {
           ),
         ]
       : []),
-    c.env.DB.prepare(`UPDATE human_readings SET status=?,note=?,reviewed_at=?,reviewed_by=? WHERE id=? AND status='pending'
+    c.env.DB.prepare(`UPDATE human_readings SET status=?,note=?,reviewed_at=?,reviewed_by=? WHERE id=? AND status IN ('pending','approved')
       AND EXISTS(SELECT 1 FROM human_reading_items WHERE app_id=? AND key=? AND text_hash=? AND active=1)`).bind(
       b.status,
       note,

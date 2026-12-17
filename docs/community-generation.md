@@ -649,3 +649,40 @@ submissions and attempt records and clears the contributor on their accepted art
 
 What a contributor's device sends, who sees it and how long it is kept, in one place:
 [Desktop and phone apps: where data goes](device-data.md#contribute-community-generation).
+
+### Publish first and report issues afterward
+
+Shared speech, app audio and human readings do not wait for human review before publication.
+Technical file, lease and integrity checks still apply. A ready rendition can be
+`unreviewed`; optional review metadata is informational and never a playback gate.
+
+On [Library → Audio](https://freeappstore.online/app/audio-library), open **Report
+audio issue** on a ready clip. Sign in with GitHub or Google, choose the problem
+and optionally describe it. The report names the exact audio URL displayed; a
+changed or withdrawn version returns `409` and asks the listener to refresh.
+Reports never automatically withdraw, regenerate or hide audio.
+
+`POST /v1/generation/library/reports` accepts `{ id, version, reason, note? }`,
+where `id` is the library entry ID, `version` is its exact `url`, `reason` is
+`wrong`, `poor_quality`, `offensive` or `other`, and `note` is at most 200
+characters. A first-party console session is required. Duplicate open reports
+are idempotent; existing per-user, per-scope reporting limits apply.
+
+Source-app audio reports appear in that app owner's existing Reports panel.
+Platform admins can open **Library issue reports** at the bottom of the audio
+library to handle shared audio, app audio, legacy audio and contributed
+translation reports. `GET /v1/generation/library/reports` returns at most 200
+open reports. Admin-only `PUT /v1/generation/library/reports/decision` accepts
+`{ appId, contentId, status: 'resolved' | 'dismissed' }`; closing reports changes
+no publication state. Shared speech withdrawal/regeneration remains the explicit
+admin action described above. Reports of legacy audio carry its original URL;
+content changes to those external recordings remain with their source app.
+
+Human readings use the existing app-specific `readings` catalog and manifest
+([ADR-006](https://github.com/freeappstore-online/platform/blob/main/docs/adr/006-human-audio-contributions.md)). New valid uploads immediately
+replace that work’s current recording. The legacy `status: 'approved'` means
+available, while `review: 'unreviewed'` records that no human review occurred.
+Human readings are not yet indexed by the unified audio-library browser; apps
+can report a recording through `POST /v1/apps/:appId/reports` using its immutable
+reading ID as `contentId` and `human_audio` as `contentType`. Reports appear in
+the source app owner's Reports panel and do not withdraw recordings.

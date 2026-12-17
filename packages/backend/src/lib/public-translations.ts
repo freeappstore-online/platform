@@ -14,7 +14,7 @@ export interface TranslationAudio {
 }
 export interface PublicTranslation {
   id: string;
-  source: 'tatoeba' | 'fleurs';
+  source: 'tatoeba' | 'fleurs' | 'human';
   sourceText: string;
   targetText: string;
   sourceLang: string;
@@ -172,6 +172,7 @@ export function orientTranslation(
   )
     return entry;
   if (
+    entry.source !== 'human' &&
     (!sourceLang || entry.targetLang === sourceLang) &&
     (!targetLang || entry.sourceLang === targetLang)
   ) {

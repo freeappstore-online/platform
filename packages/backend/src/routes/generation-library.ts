@@ -1,8 +1,10 @@
 import { Hono } from 'hono';
 import legacyFile from '../../config/legacy-audio-library.json';
-import { FAS_APP_ROWS, HttpError } from '../lib/auth.js';
+import { FAS_APP_ROWS, HttpError, requireAdmin, requireConsoleUser } from '../lib/auth.js';
+import { nativeBody, nativeHash } from '../lib/native-companion.js';
 import { SPEECH_PROFILES } from '../lib/shared-speech-profiles.js';
 import type { Env } from '../types.js';
+import { fileReport } from './reports.js';
 import { resolvedClips } from './shared-speech.js';
 
 export const generationLibraryRoutes = new Hono<{ Bindings: Env }>();
@@ -339,4 +341,113 @@ generationLibraryRoutes.get('/generation/library', async (c) => {
     sources: globalSources.sort(compareIds),
     voices: [...globalVoices].sort(),
   });
+});
+
+/** Listener reports describe exact published bytes; they never change publication or review. */
+generationLibraryRoutes.post('/generation/library/reports', async (c) => {
+  const user = await requireConsoleUser(c);
+  const body = await nativeBody(c, 4096);
+  const { id, version } = body;
+  if (typeof id !== 'string' || typeof version !== 'string' || version.length > 2000)
+    throw new HttpError(400, 'send a library item ID and its published audio URL as version');
+  let appId = 'console';
+  let current: string | undefined;
+  let contentId = '';
+  let contentType = '';
+  const db = c.env.DB;
+  if (/^shared:[a-f0-9]{64}$/.test(id)) {
+    const clipId = id.slice(7);
+    const row = await db
+      .prepare(
+        `${resolvedClips(Date.now())} SELECT rendition_id FROM resolved WHERE id = ? AND state = 'ready'`,
+      )
+      .bind(clipId)
+      .first<{ rendition_id: string }>();
+    if (row) {
+      current = `/v1/generation/speech/${clipId}/audio/${row.rendition_id}.m4a`;
+      contentId = `audio:${clipId}:${row.rendition_id}`;
+      contentType = 'shared_audio';
+    }
+  } else if (/^app:[a-f0-9]{64}$/.test(id)) {
+    const row = await db
+      .prepare(`SELECT a.app_id, a.sha256 FROM generation_artifacts a
+      JOIN generation_jobs j ON j.id = a.job_id AND j.status = 'accepted' AND j.app_id = a.app_id
+      JOIN apps ON apps.id = a.app_id AND ${FAS_APP_ROWS}
+      WHERE a.job_id = ? AND a.content_type IN ${AUDIO_TYPES}
+      AND NOT EXISTS (SELECT 1 FROM speech_generation_jobs sg WHERE sg.job_id = a.job_id)`)
+      .bind(id.slice(4))
+      .first<{ app_id: string; sha256: string }>();
+    if (row) {
+      appId = row.app_id;
+      current = `/v1/apps/${appId}/generation/artifacts/${id.slice(4)}?v=${row.sha256.slice(0, 16)}`;
+      contentId = `audio:${id.slice(4)}:${row.sha256}`;
+      contentType = 'app_audio';
+    }
+  } else {
+    const entry = legacyCatalog.find((entry) => entry.id === id);
+    if (
+      entry &&
+      (await db
+        .prepare(`SELECT 1 FROM apps WHERE id = ? AND ${FAS_APP_ROWS}`)
+        .bind(entry.appId)
+        .first())
+    ) {
+      // Match the browse catalog's suppression rules for withdrawn or replaced bytes.
+      const excluded =
+        entry.sha256 &&
+        (await db.batch(legacyDigestChecks(db))).some((result) =>
+          (result.results as { sha256: string }[]).some((row) => row.sha256 === entry.sha256),
+        );
+      if (!excluded) {
+        appId = entry.appId;
+        current = entry.url;
+        contentId = `legacy-audio:${await nativeHash(JSON.stringify([id, current]))}`;
+        contentType = 'legacy_audio';
+      }
+    }
+  }
+  if (!current || current !== version)
+    throw new HttpError(
+      409,
+      'audio version changed or is no longer published; refresh the library',
+    );
+  // Persist the source URL alongside the report for owners investigating imported legacy audio.
+  const note = typeof body.note === 'string' ? body.note : body.note === undefined ? '' : null;
+  if (note === null || note.length > 200)
+    throw new HttpError(400, 'note must be at most 200 characters');
+  const reportNote = `${note}${note ? '\n' : ''}Audio: ${current}`;
+  if (reportNote.length > 500)
+    throw new HttpError(400, 'audio reference is too long to report here');
+  return c.json(
+    await fileReport(c, appId, user.id, { ...body, note: reportNote }, { contentId, contentType }),
+  );
+});
+
+/** Global pool moderation remains an after-publication action. */
+generationLibraryRoutes.get('/generation/library/reports', async (c) => {
+  await requireAdmin(c);
+  const { results } = await c.env.DB.prepare(`SELECT id, app_id AS appId, content_id AS contentId,
+    content_type AS contentType, reason, note, created_at AS createdAt
+    FROM content_reports WHERE status = 'open' AND content_type IN ('shared_audio', 'app_audio', 'legacy_audio', 'translation')
+    ORDER BY created_at DESC, id LIMIT 200`).all();
+  c.header('Cache-Control', 'private, no-store');
+  return c.json({ reports: results });
+});
+
+generationLibraryRoutes.put('/generation/library/reports/decision', async (c) => {
+  const actor = await requireAdmin(c);
+  const body = await nativeBody(c, 4096);
+  if (
+    typeof body.appId !== 'string' ||
+    typeof body.contentId !== 'string' ||
+    !['resolved', 'dismissed'].includes(body.status as string)
+  )
+    throw new HttpError(400, 'send appId, contentId and status resolved or dismissed');
+  const result =
+    await c.env.DB.prepare(`UPDATE content_reports SET status = ?3, decided_by = ?4, decided_at = ?5
+    WHERE app_id = ?1 AND content_id = ?2 AND status = 'open'
+    AND content_type IN ('shared_audio', 'app_audio', 'legacy_audio', 'translation')`)
+      .bind(body.appId, body.contentId, body.status, actor.id, Date.now())
+      .run();
+  return c.json({ closed: result.meta.changes });
 });

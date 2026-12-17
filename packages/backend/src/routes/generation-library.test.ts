@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../index.js';
+import { signSession } from '../lib/session.js';
 import { hasSqlite, sqliteD1 } from '../lib/sqlite-d1.testutil.js';
 import type { Env } from '../types.js';
 
@@ -69,9 +70,11 @@ function setup() {
     UPDATE apps SET store = 'apps_pro' WHERE id = 'hidden';`);
   const env = {
     DB: d1,
+    SESSION_SIGNING_KEY: 'a'.repeat(64),
+    ADMIN_USER_IDS: 'owner',
     GENERATED: { get: async () => ({ body: new Uint8Array([1, 2, 3]), size: 3 }) },
   } as unknown as Env;
-  const request = (path = PREFIX) => app.request(path, undefined, env);
+  const request = (path = PREFIX, init?: RequestInit) => app.request(path, init, env);
   const page = async (query = '') => {
     const response = await request(`${PREFIX}${query ? `?${query}` : ''}`);
     expect(response.status).toBe(200);
@@ -541,5 +544,85 @@ describe.skipIf(!hasSqlite)('public generation library', () => {
     const limited = await s.request();
     expect(limited.status).toBe(429);
     expect(limited.headers.get('Retry-After')).toBe('60');
+  });
+});
+
+describe.skipIf(!hasSqlite)('listener audio reports (#1062)', () => {
+  it('publishes unreviewed audio, records exact-version reports without withdrawing, and exposes only admin moderation', async () => {
+    const s = setup();
+    s.speech(90, { ready: true });
+    const id = s.artifact(91);
+    const clips = (await s.page()).clips;
+    const shared = clips.find((clip) => clip.origin === 'shared')!;
+    const artifact = clips.find((clip) => clip.id === `app:${id}`)!;
+    expect(shared).toMatchObject({ state: 'ready', review: 'unreviewed' });
+    expect(artifact).toMatchObject({ state: 'ready', review: 'unreviewed' });
+    const token = await signSession('owner', 'a'.repeat(64), { aud: 'console' });
+    const send = (clip: Clip, version = clip.url, auth = token) =>
+      s.request(`${PREFIX}/reports`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+        },
+        body: JSON.stringify({
+          id: clip.id,
+          version,
+          reason: 'poor_quality',
+          note: 'Truncated speech',
+        }),
+      });
+    expect((await send(shared, shared.url, '')).status).toBe(401);
+    const appToken = await signSession('owner', 'a'.repeat(64), { aud: 'books' });
+    expect((await send(shared, shared.url, appToken)).status).toBe(403);
+    expect((await send(shared, '/old-audio')).status).toBe(409);
+    expect((await send(shared)).status).toBe(200);
+    expect(await (await send(shared)).json()).toMatchObject({ duplicate: true });
+    expect((await send(artifact)).status).toBe(200);
+    expect(s.db.prepare('SELECT count(*) AS n FROM content_reports').get()).toEqual({ n: 2 });
+    expect((await s.page()).clips).toEqual(clips);
+    const headers = { Authorization: `Bearer ${token}` };
+    const reports = await s.request(`${PREFIX}/reports`, { headers });
+    expect(reports.status).toBe(200);
+    const rows = ((await reports.json()) as { reports: { appId: string; contentId: string }[] })
+      .reports;
+    expect(rows).toHaveLength(2);
+    expect((await s.request(`${PREFIX}/reports`)).status).toBe(401);
+    expect(
+      (
+        await s.request(`${PREFIX}/reports/decision`, {
+          method: 'PUT',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...rows[0], status: 'resolved' }),
+        })
+      ).status,
+    ).toBe(200);
+    expect((await s.page()).clips).toEqual(clips);
+  });
+
+  it('keeps listener reports available to ordinary signed-in members, rate limited and version bound', async () => {
+    const s = setup();
+    s.speech(92, { ready: true });
+    s.db.exec(
+      "INSERT INTO users (id, github_id, github_login, created_at) VALUES ('listener', 2, 'listener', 0)",
+    );
+    const clip = (await s.page()).clips[0]!;
+    const token = await signSession('listener', 'a'.repeat(64), { aud: 'console' });
+    const request = (note: unknown, version = clip.url) =>
+      s.request(`${PREFIX}/reports`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: clip.id, version, reason: 'wrong', note }),
+      });
+    expect((await request(17)).status).toBe(400);
+    expect((await request('a'.repeat(201))).status).toBe(400);
+    expect((await request('Wrong pronunciation')).status).toBe(200);
+    expect(
+      (await s.request(`${PREFIX}/reports`, { headers: { Authorization: `Bearer ${token}` } }))
+        .status,
+    ).toBe(403);
+    s.db.exec('UPDATE speech_renditions SET withdrawn_at = 1');
+    expect((await request('Old version')).status).toBe(409);
+    expect(s.db.prepare('SELECT count(*) AS n FROM content_reports').get()).toEqual({ n: 1 });
   });
 });

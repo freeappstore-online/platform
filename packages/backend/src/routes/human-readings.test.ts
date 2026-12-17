@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { app } from '../index.js';
 import { wav } from '../lib/generation-audio.testutil.js';
@@ -91,16 +92,18 @@ describe.skipIf(!hasSqlite)('publisher-curated human readings', () => {
       });
     return { db, env, objects, call, catalog, submit, decision };
   }
-  it('keeps pending private, publishes only with owner approval, serves ranges, and withdraws', async () => {
+  it('publishes validated uploads immediately without human review, serves ranges, and withdraws', async () => {
     const s = setup();
     expect((await s.catalog()).status).toBe(200);
     const res = await s.submit();
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as any;
     expect((await s.call('/manifest', { user: null })).status).toBe(200);
-    expect(await (await s.call('/manifest', { user: null })).json()).toEqual({ recordings: [] });
-    expect((await s.call(`/${id}/audio`, { user: null })).status).toBe(401);
-    expect((await s.call(`/${id}/audio`, { user: 'other' })).status).toBe(403);
+    expect(
+      ((await (await s.call('/manifest', { user: null })).json()) as any).recordings[0],
+    ).toMatchObject({ id, status: 'approved', review: 'unreviewed' });
+    expect((await s.call(`/${id}/audio`, { user: null })).status).toBe(200);
+    expect((await s.call(`/${id}/audio`, { user: 'other' })).status).toBe(200);
     expect((await s.call(`/${id}/audio`)).status).toBe(200);
     expect((await s.decision(id, 'approved', 'reader')).status).toBe(403);
     expect((await s.decision(id)).status).toBe(200);
@@ -110,6 +113,7 @@ describe.skipIf(!hasSqlite)('publisher-curated human readings', () => {
       reader: 'B. Reader',
       license: 'CC-BY-4.0',
       status: 'approved',
+      review: 'unreviewed',
     });
     expect(manifest.recordings[0]).not.toHaveProperty('user_id');
     expect(manifest.recordings[0]).not.toHaveProperty('note');
@@ -163,7 +167,7 @@ describe.skipIf(!hasSqlite)('publisher-curated human readings', () => {
     );
     expect(s.objects.size).toBe(0);
   });
-  it('supersedes approved audio atomically, rejects privately and invalidates changed editions', async () => {
+  it('supersedes available audio atomically, allows post-publication rejection and invalidates changed editions', async () => {
     const s = setup();
     await s.catalog();
     const one = (await (await s.submit()).json()) as any;
@@ -183,13 +187,15 @@ describe.skipIf(!hasSqlite)('publisher-curated human readings', () => {
     expect((await s.call(`/${two.id}/audio`, { user: null })).status).toBe(404);
     expect(await (await s.call('/manifest', { user: null })).json()).toEqual({ recordings: [] });
   });
-  it('bounds pending work and expires private audio, deletes user data', async () => {
+  it('bounds daily work, expires legacy private audio and deletes user data', async () => {
     const s = setup();
     await s.catalog();
-    for (let i = 0; i < 3; i++) expect((await s.submit()).status).toBe(201);
+    for (let i = 0; i < 5; i++) expect((await s.submit()).status).toBe(201);
     expect((await s.submit()).status).toBe(429);
-    expect(s.objects.size).toBe(3);
-    s.db.exec('UPDATE human_readings SET created_at=0');
+    expect(s.objects.size).toBe(1);
+    s.db.exec(
+      "UPDATE human_readings SET created_at=0; UPDATE human_readings SET status='pending' WHERE status='approved'",
+    );
     await cleanupHumanReadings(s.env as any, { expired: true });
     expect(s.objects.size).toBe(0);
     expect((s.db.prepare('SELECT COUNT(*) n FROM human_readings').get() as any).n).toBe(0);
@@ -198,6 +204,35 @@ describe.skipIf(!hasSqlite)('publisher-curated human readings', () => {
     await cleanupHumanReadings(s.env as any, { userId: 'reader' });
     expect(s.objects.size).toBe(0);
     expect((await s.call(`/${id}/audio`, { user: null })).status).toBe(404);
+  });
+  it('activates valid legacy pending audio without review and replaces the prior current version', async () => {
+    const s = setup();
+    await s.catalog();
+    const one = (await (await s.submit()).json()) as any;
+    const two = (await (await s.submit()).json()) as any;
+    s.db
+      .prepare("UPDATE human_readings SET status='pending',created_at=? WHERE id=?")
+      .run(Date.now(), two.id);
+    s.db
+      .prepare("UPDATE human_readings SET status='approved',created_at=? WHERE id=?")
+      .run(Date.now() - 1000, one.id);
+    // Simulate an older current edition after the publisher updated its source hash.
+    s.db.prepare('UPDATE human_readings SET text_hash=? WHERE id=?').run('b'.repeat(64), one.id);
+    s.db.exec(
+      readFileSync(
+        new URL('../../migrations/0079_publish_human_readings.sql', import.meta.url),
+        'utf8',
+      ),
+    );
+    expect(s.db.prepare('SELECT status FROM human_readings WHERE id=?').get(two.id)).toEqual({
+      status: 'approved',
+    });
+    expect(s.db.prepare('SELECT status FROM human_readings WHERE id=?').get(one.id)).toEqual({
+      status: 'withdrawn',
+    });
+    expect(
+      ((await (await s.call('/manifest', { user: null })).json()) as any).recordings[0],
+    ).toMatchObject({ id: two.id, review: 'unreviewed' });
   });
   it('reconciles old unreferenced uploads, protects live/recent audio and advances a bounded cursor', async () => {
     const s = setup();

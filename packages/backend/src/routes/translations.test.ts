@@ -78,7 +78,14 @@ describe('public translation library', () => {
     entry();
     const { response, body } = await read('sourceLang=eng&targetLang=cmn');
     expect(response.headers.get('Cache-Control')).toBe('public, max-age=60');
-    expect(body.counts).toEqual({ total: 1, audioPairs: 1, sourceAudio: 1, targetAudio: 1 });
+    expect(body.counts).toEqual({
+      total: 1,
+      importedTotal: 1,
+      contributedTotal: 0,
+      audioPairs: 1,
+      sourceAudio: 1,
+      targetAudio: 1,
+    });
     expect(body.items[0]).toMatchObject({
       sourceText: 'Hello!',
       targetText: '你好！',
@@ -139,7 +146,14 @@ describe('public translation library', () => {
     const { body } = await read();
     expect(body.items).toHaveLength(1);
     expect(body.items[0].sourceAudio).toEqual([]);
-    expect(body.counts).toEqual({ total: 1, audioPairs: 0, sourceAudio: 0, targetAudio: 0 });
+    expect(body.counts).toEqual({
+      total: 1,
+      importedTotal: 1,
+      contributedTotal: 0,
+      audioPairs: 0,
+      sourceAudio: 0,
+      targetAudio: 0,
+    });
     expect((await read('hasAudio=yes')).body.items).toEqual([]);
   });
 

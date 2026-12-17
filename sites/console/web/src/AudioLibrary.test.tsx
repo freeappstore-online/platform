@@ -119,3 +119,38 @@ it('filters by voice and shows the origin of earlier app audio', async () => {
   await flush()
   expect(new URL(fetch.mock.calls.at(-1)![0]).searchParams.get('voice')).toBe('af_heart')
 })
+
+it('lets a signed-in listener report the exact audio version without changing ready playback', async () => {
+  const ready = { ...clip, state: 'ready', url: '/v1/generation/speech/one/audio/exact.m4a', review: 'unreviewed', durationMs: 1200 }
+  const fetch = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST' ? json({ ok: true }) : json(page([ready])))
+  vi.stubGlobal('fetch', fetch)
+  await act(async () => root.render(<AudioLibrary signedIn getToken={() => 'session'} />)); await flush()
+  expect(container.querySelector('audio')).not.toBeNull()
+  const form = container.querySelector('form[aria-label="Report audio issue"]')!
+  await act(async () => form.dispatchEvent(new Event('submit', {bubbles:true, cancelable:true}))); await flush()
+  const call = fetch.mock.calls.find(([,init]) => init?.method === 'POST')!
+  expect(call[0]).toBe('https://api.freeappstore.online/v1/generation/library/reports')
+  expect(JSON.parse(call[1]!.body as string)).toEqual({id:clip.id, version:ready.url, reason:'poor_quality', note:''})
+  expect(new Headers(call[1]!.headers).get('Authorization')).toBe('Bearer session')
+  expect(container.textContent).toContain('Report sent. Audio stays available')
+  expect(container.querySelector('audio')).not.toBeNull()
+})
+
+it('offers both sign-in providers for reporting without making authenticated requests on public browse', async () => {
+  const onSignIn = vi.fn()
+  const fetch = mockFetch(() => json(page([{...clip,state:'ready',url:'/audio.m4a',review:'unreviewed',durationMs:1}])))
+  await act(async () => root.render(<AudioLibrary onSignIn={onSignIn} />)); await flush()
+  act(() => button('Sign in with Google').click())
+  expect(onSignIn).toHaveBeenCalledWith('google')
+  expect(button('Sign in with GitHub')).toBeDefined()
+  expect(fetch.mock.calls).toHaveLength(1)
+  expect(container.querySelector('form[aria-label="Report audio issue"]')).toBeNull()
+})
+
+it('keeps stale-version report errors visible and retains playable audio', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST' ? new Response('',{status:409}) : json(page([{...clip,state:'ready',url:'/old.m4a',review:'unreviewed',durationMs:1}]))))
+  await act(async () => root.render(<AudioLibrary signedIn getToken={() => 'session'} />)); await flush()
+  await act(async () => container.querySelector('form[aria-label="Report audio issue"]')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))); await flush()
+  expect(container.textContent).toContain('This audio changed. Refresh the library')
+  expect(container.querySelector('audio')).not.toBeNull()
+})

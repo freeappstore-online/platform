@@ -176,7 +176,7 @@ export default function App() {
   if (view === 'audio-library' || view === 'translations') return (
     <div className="min-h-[100dvh] flex flex-col">
       <SiteNav user={user} onSignIn={() => fas.auth.signIn()} onSignOut={() => fas.auth.signOut()} />
-      <main className="flex-1 mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8"><LibraryTabs active={view === 'translations' ? 'translations' : 'audio'} />{view === 'translations' ? <TranslationLibrary /> : <AudioLibrary />}</main>
+      <main className="flex-1 mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8"><LibraryTabs active={view === 'translations' ? 'translations' : 'audio'} />{view === 'translations' ? <TranslationLibrary signedIn={!!user} getToken={getToken} onSignIn={provider => fas.auth.signIn(provider)} /> : <AudioLibrary signedIn={!!user} getToken={getToken} onSignIn={provider => fas.auth.signIn(provider)} />}</main>
     </div>
   )
 

@@ -1,28 +1,34 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { API_URL } from './builder/lib/api'
+import { TranslationContributions, TranslationReport } from './TranslationContributions'
+import type { TranslationSession } from './TranslationContributions'
+import { LibraryReports } from './AudioReports'
 
 type Attribution = { author: string | null; license: string; url: string | null; licenseUrl?: string | null }
 type Recording = { id: string | number; url: string; speaker: string | null; license: string; attributionUrl: string | null; licenseUrl?: string | null; source?: 'tatoeba' | 'commons' | 'fleurs' }
 type Entry = {
-  id: string; source: 'tatoeba' | 'fleurs'; sourceText: string; targetText: string
+  id: string; source: 'tatoeba' | 'fleurs' | 'human'; sourceText: string; targetText: string
   sourceLang: string; targetLang: string; sourceScript?: string | null; targetScript?: string | null
   sourceId: string | number; targetId: string | number; sourceUrl: string; targetUrl: string
   sourceAttribution: Attribution; targetAttribution: Attribution
   sourceAudio: Recording[]; targetAudio: Recording[]; review: 'unreviewed'; importedAt: string | number
+  provenance?: { origin?: string; edition?: string; passage?: string; contentHash?: string }
 }
 type Page = {
   importedAt?: number; items: Entry[]; nextCursor: string | null; matchingTotal?: number; exactMissing?: boolean; exactMore?: boolean
-  counts: { total: number; audioPairs: number; sourceAudio: number; targetAudio: number }
+  counts: { total: number; importedTotal?: number; contributedTotal?: number; audioPairs: number; sourceAudio: number; targetAudio: number }
   languages: { code: string; name: string }[]; sources: { id: string; name: string; count: number }[]
 }
 const control = 'min-h-[44px] max-w-full disabled:cursor-not-allowed disabled:opacity-50 rounded-lg border border-line bg-panel px-3 py-2 text-sm text-ink'
 const creditLink = 'text-accent hover:underline'
 
-/** Imported, public text and human recordings. This browser never queues generation. */
-export function TranslationLibrary() {
+/** Public imported and contributed text. Lookup never queues generation or publishes text. */
+export function TranslationLibrary(session: TranslationSession = {}) {
   const [query, setQuery] = useState('')
-  const [filters, setFilters] = useState({ q: '', sourceLang: 'eng', targetLang: 'cmn', hasAudio: 'all', source: 'all', match: 'substring' })
+  const [editionQuery, setEditionQuery] = useState('')
+  const [passageQuery, setPassageQuery] = useState('')
+  const [filters, setFilters] = useState({ q: '', sourceLang: 'eng', targetLang: 'cmn', hasAudio: 'all', source: 'all', match: 'substring', edition: '', passage: '' })
   const [cursor, setCursor] = useState<string | null>(null)
   const [page, setPage] = useState<Page | null>(null)
   const [languages, setLanguages] = useState<Page['languages']>([])
@@ -42,7 +48,8 @@ export function TranslationLibrary() {
   useEffect(() => {
     const controller = new AbortController()
     let active = true
-    const { match, q, ...browseFilters } = filters
+    const { match, q, edition, passage, ...baseFilters } = filters
+    const browseFilters = { ...baseFilters, ...(edition && passage ? { edition, passage } : {}) }
     // Exact lookup text belongs only in the POST body, never in cacheable URLs.
     const params = new URLSearchParams({ ...browseFilters, limit: match === 'exact' ? '1' : '50' })
     if (match !== 'exact' && q) params.set('q', q)
@@ -101,7 +108,7 @@ export function TranslationLibrary() {
       return next
     })
   }
-  const submit = (event: FormEvent) => { event.preventDefault(); change('q', query.trim()) }
+  const submit = (event: FormEvent) => { event.preventDefault(); setCursor(null); setFilters(old => ({ ...old, q: query.trim(), match: 'substring', edition: editionQuery.trim(), passage: passageQuery.trim() })) }
   const languageName = (code: string) => languages.find(language => language.code === code)?.name ?? code
   const languageOptions = (selected: string) => <>
     <option value="">Any language</option>
@@ -140,22 +147,22 @@ export function TranslationLibrary() {
   return <div className="space-y-6">
     <div>
       <h1 className="display-font text-2xl font-bold text-ink">Translations</h1>
-      <p className="mt-2 max-w-2xl text-sm text-muted">Browse imported public translations, with human recordings where available. These imported recordings are separate from synthetic speech in the Audio library. No sign-in required.</p>
+      <p className="mt-2 max-w-2xl text-sm text-muted">Browse imported and community translations, with human recordings where available. Contributions publish immediately and can be reported afterward. No sign-in required to browse.</p>
     </div>
     {page && typeof page.importedAt === 'number' && page.importedAt > 0 && <p className="text-xs text-muted">Snapshot imported {new Date(page.importedAt).toLocaleDateString()}.</p>}
-    {page && <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Imported catalog totals">
-      {([['total', 'Imported text pairs'], ['audioPairs', 'Pairs with audio on both sides'], ['sourceAudio', 'Pairs with source audio'], ['targetAudio', 'Pairs with target audio']] as const).map(([key, label]) => <div key={key} className="rounded-xl border border-line bg-panel p-4">
+    {page && <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Catalog totals">
+      {([['total', 'Text pairs'], ['audioPairs', 'Pairs with audio on both sides'], ['sourceAudio', 'Pairs with source audio'], ['targetAudio', 'Pairs with target audio']] as const).map(([key, label]) => <div key={key} className="rounded-xl border border-line bg-panel p-4">
         <dt className="text-sm text-muted">{label}</dt><dd className="mt-1 text-2xl font-bold text-ink">{page.counts[key].toLocaleString()}</dd>
       </div>)}
     </dl>}
-    <p className="text-sm text-muted">Totals cover all imported original pairs, independent of filters and display direction. Imported pairs have not been reviewed by FreeAppStore. Check each text and recording’s license and source credit before reuse.</p>
+    <p className="text-sm text-muted">Totals cover all current original pairs, independent of filters and display direction. Contributions and imported pairs do not require review before publication. Check each text and recording’s license and source credit before reuse.{page?.counts.importedTotal !== undefined && <> {page.counts.importedTotal.toLocaleString()} imported · {(page.counts.contributedTotal ?? 0).toLocaleString()} contributed.</>}</p>
     <form aria-label="Filter translations" onSubmit={submit} className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <label className="min-w-0 text-sm font-medium sm:col-span-2">Search either text
         <input type="search" aria-label="Search either text" className={`${control} mt-1 block w-full`} value={query} onChange={event => setQuery(event.target.value)} placeholder="Find words or a phrase…" maxLength={500} />
       </label>
       <div className="flex flex-wrap gap-2 sm:col-span-2">
         <button className={control} type="submit">Search</button>
-        <button className={control} type="button" disabled={!query.trim() || !filters.sourceLang || !filters.targetLang} onClick={() => { setCursor(null); setFilters(old => ({ ...old, q: query.trim(), match: 'exact' })) }}>Look up exact source text</button>
+        <button className={control} type="button" disabled={!query.trim() || !filters.sourceLang || !filters.targetLang || !!editionQuery.trim() !== !!passageQuery.trim()} onClick={() => { setCursor(null); setFilters(old => ({ ...old, q: query.trim(), match: 'exact', edition: editionQuery.trim(), passage: passageQuery.trim() })) }}>Look up exact source text</button>
       </div>
       <label className="min-w-0 text-sm font-medium">Source language
         <select aria-label="Source language" className={`${control} mt-1 block w-full`} value={filters.sourceLang} onChange={event => change('sourceLang', event.target.value)}>{languageOptions(filters.sourceLang)}</select>
@@ -173,21 +180,31 @@ export function TranslationLibrary() {
           {sources.map(source => <option key={source.id} value={source.id}>{source.name} · {source.count.toLocaleString()}</option>)}
         </select>
       </label>
+      <label className="min-w-0 text-sm font-medium">Source edition (optional)
+        <input aria-label="Source edition filter" className={`${control} mt-1 block w-full`} maxLength={500} value={editionQuery} required={!!passageQuery.trim()} onChange={event => setEditionQuery(event.target.value)} />
+      </label>
+      <label className="min-w-0 text-sm font-medium">Passage (with edition)
+        <input aria-label="Passage filter" className={`${control} mt-1 block w-full`} maxLength={200} value={passageQuery} required={!!editionQuery.trim()} onChange={event => setPassageQuery(event.target.value)} />
+      </label>
     </form>
-    <p className="text-sm text-muted">Search matches part of either text. Exact lookup checks the complete source text, including case and punctuation, and needs both languages selected. Missing phrases are not translated automatically.</p>
+    <p className="text-sm text-muted">Search matches part of either text. Exact lookup checks the complete source text, including case and punctuation, and needs both languages selected. For contributed translations, supply both the source edition and passage identifiers. Missing phrases are not translated automatically.</p>
     {error && <div role="alert" className="rounded-xl border border-line bg-panel p-4"><p>{error}</p><button type="button" className={`${control} mt-3`} onClick={() => setRefresh(value => value + 1)}>Try again</button></div>}
     {loading && <p role="status" className="text-sm text-muted">Loading translations…</p>}
     {page && <section aria-label="Translation pairs" className="space-y-4" aria-busy={loading}>
-      {!page.items.length && !loading && !error && <div className="rounded-xl border border-line bg-panel p-6"><h2 className="font-semibold">{page.exactMissing ? (filters.source !== 'all' || filters.hasAudio !== 'all' ? 'No imported translations match this exact source text and these filters.' : 'Missing: no imported translation for this exact source text.') : 'No imported translations match these filters.'}</h2><p className="mt-2 text-sm text-muted">Try another phrase, dataset or language. This library does not generate missing translations or audio.</p></div>}
+      {!page.items.length && !loading && !error && <div className="rounded-xl border border-line bg-panel p-6"><h2 className="font-semibold">{page.exactMissing ? (filters.source !== 'all' || filters.hasAudio !== 'all' ? 'No translations match this exact source text and these filters.' : 'Missing: no published translation for this exact source text.') : 'No translations match these filters.'}</h2><p className="mt-2 text-sm text-muted">Try another phrase, dataset or language. This library does not generate missing translations or audio.</p></div>}
       {filters.match === 'exact' && <p className="text-sm text-muted">Exact source lookup: <span dir="auto" className="wrap-anywhere">{filters.q}</span></p>}
       {page.exactMore && <p role="status" className="rounded-xl border border-line bg-panel p-4 text-sm text-muted">More exact matches exist. Exact lookup returns at most 20 pairs after applying the selected filters. Use Search to browse and page through all matching text pairs.</p>}
       {page.items.map(item => <article key={item.id} className="min-w-0 rounded-xl border border-line bg-panel p-4 sm:p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted"><span>{item.source === 'tatoeba' ? 'Tatoeba' : 'FLEURS'} · Imported text pair</span><span>Not yet reviewed</span></div>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted"><span>{item.source === 'human' ? 'Human contribution' : `${item.source === 'tatoeba' ? 'Tatoeba' : 'FLEURS'} · Imported text pair`}</span><span>Not yet reviewed · ready to reuse</span></div>
+        {item.source === 'human' && <p className="mb-4 wrap-anywhere text-xs text-muted">Edition: {item.provenance?.edition} · Passage: {item.provenance?.passage}</p>}
         <div className="grid min-w-0 gap-6 md:grid-cols-2">{textSide(item, 'source')}{textSide(item, 'target')}</div>
+        {item.source === 'human' && <TranslationReport key={item.id} id={item.id} {...session} />}
       </article>)}
       {!!page.items.length && <p className="text-sm text-muted">Showing {page.items.length.toLocaleString()} matching pairs{page.matchingTotal !== undefined ? ` of ${page.matchingTotal.toLocaleString()}` : ''}{page.nextCursor ? ' · more available' : ''}.</p>}
       {page.nextCursor && !error && <button type="button" className={control} disabled={loading} onClick={() => setCursor(page.nextCursor)}>Load more translations</button>}
     </section>}
     <p className="text-sm text-muted">Building an app? <a className={creditLink} href="https://docs.freeappstore.online/public-translations/" target="_blank" rel="noopener noreferrer">Read the API and reuse guide</a> for exact lookup, source credits and imported coverage.</p>
+    <TranslationContributions {...session} onPublished={() => { setCursor(null); setRefresh(value => value + 1) }} />
+    <LibraryReports {...session} />
   </div>
 }
