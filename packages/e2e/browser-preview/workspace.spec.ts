@@ -546,7 +546,9 @@ test('type errors CI would fail on are reported for the revision, with file and 
   expect(events.some((event) => event.type === 'running')).toBe(true);
   const errors = await typecheckOf(page);
   expect(errors.join('\n')).toMatch(/web\/src\/App\.tsx\(\d+,\d+\) TS2305: .*SettingSpec/);
-  expect(errors.join('\n')).toMatch(/web\/src\/Broken\.tsx\(5,\d+\) TS2322: .*string\[\] \| undefined/);
+  expect(errors.join('\n')).toMatch(
+    /web\/src\/Broken\.tsx\(5,\d+\) TS2322: .*string\[\] \| undefined/,
+  );
   expect(errors.join('\n')).toMatch(/web\/src\/Broken\.tsx\(6,\d+\) TS2538: /);
   expect(errors.every((error) => error.length <= 400)).toBe(true);
 });
