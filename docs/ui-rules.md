@@ -54,8 +54,21 @@ tablet or desktop layout requirements. The rules below it still apply.
   can meet this rule; a fixed bar is not mandatory. Item actions stay beside the
   item, and long forms and optional settings may scroll or use steps. If controls
   compete for space, group secondary actions or split the workflow rather than
-  shrinking text or touch targets. Verify at the top and bottom of a long list
-  on a small phone at normal and enlarged text.
+  shrinking text or touch targets.
+
+  **Why this needs a deliberate check:** in normal HTML layout, block content
+  stacks and the document grows vertically. If the screen-wide toolbar is just
+  another block in that flow, it scrolls away with the content. An installed PWA
+  does not change this by itself. Decide which region scrolls and how essential
+  actions stay available; the [installed PWA layout recipe](#installed-phone-pwa-stable-app-bars)
+  gives one option.
+
+  **Verify by doing the task:** load enough items to fill several screens.
+  From the first screen and again at the end of the list, use an essential
+  action without scrolling back to find it. Repeat at normal and enlarged
+  text on a small phone, in a browser and from the Home Screen. For a control
+  that opens the keyboard, also check that it and its next action stay reachable.
+  A screenshot or a check for horizontal overflow alone does not pass this test.
 - **Design for fingers, the keyboard, and screen edges.** Apply the touch-target,
   input, and safe-area rules below. Check that the focused input and its next
   action remain reachable with the keyboard open, and that the last item scrolls
