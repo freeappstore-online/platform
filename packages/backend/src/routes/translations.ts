@@ -18,10 +18,10 @@ import {
 type Ctx = Context<{ Bindings: Env }>;
 export const translationRoutes = new Hono<{ Bindings: Env }>();
 translationRoutes.route('/', translationContributionRoutes);
-async function catalogFor(c: Ctx, includeHuman = true) {
+async function catalogFor(c: Ctx, includeContributed = true) {
   return [
     ...publicTranslations(translationFile),
-    ...(includeHuman ? await contributedTranslations(c.env) : []),
+    ...(includeContributed ? await contributedTranslations(c.env) : []),
   ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 function editionMatches(
@@ -40,7 +40,7 @@ function editionMatches(
   )
     throw new HttpError(400, 'edition and passage must be supplied together');
   return (
-    entry.source === 'human' &&
+    (entry.source === 'human' || entry.source === 'model') &&
     entry.provenance?.edition === edition.normalize('NFC').trim() &&
     entry.provenance?.passage === passage.normalize('NFC').trim()
   );
@@ -86,7 +86,7 @@ translationRoutes.get('/translations', async (c) => {
   const cursor = c.req.query('cursor') ?? '';
   const rawLimit = c.req.query('limit') ?? '50';
   if (q.length > 1000) throw new HttpError(400, 'search is limited to 1000 characters');
-  if (!['all', 'tatoeba', 'fleurs', 'human'].includes(source))
+  if (!['all', 'tatoeba', 'fleurs', 'human', 'model'].includes(source))
     throw new HttpError(400, 'invalid translation source');
   if (!['all', 'yes'].includes(hasAudio)) throw new HttpError(400, 'hasAudio must be all or yes');
   if (cursor && !TRANSLATION_ID.test(cursor))
@@ -130,8 +130,11 @@ translationRoutes.get('/translations', async (c) => {
     matchingTotal: matches.length,
     counts: {
       total: catalog.length,
-      importedTotal: catalog.filter((entry) => entry.source !== 'human').length,
-      contributedTotal: catalog.filter((entry) => entry.source === 'human').length,
+      importedTotal: catalog.filter((entry) => entry.source !== 'human' && entry.source !== 'model')
+        .length,
+      contributedTotal: catalog.filter(
+        (entry) => entry.source === 'human' || entry.source === 'model',
+      ).length,
       audioPairs: catalog.filter((entry) => entry.sourceAudio.length && entry.targetAudio.length)
         .length,
       sourceAudio: catalog.filter((entry) => entry.sourceAudio.length).length,
@@ -141,10 +144,17 @@ translationRoutes.get('/translations', async (c) => {
     sources: [...sourceCounts].map(([id, count]) => ({
       id,
       count,
-      name: id === 'tatoeba' ? 'Tatoeba' : id === 'human' ? 'Human contributions' : 'FLEURS',
+      name:
+        id === 'tatoeba'
+          ? 'Tatoeba'
+          : id === 'human'
+            ? 'Human contributions'
+            : id === 'model'
+              ? 'Model translations'
+              : 'FLEURS',
     })),
     importedAt: catalog
-      .filter((entry) => entry.source !== 'human')
+      .filter((entry) => entry.source !== 'human' && entry.source !== 'model')
       .reduce((latest, entry) => Math.max(latest, entry.importedAt), 0),
   });
 });
@@ -159,7 +169,7 @@ translationRoutes.post('/translations/lookup', async (c) => {
   const targetScript = script(body.targetScript);
   const source = body.source ?? 'all';
   const hasAudio = body.hasAudio ?? 'all';
-  if (!['all', 'tatoeba', 'fleurs', 'human'].includes(source as string))
+  if (!['all', 'tatoeba', 'fleurs', 'human', 'model'].includes(source as string))
     throw new HttpError(400, 'invalid translation source');
   if (!['all', 'yes'].includes(hasAudio as string))
     throw new HttpError(400, 'hasAudio must be all or yes');
@@ -178,9 +188,10 @@ translationRoutes.post('/translations/lookup', async (c) => {
   const byText = new Map<string, ReturnType<typeof publicTranslations>>();
   for (const entry of await catalogFor(
     c,
-    body.edition !== undefined && (source === 'all' || source === 'human'),
+    body.edition !== undefined && (source === 'all' || source === 'human' || source === 'model'),
   )) {
-    if (entry.source === 'human' && body.edition === undefined) continue;
+    if ((entry.source === 'human' || entry.source === 'model') && body.edition === undefined)
+      continue;
     if (!editionMatches(entry, body.edition, body.passage)) continue;
     if (source !== 'all' && entry.source !== source) continue;
     const oriented = orientTranslation(entry, sourceLang, targetLang);
@@ -220,7 +231,9 @@ translationRoutes.get('/translations/:id', async (c) => {
   languages(sourceLang, targetLang);
   const sourceScript = script(c.req.query('sourceScript'));
   const targetScript = script(c.req.query('targetScript'));
-  const entry = (await catalogFor(c, id.startsWith('human:'))).find((entry) => entry.id === id);
+  const entry = (await catalogFor(c, id.startsWith('human:') || id.startsWith('model:'))).find(
+    (entry) => entry.id === id,
+  );
   const item = entry && orientTranslation(entry, sourceLang, targetLang);
   if (
     !item ||

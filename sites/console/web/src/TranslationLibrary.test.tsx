@@ -125,6 +125,19 @@ it('shows missing human recordings without synthetic audio fallback', async () =
   expect(container.textContent).toContain('Hello world')
 })
 
+it('distinguishes machine translations and preserves the generation and edition credits', async () => {
+  const runUrl = 'https://github.com/freeappstore-online/lingualisten/actions/runs/123'
+  mockFetch(() => Response.json(page([{ ...entry, id: 'model:one', source: 'model', sourceAudio: [], targetAudio: [], provenance: { origin: 'model', edition: 'Hunt:exact-digest', passage: '1', generation: { profileId: 'opus-mt-en-zh-xenova-046f55a-q8-v1', runtimeVersion: '3.8.1', runUrl } } }])))
+  await render()
+  const article = container.querySelector('article')!
+  expect(article.textContent).toContain('Machine translation')
+  expect(article.textContent).toContain('Hunt:exact-digest')
+  expect(article.textContent).toContain('opus-mt-en-zh-xenova-046f55a-q8-v1')
+  expect(article.querySelector<HTMLAnchorElement>('a[href="' + runUrl + '"]')!.textContent).toBe('Generation run')
+  expect([...article.querySelectorAll('button')].some(element => element.textContent === 'Report a translation issue')).toBe(true)
+  expect(article.textContent).not.toContain('Imported text pair')
+})
+
 it('ignores late responses after filters change', async () => {
   let resolveOld!: (response: Response) => void
   mockFetch(url => url.searchParams.get('hasAudio') === 'yes' ? Response.json(page([])) : new Promise(resolve => { resolveOld = resolve }))

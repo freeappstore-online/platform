@@ -43,7 +43,7 @@ const page = await response.json();
 - `q`: literal substring search across either text, case insensitive; up to
   1,000 characters. Browsing search is separate from exact app lookup.
 - `hasAudio`: `all` (default) or `yes` (at least one side has eligible audio).
-- `source`: `all`, `tatoeba` or `human` for community translations. The schema also supports
+- `source`: `all`, `tatoeba`, `human` or `model` for community translations. The schema also supports
   a future `fleurs` adapter; no FLEURS records are included in the first snapshot.
 - `cursor`: the previous `nextCursor`; `limit`: default 50, maximum 100.
 - `edition`, `passage`: optional together; restrict results to that exact
@@ -111,9 +111,9 @@ audio follows the same publish-first policy after technical validation.
 Open **Translations → Open contributions**, sign in, supply the exact source and
 your translation with edition/passage identifiers and separate credits/licences,
 then explicitly consent and publish. Do not submit private text. Submissions
-must be your own human-authored translations; model-generated contribution and
-on-device translation execution remain future work in #1056 and its dependencies.
-No translation model is downloaded or run by this page.
+through this form must be your own human-authored translations. Model-generated
+text has a separate app workflow publisher described below. No translation model
+is downloaded or run by this page.
 
 ```ts
 const response = await fetch('https://api.freeappstore.online/v1/translations/contributions', {
@@ -133,7 +133,7 @@ const { item } = await response.json(); // immutable version, status: 'published
 ```
 
 Use a first-party console session; app-audience sessions and CI credentials cannot
-submit contributions. Source text permits `public-domain`, `CC0-1.0` and
+submit to the human form endpoint. Source text permits `public-domain`, `CC0-1.0` and
 `CC-BY-4.0`; translation text permits `CC0-1.0` and `CC-BY-4.0`. Both credit names
 and HTTPS URLs are required. Public consent is an attestation, not independent
 verification of the contributor's rights. Imported pairs retain their original
@@ -183,8 +183,61 @@ withdraw or dismiss as appropriate. Closing a report does not withdraw content.
 This initial release bounds active contributions and stored versions per author
 to 1,000, with an 8 MiB aggregate active payload budget; publication returns 409 at
 capacity. Corrections can replace a current version within these active budgets.
-It does not complete the model
-pilot or the real licensed LinguaListen batch acceptance in #1056.
+The separate model batch path below does not provide a device translation runner
+or silently schedule work for library misses.
+
+## Model-origin app batches
+
+`GET /v1/translations/profiles` exposes the approved translation profiles separately
+from the narration model catalogue. The first profile is
+`opus-mt-en-zh-xenova-046f55a-q8-v1`: OPUS-MT, converted by Xenova, pinned to
+revision `046f55aec303cdee3e0318604406d4df20f1e8ea`, q8 ONNX, running through
+`@huggingface/transformers` 3.8.1 on a GitHub Actions CPU runner. The profile lists
+each model/tokenizer file's exact URL, byte count and SHA-256, the Apache-2.0
+model credit, and the `>>cmn_Hans<<` target token. This is not a supported native
+or browser contribution runtime. Existing TTS jobs and clients remain unchanged.
+
+An app's explicit workflow may publish its licensed English→Simplified Mandarin
+outputs through `POST /v1/apps/:appId/translations/contributions`. It takes the
+same text, edition, passage, credits, public consent and optional `supersedes`
+fields as human publication, but requires `origin: 'model'` and:
+
+```json
+{
+  "generation": {
+    "profileId": "opus-mt-en-zh-xenova-046f55a-q8-v1",
+    "runtimeVersion": "3.8.1",
+    "inputSha256": "SHA256_OF_NORMALIZED_SOURCE_UTF8",
+    "outputSha256": "SHA256_OF_NORMALIZED_TARGET_UTF8",
+    "runUrl": "https://github.com/freeappstore-online/APP/actions/runs/RUN_ID",
+    "segmentation": "passage-v1"
+  }
+}
+```
+
+The initial profile accepts `eng`/`Latn`→`cmn`/`Hans`, at most 500 source
+characters per passage. The workflow must reject token overflow rather than
+silently truncate text. The server checks the profile, runtime, language/script,
+placeholders and SHA-256 of the NFC-normalized, trimmed source and target. Existing
+licence options apply; generated text must not be credited as a human translation.
+
+Use a GitHub Actions OIDC token with audience `https://api.freeappstore.online`,
+issued to `main` of the app's pinned repository. The claimed run URL must exactly
+match the signed repository and run ID. Repository publication records the stable
+repository ID as its private actor, allowing that repository to correct its own
+versions. A first-party app-owner session is also permitted; its run URL must
+belong to the pinned app repository. App-audience sessions are refused. No human
+session secret needs to be stored in the workflow.
+
+New versions return 201, identical active retries return 200, both with `{ item }`.
+The item has a `model:` version ID. Public reads expose `source: 'model'`,
+`review: 'unreviewed'`, and `provenance.generation`; exact lookup requires the same
+edition and passage binding as human text. Model results publish immediately and
+use the same report, withdrawal, correction, capacity and history rules. OIDC
+establishes who published a run; it does not attest inference execution or establish
+language correctness. Model files are checked by the explicit runner, not executed
+inside the API Worker. Request narration separately after the published text is
+available. A plain library miss still queues nothing.
 
 ## Import and refresh
 

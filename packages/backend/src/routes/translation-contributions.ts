@@ -1,9 +1,11 @@
 /** Explicit public human contributions. Language quality is not automatically assessed. */
 import { type Context, Hono } from 'hono';
+import translationModelFile from '../../config/translation-models.json';
 import { type CurrentUser, HttpError, isAdmin, requireConsoleUser } from '../lib/auth.js';
 import { nativeBody, nativeHash } from '../lib/native-companion.js';
 import type { PublicTranslation, TranslationCredit } from '../lib/public-translations.js';
 import type { Env } from '../types.js';
+import { requireGenerationOwner } from './generation.js';
 import { fileReport } from './reports.js';
 
 type Ctx = Context<{ Bindings: Env }>;
@@ -12,7 +14,15 @@ const root = '/translations/contributions';
 export const TRANSLATION_CAPACITY = 1000;
 export const TRANSLATION_BYTE_CAPACITY = 8 * 1024 * 1024;
 interface Payload {
-  origin: 'human';
+  origin: 'human' | 'model';
+  generation?: {
+    profileId: string;
+    runtimeVersion: string;
+    inputSha256: string;
+    outputSha256: string;
+    runUrl: string;
+    segmentation: string;
+  };
   sourceText: string;
   targetText: string;
   sourceLang: string;
@@ -111,7 +121,8 @@ export function contributionPayload(body: Record<string, unknown>): Payload {
 }
 const rowById = (c: Ctx, id: string) =>
   c.env.DB.prepare('SELECT * FROM translation_contributions WHERE id=?').bind(id).first<Row>();
-const fields = (r: Row, user: CurrentUser, env: Env) => ({
+type Publisher = Pick<CurrentUser, 'id' | 'githubLogin'>;
+const fields = (r: Row, user: Publisher, env: Env) => ({
   ...(JSON.parse(r.payload) as Payload),
   id: r.id,
   contentHash: r.content_hash,
@@ -149,7 +160,109 @@ translationContributionRoutes.get(root, async (c) => {
 translationContributionRoutes.post(root, async (c) => {
   const user = await access(c);
   const body = await nativeBody(c, 128000);
-  const payload = contributionPayload(body);
+  return publishContribution(c, user, body, contributionPayload(body));
+});
+
+translationContributionRoutes.get('/translations/profiles', (c) => {
+  c.header('Cache-Control', 'public, max-age=60');
+  return c.json(translationModelFile);
+});
+
+translationContributionRoutes.post('/apps/:appId/translations/contributions', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const appId = c.req.param('appId');
+  const token = c.req.header('Authorization')?.replace(/^Bearer /, '') ?? '';
+  const consoleUser = token.split('.').length === 3 ? null : await requireConsoleUser(c);
+  const body = await nativeBody(c, 128000);
+  let actorId: string | undefined;
+  const actor = await requireGenerationOwner(c, appId, (claims) => {
+    const runUrl = (body.generation as Record<string, unknown> | undefined)?.runUrl;
+    if (
+      !claims.run_id ||
+      runUrl !== `https://github.com/${claims.repository}/actions/runs/${claims.run_id}`
+    )
+      throw new HttpError(403, 'generation run URL must match the authenticated workflow run');
+    actorId = `repo:${claims.repository_id}`;
+  });
+  const payload = await modelContributionPayload(body);
+  if (consoleUser) {
+    const pinned = await c.env.DB.prepare('SELECT repository FROM app_repositories WHERE app_id=?')
+      .bind(appId)
+      .first<{ repository: string }>();
+    if (
+      !pinned ||
+      !payload.generation!.runUrl.startsWith(
+        `https://github.com/${pinned.repository}/actions/runs/`,
+      )
+    )
+      throw new HttpError(403, 'generation run must belong to the app repository');
+  }
+  const user = consoleUser ?? { id: actorId ?? actor, githubLogin: '' };
+  const limited = await c.env.SPEECH_RATE?.limit({ key: `translation-write:${user.id}` });
+  if (limited && !limited.success) {
+    c.header('Retry-After', '60');
+    throw new HttpError(429, 'translation contribution rate exceeded');
+  }
+  return publishContribution(c, user, body, payload);
+});
+
+async function modelContributionPayload(body: Record<string, unknown>): Promise<Payload> {
+  if (body.origin !== 'model')
+    throw new HttpError(400, 'app publisher accepts model-origin translations only');
+  const base = contributionPayload({ ...body, origin: 'human' });
+  const g = body.generation;
+  if (!g || typeof g !== 'object' || Array.isArray(g))
+    throw new HttpError(400, 'model generation provenance required');
+  const generation = g as Record<string, unknown>;
+  const profile = translationModelFile.profiles.find(
+    (p) => p.id === generation.profileId && p.state === 'approved',
+  );
+  if (
+    !profile ||
+    generation.runtimeVersion !== profile.runtimeVersion ||
+    generation.segmentation !== profile.segmentation
+  )
+    throw new HttpError(400, 'unsupported translation profile, runtime or segmentation');
+  if (
+    base.sourceLang !== profile.sourceLang ||
+    base.targetLang !== profile.targetLang ||
+    base.sourceScript !== profile.sourceScript ||
+    base.targetScript !== profile.targetScript ||
+    base.sourceText.length > profile.maxSourceChars
+  )
+    throw new HttpError(
+      400,
+      'translation language, script or source length does not match profile',
+    );
+  const inputSha256 = await nativeHash(base.sourceText),
+    outputSha256 = await nativeHash(base.targetText);
+  if (generation.inputSha256 !== inputSha256 || generation.outputSha256 !== outputSha256)
+    throw new HttpError(400, 'generation input/output SHA-256 mismatch');
+  const runUrl = text(generation.runUrl, 2000);
+  if (
+    !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[0-9]+$/.test(runUrl)
+  )
+    throw new HttpError(400, 'expected a GitHub Actions run URL');
+  return {
+    ...base,
+    origin: 'model',
+    generation: {
+      profileId: profile.id,
+      runtimeVersion: profile.runtimeVersion,
+      inputSha256,
+      outputSha256,
+      runUrl,
+      segmentation: profile.segmentation,
+    },
+  };
+}
+
+async function publishContribution(
+  c: Ctx,
+  user: Publisher,
+  body: Record<string, unknown>,
+  payload: Payload,
+) {
   const identity = JSON.stringify([
     payload.sourceText,
     payload.sourceLang,
@@ -158,7 +271,7 @@ translationContributionRoutes.post(root, async (c) => {
     payload.targetScript,
     payload.edition,
     payload.passage,
-    'human-v1',
+    payload.generation?.profileId ?? 'human-v1',
   ]);
   const identityHash = await nativeHash(identity);
   const supersedes =
@@ -186,7 +299,7 @@ translationContributionRoutes.post(root, async (c) => {
       );
     if (prior.status !== 'published') throw new HttpError(409, 'version is no longer published');
   }
-  const id = `human:${crypto.randomUUID()}`,
+  const id = `${payload.origin}:${crypto.randomUUID()}`,
     now = Date.now();
   const inserts = [
     c.env.DB.prepare(`INSERT OR IGNORE INTO translation_contributions(id,identity_hash,content_hash,contributor_id,payload,supersedes,status,created_at)
@@ -236,7 +349,7 @@ translationContributionRoutes.post(root, async (c) => {
     throw new HttpError(409, 'capacity reached or source version changed; refresh before retrying');
   }
   return c.json({ item: fields(saved, user, c.env) }, 201);
-});
+}
 translationContributionRoutes.get(`${root}/:id`, async (c) => {
   const user = await access(c),
     row = await rowById(c, c.req.param('id'));
@@ -313,7 +426,7 @@ export async function contributedTranslations(env: Env): Promise<PublicTranslati
     return {
       ...p,
       id: r.id,
-      source: 'human',
+      source: p.origin,
       sourceId: p.passage,
       targetId: r.id,
       sourceUrl: p.sourceAttribution.url,
@@ -323,7 +436,8 @@ export async function contributedTranslations(env: Env): Promise<PublicTranslati
       review: 'unreviewed',
       importedAt: r.created_at,
       provenance: {
-        origin: 'human',
+        origin: p.origin,
+        ...(p.generation ? { generation: p.generation } : {}),
         edition: p.edition,
         passage: p.passage,
         contentHash: r.content_hash,

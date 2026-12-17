@@ -1,0 +1,90 @@
+{
+  "profiles": [
+    {
+      "id": "opus-mt-en-zh-xenova-046f55a-q8-v1",
+      "state": "approved",
+      "model": "Xenova/opus-mt-en-zh",
+      "revision": "046f55aec303cdee3e0318604406d4df20f1e8ea",
+      "licence": {
+        "spdx": "Apache-2.0",
+        "source": "https://huggingface.co/Helsinki-NLP/opus-mt-en-zh",
+        "attribution": "OPUS-MT by Helsinki-NLP; ONNX conversion by Xenova."
+      },
+      "runtime": "@huggingface/transformers",
+      "runtimeVersion": "3.8.1",
+      "execution": "github-actions-cpu",
+      "sourceLang": "eng",
+      "targetLang": "cmn",
+      "sourceScript": "Latn",
+      "targetScript": "Hans",
+      "targetToken": ">>cmn_Hans<<",
+      "dtype": "q8",
+      "segmentation": "passage-v1",
+      "maxSourceChars": 500,
+      "files": [
+        {
+          "path": "config.json",
+          "bytes": 1503,
+          "sha256": "4727d1229a04f95bf6f39abf949d8080615433d99d6ebd85f81c09edd247d5fa",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/config.json"
+        },
+        {
+          "path": "generation_config.json",
+          "bytes": 293,
+          "sha256": "b743baabb7da4c1a2f19fe558bd6b4c0c7c3b0762fcb5ca7a48fe5a2c2219803",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/generation_config.json"
+        },
+        {
+          "path": "tokenizer.json",
+          "bytes": 6380952,
+          "sha256": "d0c7da27056e8f42adce9e76d8e792e5daa64e15f5acd2e7aabf0121877dd4c1",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/tokenizer.json"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 282,
+          "sha256": "a914596e6bff113a8428d4793b586da87cd0b95697a0e72aba90cc1d95858481",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/tokenizer_config.json"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "bytes": 74,
+          "sha256": "5e4d1f5e759d74cb1c2fe1d165cfc62b5237aa904de759380cd6f43042eec723",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/special_tokens_map.json"
+        },
+        {
+          "path": "source.spm",
+          "bytes": 806435,
+          "sha256": "5775ddc9e3ff2fae91554da56468ad35ff56edaba870fea74447bc7234bfdaa8",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/source.spm"
+        },
+        {
+          "path": "target.spm",
+          "bytes": 804600,
+          "sha256": "81dc94efa84e4025ef38d25d5d07429fe41e3eb29d44003f1db6fe98487b0052",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/target.spm"
+        },
+        {
+          "path": "vocab.json",
+          "bytes": 1747795,
+          "sha256": "22c957348eed495ee925afc40a36da3e387c8a34a734c8486967c2dca271613e",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/vocab.json"
+        },
+        {
+          "path": "onnx/encoder_model_quantized.onnx",
+          "bytes": 52899742,
+          "sha256": "d3b7912bf6a9bd27e4c074c2df91d4ff3d5b4bc5f7f6c8d7cc9c805c98fbafee",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/encoder_model_quantized.onnx"
+        },
+        {
+          "path": "onnx/decoder_model_merged_quantized.onnx",
+          "bytes": 60212804,
+          "sha256": "023be4f841f4c47cd65fffcbaa81c0d99d7f7e0138f7ba0e03fa220a4e688aff",
+          "url": "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/decoder_model_merged_quantized.onnx"
+        }
+      ],
+      "notes": "Explicit app workflow execution only. Device/browser contribution runners do not support translation. Model provenance and byte integrity are not language-quality approval.",
+      "downloadBytes": 122854480
+    }
+  ]
+}

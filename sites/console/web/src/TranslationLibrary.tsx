@@ -8,12 +8,12 @@ import { LibraryReports } from './AudioReports'
 type Attribution = { author: string | null; license: string; url: string | null; licenseUrl?: string | null }
 type Recording = { id: string | number; url: string; speaker: string | null; license: string; attributionUrl: string | null; licenseUrl?: string | null; source?: 'tatoeba' | 'commons' | 'fleurs' }
 type Entry = {
-  id: string; source: 'tatoeba' | 'fleurs' | 'human'; sourceText: string; targetText: string
+  id: string; source: 'tatoeba' | 'fleurs' | 'human' | 'model'; sourceText: string; targetText: string
   sourceLang: string; targetLang: string; sourceScript?: string | null; targetScript?: string | null
   sourceId: string | number; targetId: string | number; sourceUrl: string; targetUrl: string
   sourceAttribution: Attribution; targetAttribution: Attribution
   sourceAudio: Recording[]; targetAudio: Recording[]; review: 'unreviewed'; importedAt: string | number
-  provenance?: { origin?: string; edition?: string; passage?: string; contentHash?: string }
+  provenance?: { origin?: string; edition?: string; passage?: string; contentHash?: string; generation?: { profileId?: string; runtimeVersion?: string; runUrl?: string } }
 }
 type Page = {
   importedAt?: number; items: Entry[]; nextCursor: string | null; matchingTotal?: number; exactMissing?: boolean; exactMore?: boolean
@@ -195,10 +195,11 @@ export function TranslationLibrary(session: TranslationSession = {}) {
       {filters.match === 'exact' && <p className="text-sm text-muted">Exact source lookup: <span dir="auto" className="wrap-anywhere">{filters.q}</span></p>}
       {page.exactMore && <p role="status" className="rounded-xl border border-line bg-panel p-4 text-sm text-muted">More exact matches exist. Exact lookup returns at most 20 pairs after applying the selected filters. Use Search to browse and page through all matching text pairs.</p>}
       {page.items.map(item => <article key={item.id} className="min-w-0 rounded-xl border border-line bg-panel p-4 sm:p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted"><span>{item.source === 'human' ? 'Human contribution' : `${item.source === 'tatoeba' ? 'Tatoeba' : 'FLEURS'} · Imported text pair`}</span><span>Not yet reviewed · ready to reuse</span></div>
-        {item.source === 'human' && <p className="mb-4 wrap-anywhere text-xs text-muted">Edition: {item.provenance?.edition} · Passage: {item.provenance?.passage}</p>}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted"><span>{item.source === 'human' ? 'Human contribution' : item.source === 'model' ? 'Machine translation' : `${item.source === 'tatoeba' ? 'Tatoeba' : 'FLEURS'} · Imported text pair`}</span><span>Not yet reviewed · ready to reuse</span></div>
+        {(item.source === 'human' || item.source === 'model') && <p className="mb-4 wrap-anywhere text-xs text-muted">Edition: {item.provenance?.edition} · Passage: {item.provenance?.passage}</p>}
+        {item.source === 'model' && <p className="mb-4 wrap-anywhere text-xs text-muted">Model profile: {item.provenance?.generation?.profileId}{item.provenance?.generation?.runUrl && <> · <a className={creditLink} href={item.provenance.generation.runUrl} target="_blank" rel="noopener noreferrer">Generation run</a></>}</p>}
         <div className="grid min-w-0 gap-6 md:grid-cols-2">{textSide(item, 'source')}{textSide(item, 'target')}</div>
-        {item.source === 'human' && <TranslationReport key={item.id} id={item.id} {...session} />}
+        {(item.source === 'human' || item.source === 'model') && <TranslationReport key={item.id} id={item.id} {...session} />}
       </article>)}
       {!!page.items.length && <p className="text-sm text-muted">Showing {page.items.length.toLocaleString()} matching pairs{page.matchingTotal !== undefined ? ` of ${page.matchingTotal.toLocaleString()}` : ''}{page.nextCursor ? ' · more available' : ''}.</p>}
       {page.nextCursor && !error && <button type="button" className={control} disabled={loading} onClick={() => setCursor(page.nextCursor)}>Load more translations</button>}

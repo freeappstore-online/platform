@@ -9,12 +9,13 @@ export type TranslationSession = {
 }
 type Credit = { author: string; license: string; url: string }
 type Contribution = {
+  origin: 'human' | 'model'
   id: string; sourceText: string; targetText: string; sourceLang: string; targetLang: string
   sourceScript: string; targetScript: string; edition: string; passage: string
   sourceAttribution: Credit; targetAttribution: Credit; contentHash: string
   status: 'published' | 'withdrawn' | 'superseded'; canWithdraw: boolean; createdAt: number
 }
-type Draft = Omit<Contribution, 'id' | 'contentHash' | 'status' | 'canWithdraw' | 'createdAt'> & { supersedes?: string }
+type Draft = Omit<Contribution, 'origin' | 'id' | 'contentHash' | 'status' | 'canWithdraw' | 'createdAt'> & { supersedes?: string }
 const empty = (): Draft => ({ sourceText: '', targetText: '', sourceLang: 'eng', targetLang: 'cmn', sourceScript: 'Latn', targetScript: 'Hans', edition: '', passage: '', sourceAttribution: { author: '', license: 'public-domain', url: '' }, targetAttribution: { author: '', license: 'CC-BY-4.0', url: '' } })
 const correction = (item: Contribution): Draft => ({ sourceText: item.sourceText, targetText: item.targetText, sourceLang: item.sourceLang, targetLang: item.targetLang, sourceScript: item.sourceScript, targetScript: item.targetScript, edition: item.edition, passage: item.passage, sourceAttribution: item.sourceAttribution, targetAttribution: item.targetAttribution, supersedes: item.id })
 const control = 'min-h-[44px] max-w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm text-ink disabled:opacity-50'
@@ -117,7 +118,7 @@ export function TranslationContributions({ signedIn, getToken, onSignIn, onPubli
   }
   return <section className="space-y-4 rounded-xl border border-line bg-panel p-4 sm:p-5" aria-label="Translation contributions">
     <h2 className="text-lg font-semibold">Contribute a translation</h2>
-    <p className="text-sm text-muted">Publish your own translation for everyone to reuse. Contributions appear immediately as unreviewed. People can report problems afterward. Model-generated submissions are not supported yet.</p>
+    <p className="text-sm text-muted">Publish your own translation for everyone to reuse. Contributions appear immediately as unreviewed. People can report problems afterward. Automated batches publish separately with their model and generation credit.</p>
     <button type="button" className={control} aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Close contributions' : 'Open contributions'}</button>
     {open && !signedIn && <SignIn onSignIn={onSignIn} />}
     {open && signedIn && <>
@@ -135,13 +136,13 @@ export function TranslationContributions({ signedIn, getToken, onSignIn, onPubli
         <div className="flex flex-wrap gap-2"><button className={control} disabled={busy || !consent} type="submit">Publish to shared library</button>{draft.supersedes && <button type="button" className={control} onClick={() => { setDraft(empty()); setConsent(false) }}>Cancel correction</button>}</div>
       </form>
       <div className="space-y-3" aria-label="Contribution history">
-        <h3 className="font-semibold">Your contributions and history</h3>
+        <h3 className="font-semibold">Contribution history</h3>
         {items.map(item => <div key={item.id} className="space-y-2 rounded-lg border border-line p-3">
           <p className="wrap-anywhere text-xs text-muted">{item.status} · {item.edition} · {item.passage}</p>
           <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{item.sourceText}</p><p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{item.targetText}</p>
           <p className="wrap-anywhere text-xs text-muted">Version {item.id} · SHA-256 {item.contentHash}</p>
           {item.canWithdraw && <div className="flex flex-wrap gap-2">
-            <button type="button" className={control} disabled={busy} onClick={() => { setDraft(correction(item)); setConsent(false); setMessage('') }}>Correct this version</button>
+            {item.origin === 'human' && <button type="button" className={control} disabled={busy} onClick={() => { setDraft(correction(item)); setConsent(false); setMessage('') }}>Correct this version</button>}
             <button type="button" className={control} disabled={busy} onClick={() => { setWithdrawId(item.id); setNote('') }}>Withdraw this version</button>
           </div>}
           {withdrawId === item.id && <form className="space-y-2" onSubmit={withdraw} aria-label="Withdraw translation">

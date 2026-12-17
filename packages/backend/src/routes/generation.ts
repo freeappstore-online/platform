@@ -21,7 +21,7 @@ import { generationDiscovery } from '../lib/generation-discovery.js';
 import { approvedModel, GENERATION_MODELS, setProblem } from '../lib/generation-models.js';
 import { acceptSubmission, pruneArtifactStaging } from '../lib/generation-publication.js';
 import { cpsBand, type Verdict, verdict } from '../lib/generation-verify.js';
-import { verifyGithubOidc } from '../lib/github-oidc.js';
+import { type OidcClaims, verifyGithubOidc } from '../lib/github-oidc.js';
 import { nativeBody, nativeDevice, nativeHash, nativeRandom } from '../lib/native-companion.js';
 import { queryLimit } from '../lib/paging.js';
 import { d1UsageStore, dayKey } from '../lib/proxy-rate-limit.js';
@@ -323,7 +323,11 @@ const reviewInfo = (x: {
  * The app owner's session, or GitHub Actions OIDC from the app's pinned repo
  * on main (the repo its keyless deploys come from), so CI can publish jobs.
  */
-export async function requireGenerationOwner(c: Ctx, appId: string): Promise<string> {
+export async function requireGenerationOwner(
+  c: Ctx,
+  appId: string,
+  verifiedOidc?: (claims: OidcClaims) => void,
+): Promise<string> {
   const token = c.req.header('Authorization')?.replace(/^Bearer /, '') ?? '';
   if (token.split('.').length !== 3) return (await requireAppOwner(c, appId)).id;
   let claims;
@@ -340,6 +344,7 @@ export async function requireGenerationOwner(c: Ctx, appId: string): Promise<str
     .bind(appId, claims.repository_id ?? '')
     .first();
   if (!pinned) throw new HttpError(403, `${claims.repository} is not the repository of ${appId}`);
+  verifiedOidc?.(claims);
   return `repo:${claims.repository}`;
 }
 
