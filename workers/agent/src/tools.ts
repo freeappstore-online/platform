@@ -6,6 +6,13 @@ import type { StoreConfig } from "./config";
 import type { ToolCall, ToolDef, ToolResult } from "./providers/types";
 import { applyCapabilitiesToTemplate } from "./template";
 
+/** Hard cap on one file, as written by write_file or produced by edit_file. */
+export const MAX_FILE_BYTES = 200 * 1024;
+const MAX_EDITS = 50;
+/** read_file page: at most this many lines and this many characters of numbered text. */
+export const READ_DEFAULT_LINES = 2000;
+export const READ_PAGE_CHARS = 80_000;
+
 /** File tools — identical across all stores */
 const FILE_TOOLS: ToolDef[] = [
   {
@@ -29,7 +36,8 @@ const FILE_TOOLS: ToolDef[] = [
   },
   {
     name: "write_file",
-    description: "Create or overwrite a file in the project. Path is relative to project root (e.g. 'web/src/App.tsx').",
+    description:
+      "Create a new file, or fully rewrite one. Path is relative to project root (e.g. 'web/src/App.tsx'). To change part of an existing file use edit_file instead: it is faster and cannot drop code you did not mean to touch. A file may be at most 200 KB; split larger modules into several files.",
     parameters: {
       type: "object",
       properties: {
@@ -40,12 +48,40 @@ const FILE_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: "read_file",
-    description: "Read the contents of a file in the project.",
+    name: "edit_file",
+    description:
+      "Change part of an existing file by exact text replacement. Each old_text must occur exactly once in the file as it stands when that edit applies (include enough surrounding lines to make it unique); edits apply in order and either all succeed or none are applied. Copy old_text from read_file output WITHOUT the line-number prefix. Prefer this to write_file for any change to an existing file.",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string", description: "File path relative to project root" },
+        edits: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_EDITS,
+          description: "Replacements, applied in order",
+          items: {
+            type: "object",
+            properties: {
+              old_text: { type: "string", description: "Exact text to replace; must occur exactly once" },
+              new_text: { type: "string", description: "Replacement text (may be empty to delete)" },
+            },
+            required: ["old_text", "new_text"],
+          },
+        },
+      },
+      required: ["path", "edits"],
+    },
+  },
+  {
+    name: "read_file",
+    description: `Read a file in the project. Lines are numbered ("  12<tab>text"); the numbers are not part of the file. Returns up to ${READ_DEFAULT_LINES} lines from the start by default; when more remain the result ends with "[lines A-B of N; continue with offset B+1]". Use offset (1-based first line) and limit to read another range.`,
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path relative to project root" },
+        offset: { type: "integer", minimum: 1, description: "1-based line to start from (default 1)" },
+        limit: { type: "integer", minimum: 1, description: `Maximum lines to return (default and maximum ${READ_DEFAULT_LINES})` },
       },
       required: ["path"],
     },
@@ -242,6 +278,39 @@ function pathError(path: unknown): string | null {
   return null;
 }
 
+const fileTooLarge = (path: string, bytes: number): string =>
+  `Error: "${path}" would be ${Math.ceil(bytes / 1024)} KB; the limit is ${MAX_FILE_BYTES / 1024} KB per file. Split it into several smaller modules (one per screen, hook or data set) and import them.`;
+
+const byteLength = (text: string): number => new TextEncoder().encode(text).length;
+
+function countAll(text: string, needle: string): number {
+  let count = 0;
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) count++;
+  return count;
+}
+
+/** Numbered page of a file: "  12<tab>text" lines plus a continuation note when more remain. */
+export function readPage(content: string, offset: number, limit: number): string {
+  const lines = content.split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  const total = lines.length;
+  if (content === "") return "(empty file, 0 lines)";
+  if (offset > total) return `Error: offset ${offset} is past the end of the file (${total} lines)`;
+  const out: string[] = [];
+  let chars = 0;
+  let last = offset - 1;
+  for (let i = offset - 1; i < total && out.length < limit; i++) {
+    const line = `${String(i + 1).padStart(6)}\t${lines[i]}`;
+    // A single huge line (minified code) still gets through when it is the first.
+    if (out.length > 0 && chars + line.length + 1 > READ_PAGE_CHARS) break;
+    out.push(line);
+    chars += line.length + 1;
+    last = i + 1;
+  }
+  const more = last < total ? `\n[lines ${offset}-${last} of ${total}; continue with offset ${last + 1}]` : "";
+  return out.join("\n") + more;
+}
+
 const LOCKED_FILES = new Set([
   "package.json",
   "web/package.json",
@@ -340,8 +409,65 @@ export async function executeTool(
           isError: true,
         };
       }
+      const bytes = byteLength(content);
+      if (bytes > MAX_FILE_BYTES) return { id, content: fileTooLarge(path, bytes), isError: true };
       files.set(path, content);
-      return { id, content: `Wrote ${path} (${content.length} bytes)` };
+      return { id, content: `Wrote ${path} (${bytes} bytes)` };
+    }
+
+    case "edit_file": {
+      const path = input.path as string;
+      const invalid = pathError(path);
+      if (invalid) return { id, content: `Error: ${invalid}`, isError: true };
+      if (LOCKED_FILES.has(path)) {
+        return {
+          id,
+          content: `Error: "${path}" is a locked infrastructure file and cannot be modified. Build your app in web/src/ instead.`,
+          isError: true,
+        };
+      }
+      const original = files.get(path);
+      if (original === undefined) {
+        return { id, content: `Error: file not found: ${path}. Use write_file to create a new file.`, isError: true };
+      }
+      const edits = input.edits;
+      if (!Array.isArray(edits) || edits.length === 0 || edits.length > MAX_EDITS) {
+        return { id, content: `Error: edits must be a list of 1 to ${MAX_EDITS} { old_text, new_text } objects`, isError: true };
+      }
+      let text = original;
+      for (const [index, edit] of edits.entries()) {
+        const n = index + 1;
+        const oldText = (edit as { old_text?: unknown } | null)?.old_text;
+        const newText = (edit as { new_text?: unknown } | null)?.new_text;
+        if (typeof oldText !== "string" || oldText === "" || typeof newText !== "string") {
+          return {
+            id,
+            content: `Error: edit ${n}: old_text must be a non-empty string and new_text a string. No changes were made.`,
+            isError: true,
+          };
+        }
+        const count = countAll(text, oldText);
+        if (count === 0) {
+          return {
+            id,
+            content: `Error: edit ${n}: old_text was not found in ${path}. Match the file exactly (whitespace included, without line-number prefixes); read the file again if unsure. No changes were made.`,
+            isError: true,
+          };
+        }
+        if (count > 1) {
+          return {
+            id,
+            content: `Error: edit ${n}: old_text occurs ${count} times in ${path}; it must occur exactly once. Include more surrounding lines to make it unique. No changes were made.`,
+            isError: true,
+          };
+        }
+        const at = text.indexOf(oldText);
+        text = text.slice(0, at) + newText + text.slice(at + oldText.length);
+      }
+      const bytes = byteLength(text);
+      if (bytes > MAX_FILE_BYTES) return { id, content: `${fileTooLarge(path, bytes)} No changes were made.`, isError: true };
+      files.set(path, text);
+      return { id, content: `Edited ${path} (${edits.length} ${edits.length === 1 ? "edit" : "edits"}, ${bytes} bytes)` };
     }
 
     case "read_file": {
@@ -350,7 +476,13 @@ export async function executeTool(
       if (content === undefined) {
         return { id, content: `Error: file not found: ${path}`, isError: true };
       }
-      return { id, content };
+      const offset = input.offset === undefined ? 1 : input.offset;
+      const limit = input.limit === undefined ? READ_DEFAULT_LINES : input.limit;
+      if (!Number.isInteger(offset) || (offset as number) < 1 || !Number.isInteger(limit) || (limit as number) < 1) {
+        return { id, content: "Error: offset and limit must be positive integers", isError: true };
+      }
+      const page = readPage(content, offset as number, Math.min(limit as number, READ_DEFAULT_LINES));
+      return { id, content: page, ...(page.startsWith("Error:") ? { isError: true } : {}) };
     }
 
     case "list_files": {

@@ -29,6 +29,17 @@ describe("runComplianceCheck", () => {
     expect(output).toContain("PASS: Dark mode support");
   });
 
+  it("warns, without failing, on source files over 600 lines", async () => {
+    const long = Array.from({ length: 601 }, (_, i) => `const v${i} = ${i};`).join("\n");
+    const output = await runComplianceCheck(makeFiles({ "web/src/texts.ts": long, "web/src/short.ts": "export {}" }), appsConfig);
+    expect(output).toContain("WARN: Large source file — web/src/texts.ts has 601 lines");
+    expect(output).not.toContain("short.ts");
+    expect(output).not.toContain("FAIL");
+    expect(output).toMatch(/^Compliance: \d+ pass, 0 fail\n/);
+    const small = await runComplianceCheck(makeFiles({ "web/src/texts.ts": long.split("\n").slice(0, 600).join("\n") }), appsConfig);
+    expect(small).not.toContain("WARN");
+  });
+
   it("fails on missing LICENSE", async () => {
     const files = makeFiles();
     files.delete("LICENSE");

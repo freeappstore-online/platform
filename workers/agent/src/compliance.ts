@@ -62,6 +62,7 @@ export async function runComplianceCheck(files: Map<string, string>, config: Sto
   checkStoreLink(files, config, pass, fail);
   checkStoreSpecific(files, pass, fail);
   checkPnpmWorkspace(files, pass, fail);
+  checkSourceFileSize(files, results);
 
   const passes = results.filter((r) => r.startsWith("PASS")).length;
   const fails = results.filter((r) => r.startsWith("FAIL")).length;
@@ -163,4 +164,17 @@ function checkStoreSpecific(files: Map<string, string>, pass: Pass, fail: Fail) 
 function checkPnpmWorkspace(files: Map<string, string>, pass: Pass, fail: Fail) {
   if (files.has("pnpm-workspace.yaml") && /pnpm/.test(files.get("package.json") || "")) pass("pnpm workspace");
   else fail("pnpm workspace", "Missing pnpm-workspace.yaml or pnpm reference in package.json");
+}
+
+/** Source files past this many lines get a WARN (not a FAIL): agents edit and read big files badly. */
+export const SOURCE_LINE_WARN = 600;
+const SOURCE_FILE = /^web\/src\/.+\.(?:tsx?|jsx?|css)$/;
+
+function checkSourceFileSize(files: Map<string, string>, results: string[]) {
+  for (const [path, content] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
+    if (!SOURCE_FILE.test(path)) continue;
+    const lines = content.split("\n").length;
+    if (lines > SOURCE_LINE_WARN)
+      results.push(`WARN: Large source file — ${path} has ${lines} lines. Split it into smaller modules (aim for under 400 lines).`);
+  }
 }

@@ -352,7 +352,7 @@ export function contentHash(text: string): string {
  *  writes, deletes and capability installs invalidate. */
 function trackRead(tc: ToolCall, output: ToolResult, files: Map<string, string>, reads: Map<string, string>): ToolResult | undefined {
   const path = typeof tc.input.path === "string" ? tc.input.path : "";
-  if (tc.name === "write_file" || tc.name === "delete_file") reads.delete(path);
+  if (tc.name === "write_file" || tc.name === "edit_file" || tc.name === "delete_file") reads.delete(path);
   else if (tc.name === "install_capabilities") reads.clear();
   else if (tc.name === "read_file" && !output.isError) {
     const hash = contentHash(output.content);
@@ -367,15 +367,15 @@ function trackRead(tc: ToolCall, output: ToolResult, files: Map<string, string>,
   return undefined;
 }
 
-// Whole files must reach the model: a 1,500-character cut made it search, re-read
-// and rebuild files from fragments (#1026). Other tool results stay short.
-const FULL_RESULT_TOOLS = new Set(["read_file", "list_files"]);
-const FULL_RESULT_LIMIT = 60_000;
+// Files must reach the model whole: a 1,500-character cut made it search, re-read
+// and rebuild files from fragments (#1026). read_file pages itself (tools.ts), so its
+// cut here is only a safety net above a page; other tool results stay short.
+const RESULT_LIMITS: Record<string, number> = { read_file: 120_000, list_files: 60_000 };
 
 /** What the model sees of a file tool's result. Capability plans are bounded already. */
 export function modelFacingResult(name: string, output: ToolResult): ToolResult {
   if (name === "install_capabilities") return output;
-  const limit = FULL_RESULT_TOOLS.has(name) ? FULL_RESULT_LIMIT : 1500;
+  const limit = RESULT_LIMITS[name] ?? 1500;
   if (output.content.length <= limit) return output;
   const rest = output.content.length - limit;
   return { ...output, content: `${output.content.slice(0, limit)}\n[truncated: ${rest} more characters not shown]` };
@@ -383,7 +383,7 @@ export function modelFacingResult(name: string, output: ToolResult): ToolResult 
 
 /**
  * empty-no-output: tool calls occurred (model was in agentic mode) but the turn
- * ended with no infra requests and no write_file calls — the model read files
+ * ended with no infra requests and no write_file/edit_file calls — the model read files
  * and then stalled instead of writing/deploying. A pure conversational reply
  * (no tool calls at all) is valid; we only flag when the model was mid-task
  * and failed to produce output.
@@ -393,8 +393,8 @@ export function emptyNoOutputError(newMessages: Message[], infraRequests: InfraR
   // Preview, conflicts and unmet prerequisites are valid capability outcomes;
   // don't nudge the model into arbitrary writes to manufacture progress.
   if (newMessages.some((m) => m.toolCalls?.some((tc) => tc.name === "install_capabilities"))) return undefined;
-  const hasWriteFile = newMessages.some((m) => m.toolCalls?.some((tc) => tc.name === "write_file"));
-  return hasWriteFile ? undefined : "empty-no-output: turn exited with tool calls but no write_file or infra requests";
+  const hasWriteFile = newMessages.some((m) => m.toolCalls?.some((tc) => tc.name === "write_file" || tc.name === "edit_file"));
+  return hasWriteFile ? undefined : "empty-no-output: turn exited with tool calls but no write_file, edit_file or infra requests";
 }
 
 /** Sent once when a not-yet-deployed app's turn stalls after only reading (#37). */

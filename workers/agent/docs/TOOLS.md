@@ -4,8 +4,9 @@
 
 | Tool | Description | Auth |
 |------|-------------|------|
-| `write_file` | Create or overwrite a project file | None |
-| `read_file` | Read a project file | None |
+| `write_file` | Create or overwrite a project file (max 200 KB) | None |
+| `edit_file` | Exact-text replacements in an existing file (all-or-nothing) | None |
+| `read_file` | Read a project file as numbered lines, paged (offset/limit) | None |
 | `list_files` | List all project files | None |
 | `delete_file` | Delete a project file | None |
 | `search_files` | Grep across all project files | None |

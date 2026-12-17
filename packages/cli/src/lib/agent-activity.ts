@@ -40,6 +40,7 @@ const PHASES = new Set<ActivityPhase>([
 ]);
 const TOOLS = new Set([
   'write_file',
+  'edit_file',
   'read_file',
   'delete_file',
   'list_files',
@@ -56,7 +57,7 @@ const TOOLS = new Set([
   'get_ci_results',
   'get_audit_results',
 ]);
-const FILE_TOOLS = new Set(['write_file', 'read_file', 'delete_file']);
+const FILE_TOOLS = new Set(['write_file', 'edit_file', 'read_file', 'delete_file']);
 const CREDENTIAL = /(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9]+|github_pat_|bearer\s)/i;
 
 /** Search text is useful context, but source-sized or secret-like queries stay private. */
@@ -220,6 +221,7 @@ export function preparingActivity(
 
 const ACTIONS: Record<string, [string, string, string]> = {
   write_file: ['write', 'Writing', 'Wrote'],
+  edit_file: ['edit', 'Editing', 'Edited'],
   read_file: ['read', 'Reading', 'Read'],
   delete_file: ['delete', 'Deleting', 'Deleted'],
   register_api: [

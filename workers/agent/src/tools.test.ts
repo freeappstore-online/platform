@@ -59,7 +59,138 @@ describe("executeTool — file tools", () => {
     const write = await executeTool({ id: "1", name: "write_file", input: { path: "test.txt", content: "hello" } }, files, appsConfig);
     expect(write.content).toContain("Wrote test.txt");
     const read = await executeTool({ id: "2", name: "read_file", input: { path: "test.txt" } }, files, appsConfig);
-    expect(read.content).toBe("hello");
+    expect(read.content).toBe("     1\thello");
+  });
+
+  describe("read_file paging", () => {
+    const big = Array.from({ length: 2500 }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+    const read = (input: Record<string, unknown>, content = big) =>
+      executeTool({ id: "r", name: "read_file", input: { path: "a.ts", ...input } }, new Map([["a.ts", content]]), appsConfig);
+
+    it("returns the first 2000 lines and says how to continue", async () => {
+      const r = await read({});
+      const lines = r.content.split("\n");
+      expect(lines[0]).toBe("     1\tline 1");
+      expect(lines[1999]).toBe("  2000\tline 2000");
+      expect(lines[2000]).toBe("[lines 1-2000 of 2500; continue with offset 2001]");
+      expect(lines).toHaveLength(2001);
+    });
+
+    it("reads a range with offset and limit and ends cleanly on the last page", async () => {
+      expect((await read({ offset: 10, limit: 2 })).content).toBe(
+        "    10\tline 10\n    11\tline 11\n[lines 10-11 of 2500; continue with offset 12]",
+      );
+      const tail = (await read({ offset: 2499 })).content;
+      expect(tail).toBe("  2499\tline 2499\n  2500\tline 2500");
+    });
+
+    it("bounds a page by characters too", async () => {
+      const wide = Array.from({ length: 1000 }, () => "x".repeat(200)).join("\n");
+      const r = await read({}, wide);
+      expect(r.content.length).toBeLessThan(81_000);
+      expect(r.content).toMatch(/\[lines 1-\d+ of 1000; continue with offset \d+\]$/);
+    });
+
+    it("errors on a bad range and handles empty files", async () => {
+      expect((await read({ offset: 3000 })).isError).toBe(true);
+      expect((await read({ offset: 0 })).isError).toBe(true);
+      expect((await read({ limit: "2" })).isError).toBe(true);
+      expect((await read({}, "")).content).toContain("empty file");
+    });
+  });
+
+  describe("edit_file", () => {
+    const run = (files: Map<string, string>, input: Record<string, unknown>) =>
+      executeTool({ id: "e", name: "edit_file", input }, files, appsConfig);
+
+    it("replaces text, applying several edits in order", async () => {
+      const files = new Map([["web/src/a.ts", "const a = 1;\nconst b = 2;\n"]]);
+      const r = await run(files, {
+        path: "web/src/a.ts",
+        edits: [
+          { old_text: "a = 1", new_text: "a = 10" },
+          { old_text: "a = 10;\nconst b", new_text: "a = 10;\nconst c" },
+        ],
+      });
+      expect(r.isError).toBeUndefined();
+      expect(r.content).toContain("Edited web/src/a.ts (2 edits");
+      expect(files.get("web/src/a.ts")).toBe("const a = 10;\nconst c = 2;\n");
+    });
+
+    it("treats $ in new_text literally", async () => {
+      const files = new Map([["web/src/a.ts", "x"]]);
+      await run(files, { path: "web/src/a.ts", edits: [{ old_text: "x", new_text: "$& $1" }] });
+      expect(files.get("web/src/a.ts")).toBe("$& $1");
+    });
+
+    it("is all-or-nothing: not found, ambiguous, malformed", async () => {
+      const files = new Map([["web/src/a.ts", "foo foo bar"]]);
+      const missing = await run(files, {
+        path: "web/src/a.ts",
+        edits: [
+          { old_text: "bar", new_text: "baz" },
+          { old_text: "nope", new_text: "x" },
+        ],
+      });
+      expect(missing.isError).toBe(true);
+      expect(missing.content).toContain("edit 2");
+      expect(missing.content).toContain("not found");
+      const ambiguous = await run(files, { path: "web/src/a.ts", edits: [{ old_text: "foo", new_text: "x" }] });
+      expect(ambiguous.isError).toBe(true);
+      expect(ambiguous.content).toContain("occurs 2 times");
+      for (const edits of [[], "x", [{ old_text: "", new_text: "x" }], [{ old_text: "foo" }]]) {
+        expect((await run(files, { path: "web/src/a.ts", edits })).isError).toBe(true);
+      }
+      expect(files.get("web/src/a.ts")).toBe("foo foo bar");
+    });
+
+    it("later edits see earlier ones; an edit can make a later one ambiguous", async () => {
+      const files = new Map([["web/src/a.ts", "foo bar"]]);
+      const r = await run(files, {
+        path: "web/src/a.ts",
+        edits: [
+          { old_text: "bar", new_text: "foo" },
+          { old_text: "foo", new_text: "z" },
+        ],
+      });
+      expect(r.isError).toBe(true);
+      expect(files.get("web/src/a.ts")).toBe("foo bar");
+    });
+
+    it("rejects locked files, bad paths and missing files", async () => {
+      const files = new Map([["package.json", "{}"]]);
+      const edits = [{ old_text: "{}", new_text: "{ }" }];
+      expect((await run(files, { path: "package.json", edits })).content).toContain("locked");
+      expect((await run(files, { path: "../x", edits })).isError).toBe(true);
+      expect((await run(files, { path: "web/src/none.ts", edits })).content).toContain("file not found");
+      expect(files.get("package.json")).toBe("{}");
+    });
+
+    it("refuses a result over 200 KB", async () => {
+      const files = new Map([["web/src/a.ts", "a"]]);
+      const r = await run(files, { path: "web/src/a.ts", edits: [{ old_text: "a", new_text: "b".repeat(201 * 1024) }] });
+      expect(r.isError).toBe(true);
+      expect(r.content).toContain("Split it");
+      expect(files.get("web/src/a.ts")).toBe("a");
+    });
+  });
+
+  it("write_file refuses a file over 200 KB", async () => {
+    const files = new Map<string, string>();
+    const r = await executeTool(
+      { id: "1", name: "write_file", input: { path: "web/src/big.ts", content: "x".repeat(201 * 1024) } },
+      files,
+      appsConfig,
+    );
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("200 KB");
+    expect(files.size).toBe(0);
+    const ok = await executeTool(
+      { id: "2", name: "write_file", input: { path: "web/src/ok.ts", content: "x".repeat(200 * 1024) } },
+      files,
+      appsConfig,
+    );
+    expect(ok.isError).toBeUndefined();
   });
 
   it("rejects disguised locked paths and malformed arguments as tool errors (#598)", async () => {

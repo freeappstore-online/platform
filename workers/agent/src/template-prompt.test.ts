@@ -55,3 +55,10 @@ it("checks the declared SDK and supplies namespace/key persistence signatures (#
   expect(prompt).toContain("persist first shipped in 0.16.18");
   expect(prompt).toContain("backup in 0.16.21");
 });
+
+describe("file editing guidance (#1031)", () => {
+  const prompt = getSystemPrompt();
+  it("prefers edit_file and sets file size limits", () => {
+    for (const text of ["edit_file", "under about 400 lines", "200 KB", "offset/limit"]) expect(prompt).toContain(text);
+  });
+});

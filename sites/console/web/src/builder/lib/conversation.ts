@@ -13,7 +13,7 @@ export interface Turn {
   items: TurnItem[];
 }
 
-const FILE_VERBS: Record<string, string> = { read_file: "Read", write_file: "Wrote", delete_file: "Deleted" };
+const FILE_VERBS: Record<string, string> = { read_file: "Read", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted" };
 
 /** web/src/ is where nearly every file lives; dropping it keeps a condensed line readable. */
 const shortPath = (path: string) => path.replace(/^web\/src\//, "");

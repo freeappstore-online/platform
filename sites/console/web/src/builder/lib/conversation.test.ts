@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ToolActivity } from "../../../../../../packages/cli/src/lib/agent-activity";
+import { activityLabel, type ToolActivity } from "../../../../../../packages/cli/src/lib/agent-activity";
 import type { ActivityMessage } from "./agent-progress";
 import { condenseActivities, groupTurns } from "./conversation";
 
@@ -23,6 +23,13 @@ describe("condenseActivities (#1020)", () => {
         act("write_file", "web/src/App.tsx"),
       ]),
     ).toBe("Read App.tsx · Listed project files · Read screens/LibraryScreen.tsx, hooks/useTTS.ts, web/index.html · Wrote App.tsx");
+  });
+
+  it("shows edit_file as Edited", () => {
+    expect(condenseActivities([act("edit_file", "web/src/a.ts"), act("edit_file", "web/src/b.ts"), act("write_file", "web/src/c.ts")])).toBe(
+      "Edited a.ts, b.ts · Wrote c.ts",
+    );
+    expect(activityLabel(act("edit_file", "web/src/a.ts", "failed"))).toBe("Could not edit web/src/a.ts");
   });
 
   it("does not merge an unfinished or failed action into a completed run", () => {

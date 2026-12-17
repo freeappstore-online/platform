@@ -332,13 +332,13 @@ describe("read-only stall helpers (#37)", () => {
 });
 
 describe("modelFacingResult (#1026)", () => {
-  it("gives the model whole files and file lists", () => {
+  it("gives the model whole pages and file lists", () => {
     const body = "x".repeat(8000);
     expect(modelFacingResult("read_file", { id: "1", content: body }).content).toBe(body);
     expect(modelFacingResult("list_files", { id: "1", content: body }).content).toBe(body);
   });
   it("says when a very large file is cut", () => {
-    const out = modelFacingResult("read_file", { id: "1", content: "y".repeat(60_010) }).content;
+    const out = modelFacingResult("read_file", { id: "1", content: "y".repeat(120_010) }).content;
     expect(out).toContain("[truncated: 10 more characters not shown]");
   });
   it("keeps other tool results short", () => {
@@ -414,7 +414,7 @@ describe("unchanged re-read within a turn (#1029)", () => {
   it("returns the body once, then a short note while the file is unchanged", async () => {
     const files = new Map([["a.ts", "export const a = 1;"]]);
     const reads = new Map<string, string>();
-    expect(await read(files, reads)).toBe("export const a = 1;");
+    expect(await read(files, reads)).toBe("     1\texport const a = 1;");
     const again = await read(files, reads);
     expect(again).toContain("unchanged since your last read");
     expect(again).not.toContain("export const a");
@@ -426,7 +426,17 @@ describe("unchanged re-read within a turn (#1029)", () => {
     await read(files, reads);
     await read(files, reads, "write_file", { path: "a.ts", content: "two" });
     expect(reads.has("a.ts")).toBe(false);
-    expect(await read(files, reads)).toBe("two");
+    expect(await read(files, reads)).toBe("     1\ttwo");
+  });
+
+  it("returns the body again after edit_file, and for a different range of the same file", async () => {
+    const files = new Map([["a.ts", "one\ntwo\nthree"]]);
+    const reads = new Map<string, string>();
+    await read(files, reads);
+    await read(files, reads, "edit_file", { path: "a.ts", edits: [{ old_text: "two", new_text: "2" }] });
+    expect(reads.has("a.ts")).toBe(false);
+    expect(await read(files, reads)).toContain("     2\t2");
+    expect(await read(files, reads, "read_file", { path: "a.ts", offset: 3 })).toBe("     3\tthree");
   });
 
   it("without a reads map, always returns the body", async () => {
@@ -435,7 +445,7 @@ describe("unchanged re-read within a turn (#1029)", () => {
     const files = new Map([["web/src/App.tsx", "body"]]);
     for (let i = 0; i < 2; i++) {
       const outcome = await runAgentStep(aiConfig, prepareTurn(aiConfig, [], "go", storeConfig), files, storeConfig, emit);
-      expect(outcome.kind === "continue" && outcome.appended[1].toolResults?.[0].content).toBe("body");
+      expect(outcome.kind === "continue" && outcome.appended[1].toolResults?.[0].content).toBe("     1\tbody");
     }
   });
 });

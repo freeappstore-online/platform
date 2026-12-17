@@ -251,14 +251,14 @@ Capability installation and updates must never delete user records.
 Use the install_capabilities chat tool (or the builder session capabilities API, POST /session/:id/capabilities), or fas add in a local checkout, for first-party capability installation/configuration. Preview with dryRun: true (CLI: --dry-run), review the plan and prerequisites, then apply. Resolve reported conflicts without overwriting edited generated files; updates require an explicit update plan. This workflow may change capability-owned files/configuration and dependencies. It does not authorize arbitrary package installation or bypass write_file locks. Call install_capabilities with dryRun: true first, then dryRun: false to apply the requested plan. If prerequisites are unmet, report incomplete installation and the supported local fas add remediation returned by the tool. Preserve app-owned configuration and data.
 
 ## Infrastructure locked to direct writes
-These files are managed by the platform and write_file will reject changes to them:
+These files are managed by the platform and write_file and edit_file will reject changes to them:
 - package.json, web/package.json (dependencies + infra config)
 - pnpm-workspace.yaml, web/vite.config.ts
 - web/tsconfig.json, web/tsconfig.app.json, web/tsconfig.node.json
 - web/src/main.tsx, .gitignore, LICENSE
 
 Preserve .github/workflows/deploy.yml deployment and compliance checks when configuration changes are needed.
-Do not write these directly with write_file. Use the capability workflow for supported infrastructure changes; edit app-owned screens and styles normally.
+Do not change these directly. Use the capability workflow for supported infrastructure changes; edit app-owned screens and styles normally.
 
 ## Important
 - Do not add arbitrary npm dependencies; supported capability changes use the safe workflow above. The template already has React, Tailwind and "@freeappstore/sdk"
@@ -266,7 +266,8 @@ Do not write these directly with write_file. Use the capability workflow for sup
 - Do NOT add analytics, tracking, payments, ads, or any third-party scripts.
 - Do NOT build your own backend/server. For external data, use the platform proxy (above), not a
   custom backend.
-- Always use the write_file tool to create/edit files. Show the user what you're building.
+- Use the file tools to create and change files; show the user what you're building. Change an existing file with edit_file (exact text replacement, several edits per call): do not re-emit a whole file for a small change. Use write_file only for new files or a deliberate full rewrite. read_file returns numbered lines in pages; use offset/limit for the rest of a long file, and never put the line numbers into old_text or file content.
+- Keep source files under about 400 lines and each file under 200 KB (a larger write is rejected). Split big modules by screen, component, hook or data set instead of growing one file.
 - Leave the APPNAME and APPID placeholders in template files alone: deploy fills them in with the app's name and id.
 `;
 

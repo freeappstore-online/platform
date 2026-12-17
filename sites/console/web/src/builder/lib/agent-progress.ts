@@ -51,7 +51,7 @@ export function activitySummary(messages: ActivityMessage[], turnIds: Set<string
   const activities = messages.flatMap((message) => message.activity?.turnId && turnIds.has(message.activity.turnId) ? [message.activity] : []);
   if (activities.some((activity) => activity.phase === 'failed')) return 'Some actions failed. Review the activity details before continuing.';
   if (activities.some((activity) => activity.phase !== 'completed')) return 'The agent stopped before every action was confirmed. Review the activity details.';
-  const changed = activities.filter((activity) => ['write_file', 'delete_file', 'register_api', 'install_capabilities'].includes(activity.name) && !activity.preview);
+  const changed = activities.filter((activity) => ['write_file', 'edit_file', 'delete_file', 'register_api', 'install_capabilities'].includes(activity.name) && !activity.preview);
   if (changed.length) return `Completed ${changed.length} file ${changed.length === 1 ? 'change' : 'changes'}. See the activity details above.`;
   if (activities.some((activity) => activity.name === 'deploy' || activity.name === 'push_update')) return 'Deployment request completed. Check the deployment status for the live result.';
   if (activities.length) return 'Finished reviewing the project. No file changes were confirmed.';
