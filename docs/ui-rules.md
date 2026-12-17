@@ -48,6 +48,95 @@ tablet or desktop layout requirements. The rules below it still apply.
   state. Record the browser and result; mark a phone/browser check as unverified
   if you only ran viewport emulation.
 
+### Start with the task
+
+Show the user's content or the next useful action on the first phone screen.
+Use a short title when it helps people orient themselves. Skip welcome banners,
+taglines, repeated headings, and long introductions on routine screens. Keep
+frequent controls beside the task; put persistent preferences in Settings.
+Keep instructions where they prevent mistakes, and make empty and error states
+tell people what to do next. These are design defaults, not a single required layout.
+
+![Chordbook concept: a welcome banner pushes the songs down; a compact Library header leaves search and songs visible immediately.](assets/mobile-ui/task-first-chordbook.png)
+
+*Concept mockup, not screenshots of the live app.* [Sayback's navigation](https://github.com/freeappstore-online/sayback/blob/main/web/src/App.tsx#L24-L37) is an example of compact, direct navigation with space for playback. A song library and reader can use separate full-width screens on a phone instead of squeezing both panes together.
+
+References: [WCAG 2.2](https://www.w3.org/TR/WCAG22/) for web accessibility,
+[web.dev's PWA checklist](https://web.dev/articles/pwa-checklist) for installed web-app behavior, and [Apple's interface writing guide](https://developer.apple.com/design/human-interface-guidelines/writing) for concise copy. The Free App Store layout recommendations are our own.
+
+## Installed phone PWA: stable app bars
+
+Aim for an app that feels at home when launched from the Home Screen, not just
+a site that fits in a browser tab. Core supported tasks must work in installed
+mode as well as in the browser. Test a real install; a responsive screenshot
+or a manifest alone does not establish this. Do not claim that features work
+offline unless they were designed and verified to do so.
+
+Use the SDK Shell first. For a custom frame with persistent bars, give the
+middle content one vertical scroll region. Keep the header and bottom bar as
+siblings *outside* it. A top bar can be omitted, as can a bottom bar. If there
+are two bottom rows, such as playback and navigation, stack them in one footer
+and apply the bottom safe area once.
+
+```html
+<!-- In <head> for an edge-to-edge custom frame; keep browser zoom enabled. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+
+<div class="phone-frame">
+  <header class="phone-top">Library</header>
+  <main class="phone-content" id="main" tabindex="0" aria-label="Library">
+    <!-- Search, the song list, and other page content -->
+  </main>
+  <nav class="phone-bottom" aria-label="Main">
+    <!-- Primary navigation links -->
+  </nav>
+</div>
+```
+
+```css
+/* Scope this to an app using this custom, viewport-height frame. */
+html, body { margin: 0; }
+.phone-frame {
+  box-sizing: border-box;
+  block-size: 100svh;
+  block-size: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.phone-top { padding-top: env(safe-area-inset-top, 0px); }
+.phone-content {
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+}
+.phone-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
+```
+
+Omit the corresponding grid row if you omit a bar; put the top or bottom safe
+area on the frame instead if no bar owns it. If the Shell or installed status
+bar already owns an inset, do not apply it again. Keep a visible focus style on
+the scroll region and use local horizontal scrolling only for intrinsically wide
+content.
+
+**Pitfalls:** Don't put persistent bars inside the scroll region, make both the
+page and its content scroll vertically, or depend on `position: fixed` inside a
+transformed or containing ancestor. Don't add a hard-coded footer spacer on
+top of space the grid already reserves. `dvh` is not a guarantee that Safari
+will resize the layout for the keyboard; verify focus and the next action in
+practice, and keep critical actions in the scrolling form when needed.
+
+**Phone acceptance:** install from iOS Safari and Android Chrome, and launch from
+the Home Screen. On a long page, scroll and pull past both ends: the persistent
+bars stay at their edges and the first and last controls remain reachable.
+Then navigate away and back, open and dismiss the keyboard near the last
+field, rotate where supported, and repeat with enlarged text. Compare with
+browser-tab mode. Record device, OS, browser, installed mode, and results;
+label emulation as such. This is a verification recipe, not evidence that
+every existing app has passed.
+
 ## Viewport & layout
 
 1. **Never scroll sideways, never crop a control.** From 320px wide, at every text
