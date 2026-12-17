@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  addUsage,
   appendStallNudge,
   collectUsage,
   emptyNoOutputError,
@@ -172,6 +173,16 @@ describe("token usage (#16)", () => {
     await google.emit(usageEvent(300, 25));
     await google.emit(usageEvent(300, 40));
     expect(google.usage).toEqual({ input: 300, output: 40 });
+  });
+
+  it("collectUsage and addUsage carry cache read/write tokens only when reported (#1027)", async () => {
+    const c = collectUsage(async () => {});
+    await c.emit({ type: "usage", data: JSON.stringify({ input: 5, output: 0, cacheRead: 900, cacheWrite: 40 }) });
+    expect(c.usage).toEqual({ input: 5, output: 0, cacheRead: 900, cacheWrite: 40 });
+    const total = { input: 0, output: 0 };
+    addUsage(total, c.usage);
+    addUsage(total, { input: 1, output: 1, cacheRead: 100 });
+    expect(total).toEqual({ input: 6, output: 1, cacheRead: 1000, cacheWrite: 40 });
   });
 
   it("a provider that reports no usage, or garbage, counts zero without throwing", async () => {

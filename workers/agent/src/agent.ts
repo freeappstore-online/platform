@@ -175,6 +175,10 @@ export function collectUsage(emit: Emit): { emit: Emit; usage: TokenUsage } {
         const reported = JSON.parse(event.data) as Partial<TokenUsage>;
         usage.input = Math.max(usage.input, Number(reported.input) || 0);
         usage.output = Math.max(usage.output, Number(reported.output) || 0);
+        for (const key of ["cacheRead", "cacheWrite"] as const) {
+          const n = Number(reported[key]) || 0;
+          if (n > 0) usage[key] = Math.max(usage[key] ?? 0, n);
+        }
       } catch {
         /* malformed usage event: count nothing */
       }
@@ -187,6 +191,8 @@ export function collectUsage(emit: Emit): { emit: Emit; usage: TokenUsage } {
 export function addUsage(total: TokenUsage, more: TokenUsage): void {
   total.input += more.input;
   total.output += more.output;
+  if (more.cacheRead) total.cacheRead = (total.cacheRead ?? 0) + more.cacheRead;
+  if (more.cacheWrite) total.cacheWrite = (total.cacheWrite ?? 0) + more.cacheWrite;
 }
 
 /** What one model round-trip produced. `appended` messages belong on both the

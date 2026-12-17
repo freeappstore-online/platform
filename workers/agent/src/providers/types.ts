@@ -46,6 +46,9 @@ export interface ToolResult {
 export interface TokenUsage {
   input: number;
   output: number;
+  /** Prompt-cache tokens read / written, for providers that report them (Anthropic). */
+  cacheRead?: number;
+  cacheWrite?: number;
 }
 
 export interface StreamEvent {
