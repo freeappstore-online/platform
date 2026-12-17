@@ -3907,6 +3907,22 @@
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2026-12-16T23:14:43.114Z",
       "creatorGithub": "serge-ivo"
+    },
+    {
+      "id": "voice-compare",
+      "name": "Voice Compare — Listen to TTS voices",
+      "category": "Learning",
+      "icon": "🎙️",
+      "iconBg": "#dbeafe",
+      "description": "Compare TTS voices by ear, with multilingual samples and English translations.",
+      "appUrl": "https://voice-compare.freeappstore.online",
+      "repo": "freeappstore-online/voice-compare",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-17T04:59:10.295Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
