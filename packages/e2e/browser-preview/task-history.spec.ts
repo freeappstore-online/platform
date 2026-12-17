@@ -85,6 +85,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const errors: string[] = [];
     const chats: string[] = [];
+    const directChats: string[] = [];
     const forbidden: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const user = {
@@ -157,28 +158,41 @@ for (const width of [1280, 390]) {
                       : { apps: [], devices: [], statuses: {}, ok: true };
           return route.fulfill({ json: body, headers });
         }
-        if (url.pathname === `/session/${projectId}/chat` && method === 'POST') {
+        if (url.pathname === `/session/${projectId}/orchestrator/message` && method === 'POST') {
           const body = route.request().postDataJSON() as { message: string };
           chats.push(body.message);
           await chatHeld;
-          const task = {
-            id: nextId,
-            prompt: body.message,
-            status: 'completed',
-            startedAt: now + 30_000,
-            completedAt: now + 31_000,
-            activities: [],
-            changedFiles: [],
-          };
           return route.fulfill({
-            contentType: 'text/event-stream',
             headers,
-            body: [
-              { type: 'task', data: JSON.stringify(task) },
-              { type: 'text', data: 'Local fixture response finished.' },
-            ]
-              .map((event) => `data: ${JSON.stringify(event)}\n\n`)
-              .join(''),
+            json: {
+              items: [
+                {
+                  id: nextId,
+                  title: 'Local fixture task',
+                  prompt: body.message,
+                  origin: 'orchestrator',
+                  attempt: 1,
+                  createdAt: now + 30_000,
+                },
+              ],
+              awaitingApproval: false,
+              messages: [
+                { role: 'user', content: body.message, at: now + 30_000 },
+                { role: 'assistant', content: 'Planned one task for that.', at: now + 30_001 },
+              ],
+              model: null,
+              provider: null,
+              active: false,
+              waiting: [],
+            },
+          });
+        }
+        if (url.pathname === `/session/${projectId}/chat` && method === 'POST') {
+          directChats.push(url.pathname);
+          return route.fulfill({
+            status: 500,
+            json: { error: 'A message goes to the orchestrator' },
+            headers,
           });
         }
         if (url.pathname === `/session/${projectId}/history`)
@@ -210,36 +224,43 @@ for (const width of [1280, 390]) {
 
     try {
       await page.goto(`${origin}/build/app/${projectId}`);
-      // Each prompt is its own section; its task record supplies the status and outcome (#1020).
-      const turn = (prompt: string) =>
-        page
-          .locator('details')
-          .filter({ has: page.locator(':scope > summary', { hasText: prompt }) });
-      const legacy = turn(legacyPrompt);
-      const finished = turn(finishedPrompt);
-      const unfinished = turn(unfinishedPrompt);
-      await expect(finished.locator(':scope > summary')).toContainText('Done');
-      // Collapsed tiles keep the line for the prompt; time and files show once opened.
-      await expect(finished.locator(':scope > summary')).not.toContainText('12s');
-      await expect(unfinished.locator(':scope > summary')).toContainText('Unfinished');
-      await expect(legacy.locator(':scope > summary')).not.toContainText(/Done|Unfinished|Running/);
+      // The backlog view lists each task as one row; its task record supplies the status (#1020, #1044).
+      const row = (prompt: string) => page.locator('button', { hasText: prompt });
+      await expect(row(finishedPrompt)).toContainText('Done');
+      await expect(row(unfinishedPrompt)).toContainText('Unfinished');
+      await expect(row(legacyPrompt)).not.toContainText(/Done|Unfinished|Running/);
+      // Rows fold nothing in place: no expandable tiles.
+      await expect(page.locator('details', { hasText: finishedPrompt })).toHaveCount(0);
       // The app is globally published; that must not mark the later title prompt complete.
       await expect(
         page.locator(`a[href="${appUrl}"][aria-label="Open the app in a new tab"]`),
       ).toHaveCount(1);
-      // The latest prompt is open; older ones are folded until opened.
-      await expect(unfinished).toHaveAttribute('open', '');
-      await expect(finished).not.toHaveAttribute('open', '');
-      await finished.locator(':scope > summary').click();
-      await expect(finished.locator(':scope > summary')).toContainText('12s · 1 file');
-      await expect(finished).toContainText('Publishing: live');
-      await expect(finished).toContainText('Changed: web/src/App.tsx');
-      await expect(unfinished).toContainText('Repeated searches made no progress');
-      await expect(unfinished).not.toContainText('Changed:');
-      await expect(unfinished).not.toContainText('Publishing:');
-      await legacy.locator(':scope > summary').click();
-      await expect(legacy).toContainText('Older response with no retained outcome.');
 
+      // A row opens that task's own view, on its own URL, with the thread and outcome.
+      await row(finishedPrompt).click();
+      await expect(page).toHaveURL(new RegExp(`/build/app/${projectId}/task/${finishedId}$`));
+      await expect(page.getByRole('heading', { name: finishedPrompt, exact: true })).toBeVisible();
+      await expect(page.getByText('12s · 1 file')).toBeVisible();
+      await expect(page.getByText('Publishing: live')).toBeVisible();
+      await expect(page.getByText('Changed: web/src/App.tsx')).toBeVisible();
+      await expect(page.getByText('Responsive work finished.', { exact: true })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Back to backlog', exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/build/app/${projectId}$`));
+      await expect(row(finishedPrompt)).toBeVisible();
+
+      await row(unfinishedPrompt).click();
+      await expect(page.getByText('Repeated searches made no progress')).toBeVisible();
+      await expect(page.getByText('Changed:')).toHaveCount(0);
+      await expect(page.getByText('Publishing:')).toHaveCount(0);
+      const legacyBack = page.getByRole('button', { name: 'Back to backlog', exact: true });
+      await legacyBack.click();
+      await row(legacyPrompt).click();
+      await expect(page.getByText('Older response with no retained outcome.')).toBeVisible();
+      await page.goBack();
+      await expect(row(legacyPrompt)).toBeVisible();
+
+      await row(unfinishedPrompt).click();
       const searchDetails = page
         .locator('details')
         .filter({ has: page.locator(':scope > summary', { hasText: /^Search details$/ }) });
@@ -255,6 +276,7 @@ for (const width of [1280, 390]) {
       await expect(
         page.getByText('The title request remains unfinished.', { exact: true }),
       ).toBeVisible();
+      await page.getByRole('button', { name: 'Back to backlog', exact: true }).click();
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
@@ -276,41 +298,25 @@ for (const width of [1280, 390]) {
       });
       expect(chats).toEqual([]);
 
-      // Hold the first fixture response so a second prompt becomes an unsent,
-      // editable device queue entry rather than a fabricated server task.
+      // A message goes to the orchestrator, which plans it as a task; nothing starts a task directly (#1044).
       await page
         .getByRole('textbox', { name: 'Message', exact: true })
         .fill('Start a local fixture response');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       await expect.poll(() => chats.length).toBe(1);
-      await page
-        .getByRole('textbox', { name: 'Message', exact: true })
-        .fill('Keep this prompt unsent');
-      await page.getByRole('button', { name: 'Add to queue', exact: true }).click();
-      await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Run this one first');
-      await page.getByRole('button', { name: 'Add to queue', exact: true }).click();
-      const queued = page.getByRole('region', { name: 'Queued prompts', exact: true });
-      await expect(queued).toContainText('2 queued on this device');
-      await expect(page.getByRole('textbox', { name: 'Queued prompt 1', exact: true })).toHaveValue(
-        'Keep this prompt unsent',
-      );
-      // Future prompts can be reordered before they run (#1021).
-      await page.getByRole('button', { name: 'Move queued prompt 2 earlier', exact: true }).click();
-      await expect(page.getByRole('textbox', { name: 'Queued prompt 1', exact: true })).toHaveValue(
-        'Run this one first',
-      );
-      await page
-        .getByRole('textbox', { name: 'Queued prompt 2', exact: true })
-        .fill('Edited unsent prompt');
-      await page.getByRole('button', { name: 'Remove queued prompt 2', exact: true }).click();
-      await page.getByRole('button', { name: 'Remove queued prompt 1', exact: true }).click();
-      await expect(queued).toHaveCount(0);
-      releaseChat();
+      await expect(page.getByRole('status').filter({ hasText: 'Planning' })).toBeVisible();
+      // Sending stays possible while the orchestrator plans: nothing is queued on this device.
       await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
-      await expect(
-        turn('Start a local fixture response').locator(':scope > summary'),
-      ).toContainText('Done');
+      releaseChat();
+      await expect(page.getByText('Planned one task for that.', { exact: true })).toBeVisible();
+      const upcoming = page.getByRole('region', { name: 'Upcoming tasks', exact: true });
+      await expect(upcoming).toContainText('Up next · 1');
+      await expect(upcoming).toContainText('Local fixture task');
+      await expect(page.getByRole('region', { name: 'Queued prompts', exact: true })).toHaveCount(
+        0,
+      );
       expect(chats).toEqual(['Start a local fixture response']);
+      expect(directChats).toEqual([]);
       expect(forbidden).toEqual([]);
       expect(errors).toEqual([]);
     } finally {

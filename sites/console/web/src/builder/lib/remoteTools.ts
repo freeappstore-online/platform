@@ -11,7 +11,12 @@ export interface BuilderSnapshot {
   messages: ChatMessage[];
   isStreaming: boolean;
   isLoadingHistory: boolean;
-  queuedCount: number;
+  /** The orchestrator's backlog: tasks that have not started, in the order they will run. */
+  backlog: {
+    awaitingApproval: boolean;
+    upcoming: Array<{ id: string; title: string; origin: string; attempt: number }>;
+    recent: Array<{ role: string; content: string }>;
+  };
   /** Tasks paused on a question to the user (status needs_input). */
   waitingTasks: Array<{ id: string; prompt: string; question: string; options: string[] }>;
   deployState: DeployState | null;
@@ -34,6 +39,8 @@ export interface BuilderControl {
   openProject(id: string): void;
   send(message: string): void;
   answerTask(taskId: string, answer: string): void;
+  reorderBacklog(order: string[]): void;
+  approveBacklog(): void;
   publishDraft(): void;
 }
 
@@ -58,7 +65,12 @@ function conversation(s: BuilderSnapshot, limit: number) {
       : null,
     streaming: s.isStreaming,
     loading_history: s.isLoadingHistory,
-    queued_messages: s.queuedCount,
+    // The orchestrator plans what is sent here, then runs the tasks one at a time in this order.
+    backlog: {
+      awaiting_approval: s.backlog.awaitingApproval,
+      upcoming: s.backlog.upcoming.map((t, i) => ({ position: i + 1, task_id: t.id, title: clip(t.title, 80), kind: t.origin === "fix" ? "fix" : "task", attempt: t.attempt })),
+      orchestrator_recent: s.backlog.recent.map((m) => ({ role: m.role, content: clip(m.content, 400) })),
+    },
     // Tasks waiting for the user's answer; reply with answer_task.
     needs_you: s.waitingTasks.map((t) => ({ task_id: t.id, task: clip(t.prompt, 200), question: clip(t.question, 600), options: t.options })),
     draft_preview_busy: s.workspaceActive,
@@ -97,7 +109,7 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
     },
     {
       name: "get_conversation",
-      description: "Read the open project as the page shows it: recent chat messages, whether a build is running, queued messages, deploy state, preview URL and the AI provider/key status.",
+      description: "Read the open project as the page shows it: recent chat messages, whether a build is running, the backlog (upcoming tasks in run order, and whether a proposed plan awaits approval), tasks waiting for you, deploy state, preview URL and the AI provider/key status.",
       inputSchema: {
         type: "object",
         properties: { limit: { type: "integer", minimum: 1, maximum: 30, description: "Most recent messages to return (default 10)." } },
@@ -155,7 +167,7 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
     },
     {
       name: "send_message",
-      description: "Type a message into the open project's chat and press Send. Uses the provider and model selected on the page. Queued if a build is running. Returns at once; follow progress with get_conversation.",
+      description: "Send a message to the open project's orchestrator, like typing it into the chat and pressing Send. The orchestrator plans it as tasks in the backlog; a new app's first plan waits for approve_backlog, later tasks start by themselves, one at a time, in order. Uses the provider and model selected on the page. Returns at once; follow progress with get_conversation.",
       inputSchema: {
         type: "object",
         properties: { message: { type: "string", minLength: 1, maxLength: 6000, description: "What to build or change, in plain words." } },
@@ -172,12 +184,12 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
         const s = c.snapshot();
         if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project or new_project first." };
         c.send(message);
-        return { sent: !s.isStreaming, queued: s.isStreaming, hint: "Poll get_conversation at least once a minute to keep this session open." };
+        return { sent: true, goes_to: "orchestrator", hint: "Poll get_conversation at least once a minute to keep this session open; its backlog shows the planned tasks." };
       },
     },
     {
       name: "answer_task",
-      description: "Answer the question a task is waiting on (get_conversation lists them under needs_you). The task resumes with your answer, like typing into that task's reply box. Not available while a build is running.",
+      description: "Answer the question a task is waiting on (get_conversation lists them under needs_you). The task resumes with your answer, like typing into that task's reply box. Not available while a task is running.",
       inputSchema: {
         type: "object",
         properties: {
@@ -202,6 +214,47 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
         if (s.isStreaming) return { error: "A build is running. Wait until get_conversation shows streaming: false." };
         c.answerTask(taskId, answer);
         return { answered: taskId, hint: "Follow progress with get_conversation." };
+      },
+    },
+    {
+      name: "reorder_backlog",
+      description: "Reorder the upcoming tasks (those that have not started) of the open project. List their task_ids from get_conversation's backlog in the order they should run; tasks you leave out follow in their old order. Tasks that started or finished cannot move.",
+      inputSchema: {
+        type: "object",
+        properties: { order: { type: "array", items: { type: "string", maxLength: 64 }, minItems: 1, maxItems: 30, description: "task_id values of upcoming tasks, in the new order." } },
+        required: ["order"],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      destructive: false,
+      handler: (args) => {
+        const c = live();
+        if ("error" in c) return c;
+        const s = c.snapshot();
+        if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project first." };
+        const order = Array.isArray(args.order) ? args.order.filter((id): id is string => typeof id === "string") : [];
+        const known = new Set(s.backlog.upcoming.map((t) => t.id));
+        if (!order.length || order.some((id) => !known.has(id)))
+          return { error: "order must list task_id values of upcoming tasks from get_conversation's backlog. Tasks that already started cannot be moved." };
+        c.reorderBacklog(order);
+        return { reordered: order.length, hint: "Read get_conversation to see the new order." };
+      },
+    },
+    {
+      name: "approve_backlog",
+      description: "Approve the proposed plan of a new app so its tasks start: the same as pressing Approve on the page. Only when get_conversation shows backlog.awaiting_approval, and only after the user agreed to the plan.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      readOnly: false,
+      destructive: false,
+      handler: () => {
+        const c = live();
+        if ("error" in c) return c;
+        const s = c.snapshot();
+        if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project first." };
+        if (!s.backlog.awaitingApproval) return { error: "No plan is waiting for approval." };
+        if (!s.keyReady) return { error: `No usable AI key for ${s.provider}. The user must add one in Profile → AI Providers.` };
+        c.approveBacklog();
+        return { approved: true, hint: "The first task starts now; follow it with get_conversation." };
       },
     },
     {

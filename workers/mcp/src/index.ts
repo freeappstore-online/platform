@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { McpAgent } from "agents/mcp";
 import { z } from "zod";
 import { VALID_CATEGORIES } from "../../../packages/backend/src/lib/apps";
+import { registerBacklogTools } from "./agent-backlog.js";
 import { formatAgentActivity, formatAgentStatus } from "./agent-observability.js";
 import { AuthHandler } from "./auth-handler.js";
 import { getDeployStatus } from "./deploy-status.js";
@@ -562,7 +563,7 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
       {
         title: "Build with the VibeCode agent",
         description:
-          "Send a plain-English build request to FreeAppStore's VibeCode agent, which writes the code and deploys the app. It uses the AI key stored in your FreeAppStore key vault for the chosen provider. Runs in the background and returns a session_id to check with agent_status. Continuing a session can change files of that session's existing app.",
+          "Send a plain-English message to a VibeCode project's orchestrator. It plans the request as tasks in a backlog (a new app's first backlog waits for your approval: agent_backlog_edit approve) and the VibeCode agent runs them one at a time, in order, writing the code and deploying the app. It uses the AI key stored in your FreeAppStore key vault for the chosen provider. Runs in the background and returns a session_id to check with agent_backlog and agent_status. Continuing a session can change files of that session's existing app.",
         annotations: OVERWRITE,
         inputSchema: {
           prompt: z
@@ -605,6 +606,43 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
           .replace(/[^a-zA-Z0-9_-]/g, "")
           .slice(0, 40);
         const sid = prefix + (rest || crypto.randomUUID().slice(0, 12));
+        // A message to the project goes to its orchestrator, which plans tasks and runs them one at a time (#1044).
+        if (!task_id) {
+          let res: Response;
+          try {
+            res = await fetch(`${this.env.AGENT_BASE}/session/${sid}/orchestrator/message`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+              body: JSON.stringify({
+                message: prompt,
+                aiConfig: { provider: prov, model: model ?? defaultModel[prov] ?? "claude-sonnet-4-6" },
+              }),
+              signal: AbortSignal.timeout(100_000),
+            });
+          } catch (err) {
+            return toolError(
+              `Could not reach the orchestrator (session \`${sid}\`): ${err instanceof Error ? err.message : String(err)}\nCheck agent_backlog before retrying.`,
+            );
+          }
+          if (!res.ok) return toolError(`Orchestrator request failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+          const view = (await res.json()) as {
+            items?: unknown[];
+            awaitingApproval?: boolean;
+            active?: boolean;
+            messages?: Array<{ role: string; content: string }>;
+          };
+          const said = (view.messages ?? [])
+            .filter((m) => m.role === "assistant")
+            .at(-1)
+            ?.content.slice(0, 600);
+          auditLog("agent_build", this.props.userId, { provider: prov, orchestrator: true });
+          return txt(
+            `✓ Sent to the project's orchestrator (session \`${sid}\`).\n` +
+              (said ? `Orchestrator: ${said}\n` : "") +
+              `Upcoming tasks: ${view.items?.length ?? 0}${view.awaitingApproval ? " — awaiting approval: approve with agent_backlog_edit (action approve) to start them" : ""}.\n` +
+              `${view.active ? "A task is running now. " : ""}Tasks run one at a time, in order, in the background. Read the backlog with agent_backlog and progress with agent_status session_id="${sid}".`,
+          );
+        }
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 110_000); // cap; build continues server-side
         const phases: string[] = [];
@@ -731,6 +769,16 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
         };
       },
     );
+
+    registerBacklogTools(this.server, () => ({
+      apiBase: this.env.API_BASE,
+      apiService: this.env.API_SERVICE,
+      agentBase: this.env.AGENT_BASE,
+      agentService: this.env.AGENT_SERVICE,
+      userId: this.props.userId,
+      token: this.props.token,
+      safety: this.safety(),
+    }));
 
     registerWorkspacePatchTool(this.server, () => ({
       apiBase: this.env.API_BASE,

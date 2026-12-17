@@ -47,6 +47,8 @@ Streamable HTTP transport at `https://mcp.freeappstore.online/mcp`
 | `agent_status` | Own session | Check an owned MCP or Console builder session for progress and live URL |
 | `agent_activity` | Own session | Read your conversation with the build agent for a session |
 | `agent_diagnostics` | Own session + read scope | Inspect retained phase, step/check evidence, deployment and preview diagnostics |
+| `agent_backlog` | Own session + read scope | Read the project's backlog: started tasks in time order, then upcoming tasks in run order, and whether a proposed backlog awaits approval |
+| `agent_backlog_edit` | Own session + runtime scope | Approve a proposed backlog, reorder or remove upcoming tasks (started tasks cannot move) |
 | `mcp_audit_log` | FAS token | Your recent MCP audit events (writes, dry-runs, denials), newest first |
 
 `MCP_READ_ONLY=1` refuses every non-read tool server-wide. `create_app`, `update_files` and

@@ -18,7 +18,7 @@ import { ASK_USER, executeTool, getToolDefinitions, INFRA_TOOLS } from "./tools"
  * AI_GATEWAY_* env is configured (else direct to the provider). GitHub Models
  * is not a gateway provider, so it always calls direct.
  */
-function createAdapter(config: AIConfig, gatewayEnv: GatewayEnv): ProviderAdapter {
+export function createAdapter(config: AIConfig, gatewayEnv: GatewayEnv): ProviderAdapter {
   const providerTemp = config.temperature ?? 0.7;
   const providerMaxTokens = config.maxTokens ?? 16384;
   switch (config.provider) {

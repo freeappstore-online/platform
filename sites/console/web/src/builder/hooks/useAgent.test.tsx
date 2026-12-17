@@ -91,16 +91,31 @@ it('reports a history error when the evicted DO is empty and the D1 copy fails (
 const config = { provider: 'anthropic', model: 'test', apiKey: '', temperature: 0.7, maxTokens: 1000 }
 const sse = (events: Array<{ type: string; data: unknown }>) => new Response(events.map((event) => `data: ${JSON.stringify({ type: event.type, data: typeof event.data === 'string' ? event.data : JSON.stringify(event.data) })}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } })
 
+const view = (over: Record<string, unknown> = {}) => ({ items: [], awaitingApproval: false, messages: [], model: null, provider: null, active: false, waiting: [], ...over })
+const settle = () => act(async () => { for (let i = 0; i < 30; i++) await new Promise((resolve) => setTimeout(resolve, 0)) })
+/** A project whose orchestrator accepts a message and starts a task that streams `events` on /live. */
+function orchestrated(events: Array<{ type: string; data: unknown }>, extra?: (url: string) => Response | undefined) {
+  return (url: string) => {
+    const other = extra?.(url)
+    if (other) return other
+    if (url.endsWith('/orchestrator/message')) return json(view({ active: true }))
+    if (url.endsWith('/live')) return sse(events)
+    if (url.endsWith('/orchestrator')) return json(view())
+    return url.endsWith('/history') ? history('before') : json({})
+  }
+}
+
 it('shows named file outcomes once even when stream events replay out of order', async () => {
   const call = { id: 'w1', name: 'write_file', turnId: 'turn-1', input: { path: 'web/src/App.tsx', content: 'PRIVATE BODY' } }
-  await mount((url) => url.endsWith('/chat') ? sse([
+  await mount(orchestrated([
     { type: 'tool_progress', data: { ...call, phase: 'preparing' } },
     { type: 'tool_call', data: { ...call, phase: 'queued' } },
     { type: 'tool_result', data: { id: 'w1', tool: 'write_file', isError: false, turnId: 'turn-1' } },
     { type: 'tool_call', data: call },
     { type: 'text', data: 'Updated the app.' },
-  ]) : url.endsWith('/history') ? history('before') : json({}))
+  ]))
   await act(async () => agent.sendMessage('Update it', config))
+  await settle()
   const tools = agent.messages.filter((message) => message.role === 'tool')
   expect(tools.map((message) => message.content)).toEqual(['Wrote web/src/App.tsx'])
   expect(JSON.stringify(tools)).not.toContain('PRIVATE BODY')
@@ -108,13 +123,14 @@ it('shows named file outcomes once even when stream events replay out of order',
 
 it.each(['live', 'error'])('preserves terminal %s deployment status when tool_result follows it', async (phase) => {
   const status = phase === 'live' ? { phase, appUrl: 'https://timer.freeappstore.online' } : { phase, error: 'Build failed' }
-  await mount((url) => url.endsWith('/chat') ? sse([
+  await mount(orchestrated([
     { type: 'tool_call', data: { id: 'd1', name: 'deploy', input: { id: 'timer' }, turnId: 'turn-1' } },
     { type: 'deploy_status', data: status },
     { type: 'tool_result', data: { id: 'd1', tool: 'deploy', isError: phase === 'error', turnId: 'turn-1' } },
     { type: 'text', data: 'Checked the deployment.' },
-  ]) : url.endsWith('/history') ? history('before') : json({}))
+  ]))
   await act(async () => agent.sendMessage('Publish it', config))
+  await settle()
   expect(agent.deployState).toEqual(status)
 })
 
@@ -134,16 +150,14 @@ it('restores file-specific results from the rich D1 fallback without source bodi
 const taskId = '00000000-0000-0000-0000-000000000001'
 const promptTask = { id: taskId, prompt: 'Fix wrapping', status: 'running', startedAt: 100, activities: [], changedFiles: [] }
 it('loads authoritative tasks and maps streamed prompt and reply to their own task', async () => {
-  await mount((url) => {
-    if (url.endsWith('/chat')) return sse([
-      { type: 'task', data: promptTask },
-      { type: 'text', data: 'Updated wrapping' },
-      { type: 'task', data: { ...promptTask, status: 'completed', completedAt: 200, result: 'Updated wrapping' } },
-    ])
-    return history('older prompt')
-  })
+  await mount(orchestrated([
+    { type: 'task', data: promptTask },
+    { type: 'text', data: 'Updated wrapping' },
+    { type: 'task', data: { ...promptTask, status: 'completed', completedAt: 200, result: 'Updated wrapping' } },
+  ], (url) => url.endsWith('/history') ? history('older prompt') : undefined))
   expect(agent.tasks).toEqual([]) // Legacy history never invents success.
   await act(async () => agent.sendMessage('Fix wrapping', config))
+  await settle()
   expect(agent.tasks).toHaveLength(1)
   expect(agent.tasks[0]).toMatchObject({ id: taskId, status: 'completed' })
   expect(agent.messages.filter((m) => m.turnId === taskId).map((m) => m.content)).toEqual(['Fix wrapping', 'Updated wrapping'])
@@ -163,39 +177,81 @@ it('drops stale task history after switching projects and never sends local queu
   slowA.resolve(json({ tasks: [promptTask], messages: [{ role: 'user', content: 'A' }] }))
   await flush()
   expect(agent.tasks).toEqual([])
-  expect(agent.queuedMessages).toEqual([])
+  expect(agent.orchestrator.items).toEqual([])
   expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/chat'))).toBe(false)
 })
-it('keeps an explicitly rejected prompt in the local queue and never attaches it to the active task', async () => {
-  let chatCount = 0
-  let finishLive!: () => void
-  const liveGate = new Promise<void>((resolve) => { finishLive = resolve })
-  const fetchMock = await mount((url) => {
+it('sends a message to the orchestrator, shows its reply and the planned tasks, and never starts a task itself (#1044)', async () => {
+  const item = (n: number, title: string) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, title, prompt: `Do ${title}`, origin: 'orchestrator', attempt: 1, createdAt: 1 })
+  const fetchMock = await mount((url, init) => {
     if (url.endsWith('/history')) return history('older prompt')
-    if (url.endsWith('/chat')) {
-      chatCount++
-      if (chatCount === 1) return json({ error: 'A build is already in progress.' }, 409)
-      return sse([{ type: 'task', data: promptTask }, { type: 'text', data: 'Updated wrapping' }, { type: 'task', data: { ...promptTask, status: 'completed', completedAt: 200 } }])
+    if (url.endsWith('/orchestrator/message')) {
+      expect(JSON.parse(init!.body as string)).toEqual({ message: 'A timer app', aiConfig: config })
+      return json(view({ items: [item(1, 'Timer'), item(2, 'Alarm')], awaitingApproval: true, messages: [{ role: 'user', content: 'A timer app', at: 1 }, { role: 'assistant', content: 'Here is a plan.', at: 2 }] }))
     }
-    if (url.endsWith('/live')) return new Response(new ReadableStream({ async start(controller) {
-      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'task', data: JSON.stringify({ ...promptTask, id: '00000000-0000-0000-0000-000000000002', prompt: 'Other active prompt' }) })}\n\n`))
-      await liveGate
-      controller.close()
-    } }))
+    return json(view())
+  })
+  await act(async () => agent.sendMessage('A timer app', config))
+  expect(agent.orchestrator.items.map((row) => row.title)).toEqual(['Timer', 'Alarm'])
+  expect(agent.orchestrator.awaitingApproval).toBe(true)
+  expect(agent.orchestrator.messages.map((message) => message.content)).toEqual(['A timer app', 'Here is a plan.'])
+  expect(agent.isStreaming).toBe(false)
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/chat'))).toBe(false)
+
+  // Approving, reordering and removing are calls to the server, which owns the order.
+  const bodies: Record<string, unknown> = {}
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    const path = String(url).split('/orchestrator')[1]
+    if (path && init?.body) bodies[path] = JSON.parse(init.body as string)
+    if (path === '/reorder') return json(view({ items: [item(2, 'Alarm'), item(1, 'Timer')], awaitingApproval: true }))
+    if (path === '/approve') return json(view({ items: [item(1, 'Timer')], active: false }))
+    return json(view())
+  })
+  await act(async () => agent.reorderBacklog([item(2, 'Alarm').id]))
+  expect(bodies['/reorder']).toEqual({ order: [item(2, 'Alarm').id] })
+  expect(agent.orchestrator.items.map((row) => row.title)).toEqual(['Alarm', 'Timer'])
+  await act(async () => agent.approveBacklog(config))
+  expect(bodies['/approve']).toEqual({ aiConfig: config })
+  expect(agent.orchestrator.awaitingApproval).toBe(false)
+})
+it('shows an orchestrator error in the chat instead of dropping the message', async () => {
+  await mount((url) => url.endsWith('/orchestrator/message') ? json({ error: 'No API key found.' }, 400) : url.endsWith('/history') ? history('before') : json({}))
+  await act(async () => agent.sendMessage('Build it', config))
+  expect(agent.orchestrator.messages.map((message) => [message.role, message.content])).toEqual([['user', 'Build it'], ['assistant', 'Error: No API key found.']])
+  expect(agent.planning).toBe(false)
+})
+it('follows the tasks the server starts one after another while the page is open (#1044)', async () => {
+  const second = { ...promptTask, id: '00000000-0000-0000-0000-000000000002', prompt: 'Add the footer' }
+  let lives = 0
+  let views = 0
+  await mount((url) => {
+    if (url.endsWith('/history')) return history('before')
+    if (url.endsWith('/orchestrator/message')) return json(view({ active: true }))
+    if (url.endsWith('/live')) {
+      lives++
+      return lives === 1
+        ? sse([{ type: 'task', data: promptTask }, { type: 'text', data: 'Wrapping fixed.' }, { type: 'task', data: { ...promptTask, status: 'completed', completedAt: 200 } }])
+        : sse([{ type: 'task', data: second }, { type: 'text', data: 'Footer added.' }, { type: 'task', data: { ...second, status: 'completed', completedAt: 300 } }])
+    }
+    if (url.endsWith('/orchestrator')) return json(view({ active: ++views === 1 })) // the second task is running when the first ends
     return json({})
   })
-  let sending!: Promise<void>
-  act(() => { sending = agent.sendMessage('Fix wrapping', config) })
-  await flush()
-  expect(agent.queuedMessages.map((message) => message.content)).toEqual(['Fix wrapping'])
-  expect(agent.messages.some((message) => message.role === 'user' && message.content === 'Fix wrapping')).toBe(false)
-  expect(chatCount).toBe(1)
-  finishLive()
-  await act(async () => { await sending })
-  await flush()
-  expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/chat'))).toHaveLength(2)
-  expect(agent.queuedMessages).toEqual([])
-  expect(agent.messages.filter((message) => message.role === 'user' && message.content === 'Fix wrapping')).toHaveLength(1)
+  await act(async () => agent.sendMessage('Fix wrapping, then add a footer', config))
+  await settle()
+  expect(lives).toBe(2)
+  expect(agent.tasks.map((task) => [task.prompt, task.status])).toEqual([['Fix wrapping', 'completed'], ['Add the footer', 'completed']])
+  expect(agent.messages.filter((message) => message.role === 'assistant').map((message) => message.content)).toEqual(['re: before', 'Wrapping fixed.', 'Footer added.'])
+  expect(agent.isStreaming).toBe(false)
+})
+it('follows a task the server is already running when the project opens', async () => {
+  let lives = 0
+  await mount((url) => {
+    if (url.endsWith('/session/A/history')) return json({ messages: [{ role: 'user', content: 'Older' }], tasks: [], orchestrator: view({ active: true }) })
+    if (url.endsWith('/live')) { lives++; return sse([{ type: 'task', data: promptTask }, { type: 'text', data: 'Working on it.' }]) }
+    return json(view())
+  })
+  await settle()
+  expect(lives).toBe(1)
+  expect(agent.messages.some((message) => message.content === 'Working on it.')).toBe(true)
 })
 it('clears task history and rejects late responses when the signed-in account changes', async () => {
   const old = deferred()
@@ -209,30 +265,25 @@ it('clears task history and rejects late responses when the signed-in account ch
   expect(agent.tasks).toEqual([])
   expect(agent.messages.some((message) => message.content === 'Private old prompt')).toBe(false)
 })
-it('does not submit an old account or project queue after switching while a run is active', async () => {
+it('clears the backlog and starts nothing when the signed-in account changes while a task is followed', async () => {
   let finish!: () => void
   const gate = new Promise<void>((resolve) => { finish = resolve })
-  let chats = 0
+  let orchestrations = 0
   await mount((url) => {
-    if (url.endsWith('/history')) return history('Owned history')
-    if (url.endsWith('/chat')) {
-      chats++
-      return new Response(new ReadableStream({ async start(controller) { await gate; controller.close() } }))
-    }
+    if (url.endsWith('/history')) return json({ messages: [{ role: 'user', content: 'Owned history' }], orchestrator: view({ active: true, items: [{ id: '00000000-0000-4000-8000-000000000009', title: 'Private plan', prompt: 'p', origin: 'user', attempt: 1, createdAt: 1 }] }) })
+    if (url.endsWith('/live')) return new Response(new ReadableStream({ async start(controller) { await gate; controller.close() } }))
+    if (url.includes('/orchestrator')) { orchestrations++; return json(view()) }
     return json({})
   })
-  let sending!: Promise<void>
-  act(() => { sending = agent.sendMessage('First prompt', config) })
-  await flush()
-  await act(async () => { await agent.sendMessage('Never submit after switching', config) })
-  expect(agent.queuedMessages).toHaveLength(1)
+  await settle()
+  expect(agent.orchestrator.items.map((row) => row.title)).toEqual(['Private plan'])
   const other = { ...user, id: 'u2' }
   localStorage.setItem('fas:session', JSON.stringify({ token: 'other', user: other }))
   await act(async () => root.render(<AuthContext.Provider value={{ user: other, loading: false, signIn: () => {}, signOut: () => {} }}><Probe /></AuthContext.Provider>))
   await flush()
-  expect(agent.queuedMessages).toEqual([])
-  expect(chats).toBe(1)
+  expect(agent.orchestrator.items).toEqual([])
+  const before = orchestrations
   finish()
-  await act(async () => { await sending })
-  expect(chats).toBe(1)
+  await settle()
+  expect(orchestrations).toBe(before) // the old account's followed task makes no further calls
 })

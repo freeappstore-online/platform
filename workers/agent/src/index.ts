@@ -91,7 +91,7 @@ export default {
 
     // Routes: /session/:id/chat, /session/:id/capabilities, /session/:id/live, ...
     const match = path.match(
-      /^\/session\/([a-zA-Z0-9_-]{1,64})\/(chat|capabilities|live|status|files|workspace|workspace\/files|history|errors|diagnostics|import|reset|push-subscribe)$/,
+      /^\/session\/([a-zA-Z0-9_-]{1,64})\/(chat|capabilities|live|status|files|workspace|workspace\/files|history|errors|diagnostics|import|reset|push-subscribe|orchestrator|orchestrator\/(?:message|approve|add|reorder|update|remove|settings))$/,
     );
     if (!match) {
       return new Response(JSON.stringify({ error: "not found", hint: "Use /session/:id/chat" }), {
@@ -111,7 +111,11 @@ export default {
     // a client can't claim its own; the key itself never goes into it.
     let forwardBody: BodyInit | undefined = request.method === "POST" ? (request.body ?? undefined) : undefined;
 
-    if (route === "chat" && request.method === "POST") {
+    // Routes that can start a task also need the resolved key (#1044).
+    if (
+      (route === "chat" || ["orchestrator/message", "orchestrator/approve", "orchestrator/add"].includes(route)) &&
+      request.method === "POST"
+    ) {
       const bodyText = await request.text();
       forwardBody = bodyText;
       try {

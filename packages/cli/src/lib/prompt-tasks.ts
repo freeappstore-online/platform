@@ -1,4 +1,5 @@
 import { readActivity, safeActivityPath, type ToolActivity } from './agent-activity.js';
+import { type BacklogOrigin, isBacklogOrigin } from './backlog.js';
 
 /** Model tokens a prompt used, summed over its model calls. Cache counts appear when the provider reports them. */
 export interface TaskUsage {
@@ -16,6 +17,14 @@ export interface PromptTask {
   status: 'running' | 'needs_input' | 'completed' | 'failed' | 'interrupted';
   startedAt: number;
   completedAt?: number;
+  /** Short name from the backlog, when the task came from it. */
+  title?: string;
+  /** Where the task came from. Absent for tasks started before the orchestrator. */
+  origin?: BacklogOrigin;
+  /** For a fix: which attempt at the same failure. */
+  attempt?: number;
+  /** For a fix: the task whose failure it repairs. */
+  fixOf?: string;
   result?: string;
   reason?: string;
   /** What the agent asked; set while status is needs_input. */
@@ -102,6 +111,12 @@ export function readPromptTask(value: unknown): PromptTask | null {
     status: task.status as PromptTask['status'],
     startedAt: task.startedAt,
     ...(task.truncated === true ? { truncated: true } : {}),
+    ...(typeof task.title === 'string' ? { title: task.title.slice(0, 80) } : {}),
+    ...(isBacklogOrigin(task.origin) ? { origin: task.origin } : {}),
+    ...(typeof task.attempt === 'number' && task.attempt > 0
+      ? { attempt: Math.floor(task.attempt) }
+      : {}),
+    ...(typeof task.fixOf === 'string' ? { fixOf: task.fixOf.slice(0, 40) } : {}),
     ...(typeof task.completedAt === 'number' && Number.isFinite(task.completedAt)
       ? { completedAt: task.completedAt }
       : {}),

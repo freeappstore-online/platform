@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Nav } from "../components/Nav";
-import { PromptTurn } from "../components/PromptTurn";
+import { TaskRow, TaskThread, taskMeta, taskStatus } from "../components/PromptTurn";
 import { groupTurns } from "../lib/conversation";
+import { Backlog } from "../components/Backlog";
 import { ChatMessage } from "../components/ChatMessage";
 import { WorkspacePreview } from "../components/studio/WorkspacePreview";
 import { MyAppsConsole } from "../components/MyAppsConsole";
@@ -28,7 +29,7 @@ export function Create() {
   const remoteAi = useRemoteAi();
   const speech = useSpeech(user?.id ?? null, agent.currentProjectId);
   const navigate = useNavigate();
-  const { id: routeId } = useParams();
+  const { id: routeId, taskId } = useParams();
   const [searchParams] = useSearchParams();
   const openAppId = searchParams.get("app");
   const [openError, setOpenError] = useState<string | null>(null);
@@ -52,7 +53,6 @@ export function Create() {
   const [vaultKeys, setVaultKeys] = useState<VaultKeyStatus[]>([]);
   const [inputValue, setInputValue] = useBuilderDraftInput(user?.id ?? null, agent.currentProjectId);
   const [visibleCount, setVisibleCount] = useState(10);
-  const [openTurns, setOpenTurns] = useState<Record<string, boolean>>({});
   const [mobileTab, setMobileTab] = useState<"chat" | "preview">("chat");
   const [workspaceActive, setWorkspaceActive] = useState(false);
   const wasStreamingRef = useRef({ streaming: false, account: user?.id ?? null, project: agent.currentProjectId });
@@ -100,9 +100,8 @@ export function Create() {
   useEffect(() => { setWorkspaceActive(false); }, [agent.currentProjectId]);
   useEffect(() => registerConsoleReloadGuard(() => {
     if (agent.isStreaming || workspaceActive) return "Wait for the current build to finish before updating.";
-    if (agent.queuedMessages.length) return "Wait for queued requests to finish before updating.";
     return null;
-  }, () => saveBuilderDraft(user?.id ?? null, agent.currentProjectId, inputValue)), [user?.id, agent.currentProjectId, agent.isStreaming, workspaceActive, agent.queuedMessages.length, inputValue]);
+  }, () => saveBuilderDraft(user?.id ?? null, agent.currentProjectId, inputValue)), [user?.id, agent.currentProjectId, agent.isStreaming, workspaceActive, inputValue]);
 
   const vaultMap = new Map(vaultKeys.map((k) => [k.provider, k]));
   const providerCfg = PROVIDERS.find((p) => p.type === provider);
@@ -138,7 +137,17 @@ export function Create() {
   const waitingTasks = agent.tasks.filter((task) => task.status === "needs_input");
   const publishDraft = () => {
     setMobileTab("chat");
-    void agent.sendMessage(PUBLISH_DRAFT_PROMPT, aiConfig());
+    void agent.addTask(PUBLISH_DRAFT_PROMPT, aiConfig(), "Publish the draft");
+  };
+  const upcoming = agent.orchestrator.items;
+  const approveBacklog = () => void agent.approveBacklog(aiConfig());
+  const moveUpcoming = (id: string, delta: -1 | 1) => {
+    const order = upcoming.map((item) => item.id);
+    const from = order.indexOf(id);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= order.length) return;
+    [order[from], order[to]] = [order[to]!, order[from]!];
+    void agent.reorderBacklog(order);
   };
   const currentProject = agent.projects.find((p) => p.id === agent.currentProjectId);
   const appId = currentProject?.appId;
@@ -157,7 +166,11 @@ export function Create() {
       messages: agent.messages,
       isStreaming: agent.isStreaming,
       isLoadingHistory: agent.isLoadingHistory,
-      queuedCount: agent.queuedMessages.length,
+      backlog: {
+        awaitingApproval: agent.orchestrator.awaitingApproval,
+        upcoming: upcoming.map(({ id, title, origin, attempt }) => ({ id, title, origin, attempt })),
+        recent: agent.orchestrator.messages.slice(-6).map(({ role, content }) => ({ role, content })),
+      },
       waitingTasks: waitingTasks.map(({ id, prompt, question, options }) => ({ id, prompt, question: question ?? "", options: options ?? [] })),
       deployState: agent.deployState,
       previewUrl,
@@ -171,6 +184,8 @@ export function Create() {
     openProject: (id) => navigate(`/app/${id}`),
     send: (msg) => { void send(msg); },
     answerTask: (taskId, answer) => { void agent.answerTask(taskId, answer, aiConfig()); },
+    reorderBacklog: (order) => { void agent.reorderBacklog(order); },
+    approveBacklog,
     publishDraft,
   };
   useEffect(() => () => { remoteAi.control.current = null; }, []);
@@ -178,14 +193,14 @@ export function Create() {
   useEffect(() => {
     const behavior = agent.messages.length <= 1 ? "instant" : "smooth";
     setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: behavior as ScrollBehavior }), 50);
-  }, [agent.messages]);
+  }, [agent.messages, agent.orchestrator.messages.length, agent.orchestrator.items.length]);
   // On app switch / after history loads, jump straight to the latest message.
   useEffect(() => {
     if (agent.isLoadingHistory) return;
     setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "instant" as ScrollBehavior }), 60);
   }, [agent.currentProjectId, agent.isLoadingHistory]);
   // Show only the last 10 prompts per app; "Load older" reveals 10 more.
-  useEffect(() => { setVisibleCount(10); setOpenTurns({}); }, [agent.currentProjectId]);
+  useEffect(() => { setVisibleCount(10); }, [agent.currentProjectId]);
   useEffect(() => { localStorage.setItem("fas_provider", provider); }, [provider]);
   useEffect(() => { localStorage.setItem("fas_model", model); }, [model]);
 
@@ -321,7 +336,6 @@ export function Create() {
             ) : (
               (() => {
                 const turns = groupTurns(agent.messages);
-                const start = Math.max(0, turns.length - visibleCount);
                 const tasks = new Map(agent.tasks.map((task) => [task.id, task]));
                 const renderMessage = ({ message: m, index }: { message: (typeof agent.messages)[number]; index: number }) => {
                   const id = `msg-${index}`;
@@ -337,99 +351,86 @@ export function Create() {
                     />
                   );
                 };
-                return (
-                  <>
-                    {start > 0 && (
-                      <button
-                        onClick={() => setVisibleCount((c) => c + 10)}
-                        className="self-center text-xs font-semibold mb-1 px-3 py-1.5 rounded-full bg-panel border border-line text-muted cursor-pointer"
-                      >
-                        Load {Math.min(10, start)} older {start === 1 ? "prompt" : "prompts"}
-                      </button>
-                    )}
-                    {turns.slice(start).map((turn, i) => {
-                      // The latest prompt is open and older ones fold; only a choice that differs is remembered.
-                      const latest = start + i === turns.length - 1;
-                      return turn.prompt ? (
-                        <PromptTurn
-                          key={turn.key}
+                // A task's own view: its thread, and a reply box when it waits for the user.
+                if (taskId) {
+                  const turn = turns.find((row) => row.key === taskId && row.prompt);
+                  const task = tasks.get(taskId);
+                  const status = taskStatus(task);
+                  return (
+                    <>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button type="button" onClick={() => navigate(`/app/${agent.currentProjectId}`)} aria-label="Back to backlog" title="Back to the backlog" className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-control-sm border border-line bg-paper px-2 text-xs font-semibold text-ink">
+                          <span aria-hidden>←</span> Backlog
+                        </button>
+                        {status && <span title={status[0]} className={`h-2 w-2 shrink-0 rounded-full ${status[1]}`}><span className="sr-only">{status[0]}</span></span>}
+                        <h2 className="m-0 min-w-0 flex-1 truncate text-[0.92rem] font-semibold text-ink-strong">{task?.title ?? turn?.prompt?.content ?? "Task"}</h2>
+                        {status && <span className="shrink-0 text-xs text-muted">{[status[0], ...taskMeta(task)].join(" · ")}</span>}
+                      </div>
+                      {turn ? (
+                        <TaskThread
                           turn={turn}
-                          task={tasks.get(turn.key)}
-                          open={openTurns[turn.key] ?? (latest || tasks.get(turn.key)?.status === "needs_input")}
-                          onToggle={(open) =>
-                            setOpenTurns((prev) => {
-                              const { [turn.key]: _, ...rest } = prev;
-                              return open === latest ? rest : { ...rest, [turn.key]: open };
-                            })
-                          }
+                          task={task}
                           renderMessage={renderMessage}
                           onAnswer={(answer) => void agent.answerTask(turn.key, answer, aiConfig())}
                           answerDisabled={agent.isStreaming}
                         />
                       ) : (
-                        turn.items.map((item, j) =>
-                          item.kind === "message" ? renderMessage(item) : <p key={`intro-${j}`} className="m-0 text-xs text-muted">{item.text}</p>,
-                        )
-                      );
-                    })}
+                        <p className="m-0 text-xs text-muted">This task is not in the project's history.</p>
+                      )}
+                    </>
+                  );
+                }
+                // The backlog view: a row per task, in time order. Older ones load on request.
+                const rows = turns.filter((turn) => turn.prompt);
+                const intro = turns.filter((turn) => !turn.prompt);
+                const hidden = Math.max(0, rows.length - visibleCount);
+                return (
+                  <>
+                    {intro.flatMap((turn) =>
+                      turn.items.map((item, j) =>
+                        item.kind === "message" ? renderMessage(item) : <p key={`intro-${j}`} className="m-0 text-xs text-muted">{item.text}</p>,
+                      ),
+                    )}
+                    {hidden > 0 && (
+                      <button
+                        onClick={() => setVisibleCount((c) => c + 10)}
+                        className="self-center text-xs font-semibold mb-1 px-3 py-1.5 rounded-full bg-panel border border-line text-muted cursor-pointer"
+                      >
+                        Load {Math.min(10, hidden)} older {hidden === 1 ? "task" : "tasks"}
+                      </button>
+                    )}
+                    {rows.slice(hidden).map((turn) => (
+                      <TaskRow
+                        key={turn.key}
+                        title={tasks.get(turn.key)?.title ?? turn.prompt?.content ?? ""}
+                        task={tasks.get(turn.key)}
+                        onOpen={() => navigate(`/app/${agent.currentProjectId}/task/${turn.key}`)}
+                      />
+                    ))}
                   </>
                 );
               })()
             )}
-            {agent.queuedMessages.length > 0 && (
-              <section className="flex flex-col gap-2" aria-label="Queued prompts">
-                <p className="m-0 text-xs text-muted">
-                  Up next · {agent.queuedMessages.length} queued on this device ·{" "}
-                  {waitingTasks.length ? "waiting for your answer above" : "runs in this order when the current prompt finishes"}
-                </p>
-                {agent.queuedMessages.map((message, index) => (
-                  <div key={message.id} className="flex items-start gap-2 rounded-control-sm border border-dashed border-line p-2">
-                    <span className="shrink-0 pt-[0.45rem] text-xs font-semibold text-muted">Queued {index + 1}</span>
-                    <textarea
-                      value={message.content}
-                      onChange={(e) => agent.editQueuedMessage(message.id, e.target.value)}
-                      aria-label={`Queued prompt ${index + 1}`}
-                      rows={2}
-                      className="min-w-0 flex-1 resize-y rounded-[0.35rem] border border-line bg-paper p-[0.35rem_0.45rem] font-[inherit] text-[0.875rem] text-ink"
-                    />
-                    <div className="flex shrink-0 flex-col">
-                      <button
-                        type="button"
-                        onClick={() => agent.moveQueuedMessage(message.id, -1)}
-                        disabled={index === 0}
-                        aria-label={`Move queued prompt ${index + 1} earlier`}
-                        title="Run earlier"
-                        className="min-h-8 min-w-8 cursor-pointer border-0 bg-transparent text-muted disabled:cursor-default disabled:opacity-30"
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => agent.moveQueuedMessage(message.id, 1)}
-                        disabled={index === agent.queuedMessages.length - 1}
-                        aria-label={`Move queued prompt ${index + 1} later`}
-                        title="Run later"
-                        className="min-h-8 min-w-8 cursor-pointer border-0 bg-transparent text-muted disabled:cursor-default disabled:opacity-30"
-                      >
-                        ↓
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => agent.deleteQueuedMessage(message.id)}
-                      aria-label={`Remove queued prompt ${index + 1}`}
-                      title="Remove from queue"
-                      className="shrink-0 cursor-pointer border-0 bg-transparent p-[0.45rem] text-xs font-semibold text-danger"
-                    >
-                      Remove
-                    </button>
-                  </div>
+            {!taskId && agent.planning && <p role="status" className="m-0 text-xs text-muted">Planning…</p>}
+            {!taskId && (
+              <>
+                <Backlog
+                  items={upcoming}
+                  awaitingApproval={agent.orchestrator.awaitingApproval}
+                  held={waitingTasks.length > 0 && !agent.orchestrator.active}
+                  onApprove={approveBacklog}
+                  onMove={moveUpcoming}
+                  onRemove={(id) => void agent.removeBacklogItem(id)}
+                  onEdit={(id, patch) => void agent.updateBacklogItem(id, patch)}
+                />
+                {agent.orchestrator.messages.map((message, index) => (
+                  <ChatMessage key={`planner-${index}`} role={message.role} content={message.content} />
                 ))}
-              </section>
+              </>
             )}
             <div ref={messagesEndRef} />
           </div>
-          <div className="flex gap-2 shrink-0 p-[0.5rem_0.75rem] border-t border-line bg-panel">
+          {!taskId && <div className="flex gap-2 shrink-0 p-[0.5rem_0.75rem] border-t border-line bg-panel">
             <textarea
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
@@ -439,10 +440,10 @@ export function Create() {
               rows={1}
               className="flex-1 resize-none border border-line rounded-[0.5rem] p-[0.55rem_0.7rem] bg-paper text-ink text-[1rem] min-h-[44px] max-h-[120px] font-[inherit]"
             />
-            <button onClick={handleSend} className="self-end inline-flex items-center justify-center min-h-[44px] min-w-[44px] p-[0.55rem_0.9rem] bg-accent text-white border-0 rounded-control-sm font-[600] text-[1.1rem] cursor-pointer" title={agent.isStreaming ? "Add to queue" : "Send"} aria-label={agent.isStreaming ? "Add to queue" : "Send"} >
+            <button onClick={handleSend} className="self-end inline-flex items-center justify-center min-h-[44px] min-w-[44px] p-[0.55rem_0.9rem] bg-accent text-white border-0 rounded-control-sm font-[600] text-[1.1rem] cursor-pointer" title="Send to the orchestrator" aria-label="Send" >
               <span aria-hidden>↑</span>
             </button>
-          </div>
+          </div>}
         </div>
         {/* Preview */}
         <div className={`flex flex-col overflow-hidden ${mobileTab !== "preview" ? "hidden md:flex" : ""}`}>
@@ -463,13 +464,13 @@ export function Create() {
               {previewUrl && <p className="m-0 flex items-center gap-2"><a href={previewUrl} target="_blank" rel="noopener" className="min-w-0 flex-1 truncate font-[monospace] text-accent">{previewUrl.replace("https://", "")} ↗</a>
                 {appId && <button type="button" onClick={() => navigate(`/app/${appId}/keys`)} className="shrink-0 cursor-pointer border-0 bg-transparent font-semibold text-muted">APIs</button>}</p>}
               {deploy && <DeployDetails status={deploy} deployState={agent.deployState} appId={appId}
-                onRetry={(msg, cfg) => agent.sendMessage(msg, cfg)}
+                onRetry={(msg, cfg) => agent.addTask(msg, cfg, "Retry the deploy")}
                 retryConfig={{ provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig}
                 onSwitchToChat={() => setMobileTab("chat")} />}
             </>}
             onRepair={() => {
               setMobileTab("chat");
-              void agent.sendMessage("Fix the current browser preview errors and update the draft. Keep it as a draft; do not deploy.", { provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig);
+              void agent.addTask("Fix the current browser preview errors and update the draft. Keep it as a draft; do not deploy.", { provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig, "Fix the preview errors");
             }}
           />
         </div>

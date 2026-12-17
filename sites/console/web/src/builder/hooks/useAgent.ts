@@ -1,20 +1,11 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { AGENT_URL, API_URL, authHeaders, getSession } from "../lib/api";
 import { VAPID_PUBLIC_KEY, urlBase64ToUint8Array } from "../lib/push";
-import {
-  addQueuedMessage,
-  buildFixPrompt,
-  shouldQueueBuildFix,
-  editQueuedMessage as editQueueItem,
-  moveQueuedMessage as moveQueueItem,
-  removeQueuedMessage,
-  takeNextQueuedMessage,
-  type QueuedMessage,
-} from "../lib/messageQueue";
 import { useProjects, type Project } from "./useProjects";
 import { activityFromEvent, activitySummary, applyActivity, finishActivities, restoreMessages, type ActivityMessage } from "../lib/agent-progress";
 
 import { readPromptTask, upsertPromptTask, type PromptTask } from "../../../../../../packages/cli/src/lib/prompt-tasks";
+import { readOrchestratorView, type OrchestratorView } from "../../../../../../packages/cli/src/lib/backlog";
 import { useAuth } from "./useAuth";
 
 export type { Project };
@@ -46,6 +37,11 @@ interface AgentStreamEvent {
 
 const DEFAULT_MSG: ChatMessage[] = [{ role: "system", content: "Describe the app you want to build." }];
 
+/** A project with no backlog yet (and every project from before the orchestrator). */
+export const EMPTY_ORCHESTRATOR: OrchestratorView = {
+  items: [], awaitingApproval: false, messages: [], model: null, provider: null, active: false, waiting: [],
+};
+
 export function useAgent() {
   const { user } = useAuth();
   const accountIdRef = useRef(user?.id);
@@ -55,10 +51,10 @@ export function useAgent() {
   const [tasks, setTasks] = useState<PromptTask[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>(DEFAULT_MSG);
   const [isStreaming, setIsStreaming] = useState(false);
-  // Waiting turns are intentionally UI-local: unlike messages, they have not
-  // been sent to the agent and must remain editable/removable until they are.
-  const [queuedMessages, setQueuedMessages] = useState<QueuedMessage<AIConfig>[]>([]);
-  const [queueScope, setQueueScope] = useState<string | null>(null);
+  // The orchestrator (#1044): the project's backlog and the chat with it. The backlog lives on the server
+  // and runs one task at a time without this page; this is only its view.
+  const [orchestrator, setOrchestrator] = useState<OrchestratorView>(EMPTY_ORCHESTRATOR);
+  const [planning, setPlanning] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const [tokensIn, setTokensIn] = useState(0);
@@ -80,6 +76,8 @@ export function useAgent() {
   const lastLoadRef = useRef(0);
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+  // Starts following a task the server runs; set once streamMessage exists.
+  const followRef = useRef<() => void>(() => {});
 
   // Durable persistence: the agent's Durable Object is the authoritative
   // server-side record (it keeps running and saving even if this device
@@ -133,7 +131,7 @@ export function useAgent() {
   // that finished while this device was backgrounded), falls back to D1 if the
   // DO has evicted (24h idle). Stable across renders; keyed off sessionId only.
   const loadHistory = useCallback(async () => {
-    if (!sessionId) { setMessages(DEFAULT_MSG); setTasks([]); setDeployState(null); return; }
+    if (!sessionId) { setMessages(DEFAULT_MSG); setTasks([]); setOrchestrator(EMPTY_ORCHESTRATOR); setDeployState(null); return; }
     if (isStreamingRef.current) return; // never clobber a live stream
     lastLoadRef.current = Date.now();
     const s = getSession();
@@ -153,6 +151,10 @@ export function useAgent() {
         const data = await doRes.json();
         if (stale() || isStreamingRef.current) return;
         setTasks((Array.isArray(data.tasks) ? data.tasks : []).flatMap((row: unknown) => { const task = readPromptTask(row); return task ? [task] : []; }).slice(-50));
+        const view = readOrchestratorView(data.orchestrator) ?? EMPTY_ORCHESTRATOR;
+        setOrchestrator(view);
+        // A task the server started while this page was away: follow it.
+        if (view.active) followRef.current();
         const restored = restoreMessages(data.messages || []);
         if (restored.length > 0) {
           if (messagesRef.current.some((m) => m.role === "user") && isStreamingRef.current) return;
@@ -171,6 +173,8 @@ export function useAgent() {
         }
       }
       setTasks([]); // Task outcomes are authoritative only in the owned DO ledger.
+      // A new app may have a proposed backlog and no messages yet: keep what the DO told us.
+      if (!doRes.ok) setOrchestrator(EMPTY_ORCHESTRATOR);
       // 2. D1 fallback — survives DO eviction.
       const d1Res = await fetch(`${API_URL}/v1/agent/sessions/${sessionId}`, { headers: authHeaders(s.token) });
       if (stale()) return;
@@ -197,6 +201,10 @@ export function useAgent() {
     // markDeployed/rename are useCallback-stable; depending on the whole
     // projectsMgr object would change identity every render and loop.
   }, [sessionId, user?.id, projectsMgr.markDeployed, projectsMgr.rename]);
+
+  // streamMessage is defined below loadHistory and calls it when a stream could not show a task's outcome.
+  const loadHistoryRef = useRef(loadHistory);
+  loadHistoryRef.current = loadHistory;
 
   // Reload on project switch.
   useEffect(() => { loadHistory(); }, [loadHistory]);
@@ -225,8 +233,8 @@ export function useAgent() {
     isStreamingRef.current = false;
     setIsStreaming(false);
     setMessages(DEFAULT_MSG);
-    setQueuedMessages([]);
-    setQueueScope(null);
+    setOrchestrator(EMPTY_ORCHESTRATOR);
+    setPlanning(false);
     setTasks([]);
     setDeployState(null);
     setTokensIn(0);
@@ -293,12 +301,27 @@ export function useAgent() {
     } catch { /* push subscription failed — continue without */ }
   }, [sessionId]);
 
-  /** Send a prompt (a new task), or with `taskId` the answer to that task's question (it resumes). */
-  const streamMessage = useCallback(async (message: string, aiConfig: AIConfig, taskId?: string) => {
+  /** Read the orchestrator's state: its chat, the upcoming tasks and whether a task runs. */
+  const fetchOrchestrator = useCallback(async (): Promise<OrchestratorView | null> => {
+    if (!sessionId) return null;
+    const accountId = accountIdRef.current;
+    const res = await fetch(`${AGENT_URL}/session/${sessionId}/orchestrator`, { headers: authHeaders() });
+    if (!res.ok) return null;
+    const view = readOrchestratorView(await res.json());
+    if (!view || sessionIdRef.current !== sessionId || accountIdRef.current !== accountId) return null;
+    setOrchestrator(view);
+    return view;
+  }, [sessionId]);
+
+  /**
+   * Follow the server's work: `answer` answers a waiting task (its turn streams back); with no
+   * message this attaches to the task that is running. The server starts the next tasks by itself,
+   * one at a time; this keeps following them for as long as the page is open (#1044).
+   */
+  const streamMessage = useCallback(async (message: string | null, aiConfig: AIConfig | null, taskId?: string) => {
     if (!sessionId || isStreamingRef.current) return;
-    subscribePush();
-    // The ref changes synchronously so the auto-advance effect can never
-    // start two queued turns during React's state-update window.
+    if (message !== null) subscribePush();
+    // The ref changes synchronously so two runs can never start in React's state-update window.
     isStreamingRef.current = true;
     setIsStreaming(true);
     const ctrl = new AbortController();
@@ -307,19 +330,18 @@ export function useAgent() {
     const following = () => streamAbortRef.current === ctrl && accountIdRef.current === accountId;
     const localTurnId = taskId ?? crypto.randomUUID();
     let activeTurnId: string = localTurnId;
-    const optimistic: ChatMessage[] = [{ role: "user", content: message, turnId: localTurnId }, { role: "assistant", content: "", turnId: localTurnId }];
-    setMessages((prev) => [...prev, ...optimistic]);
+    const optimistic: ChatMessage[] = message === null ? [] : [{ role: "user", content: message, turnId: localTurnId }, { role: "assistant", content: "", turnId: localTurnId }];
+    if (optimistic.length) setMessages((prev) => [...prev, ...optimistic]);
     let waiting = false;
     let assistantText = "";
     let lastEventId: string | null = null;
     // What the turn did, for when it ends without any reply text (#965).
     let deployPhase: string | null = null;
-    let deployError: string | undefined;
     const turnIds = new Set<string>([localTurnId]);
     let turnActivity: ActivityMessage[] = [];
     const noTextSummary = () =>
       deployPhase === "error"
-        ? "The build failed. The details are in the build status. Send a message and I'll keep fixing it."
+        ? "The build failed. The details are in the build status. A fix is queued, or the task asks you what to do."
         : activitySummary(turnActivity, turnIds);
 
     // Update the LAST assistant message in the array
@@ -350,7 +372,13 @@ export function useAgent() {
           turnIds.add(task.id);
           if (task.status === "needs_input") waiting = true;
           setTasks((previous) => upsertPromptTask(previous, task));
-          setMessages((previous) => previous.map((row) => row.turnId === localTurnId ? { ...row, turnId: task.id } : row));
+          setMessages((previous) => {
+            const mapped = previous.map((row) => row.turnId === localTurnId ? { ...row, turnId: task.id } : row);
+            // A task the server started by itself has no prompt on this page yet.
+            return mapped.some((row) => row.turnId === task.id)
+              ? mapped
+              : [...mapped, { role: "user", content: task.prompt, turnId: task.id }, { role: "assistant", content: "", turnId: task.id }];
+          });
           break;
         }
         case "text":
@@ -386,7 +414,6 @@ export function useAgent() {
               new Notification("Build complete!", { body: ds.appUrl, icon: "/icons/icon-192.png" });
             }
           }
-          deployError = ds.error;
           if (ds.phase === "error" && document.hidden && Notification.permission === "granted") {
             new Notification("Build failed", { body: ds.error?.slice(0, 100) || "Check VibeCode for details", icon: "/icons/icon-192.png" });
           }
@@ -443,44 +470,59 @@ export function useAgent() {
       await readAgentStream(res);
     };
 
-    try {
-      const res = await fetch(`${AGENT_URL}/session/${sessionId}/chat`, {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ message, aiConfig, ...(taskId ? { taskId } : {}) }),
-        signal: ctrl.signal,
-      });
-      if (!res.ok) {
-        if (res.status === 409) {
-          // This request was explicitly not accepted. Keep it editable locally,
-          // follow the existing run, then submit it once that run finishes.
-          // An answer is not queued: its task stays waiting and the user can answer again.
-          if (!taskId) {
-            setQueueScope(`${accountId}:${sessionId}`);
-            setQueuedMessages((queue) => [{ id: localTurnId, content: message, config: aiConfig }, ...queue]);
-          }
-          setMessages((previous) => previous.filter((row) => (taskId ? !optimistic.includes(row) : row.turnId !== localTurnId)));
-          await reconnectLive();
-          return;
-        }
-        // The endpoint returns JSON ({error|hint}) on validation failures —
-        // show the clean message, not the raw envelope. Matches what the
-        // server records via recordErrorTurn so reload looks identical.
-        const raw = await res.text();
-        let msg = raw;
-        try { const j = JSON.parse(raw); msg = j.hint || j.error || raw; } catch { /* plain text */ }
-        updateAssistant(`Error: ${msg}`);
-        return;
-      }
-
-      await readAgentStream(res);
+    /** A turn's stream ended: say what it did when it said nothing, and notify a hidden tab. */
+    const endTurn = () => {
       if (!assistantText && !waiting) updateAssistant(noTextSummary());
-      // Notify when AI response completes while tab is backgrounded
       if (assistantText && document.hidden && Notification.permission === "granted") {
         new Notification("VibeCode", { body: "AI response ready", icon: "/icons/icon-192.png" });
       }
+    };
+
+    try {
+      if (message === null) {
+        await reconnectLive();
+        endTurn();
+      } else {
+        const res = await fetch(`${AGENT_URL}/session/${sessionId}/chat`, {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ message, aiConfig, ...(taskId ? { taskId } : {}) }),
+          signal: ctrl.signal,
+        });
+        if (!res.ok) {
+          if (res.status === 409) {
+            // A task is already running: the answer was not accepted, so it is not shown as sent.
+            // The task stays waiting and the user can answer again.
+            setMessages((previous) => previous.filter((row) => !optimistic.includes(row)));
+            await reconnectLive();
+            endTurn();
+          } else {
+            // The endpoint returns JSON ({error|hint}) on validation failures —
+            // show the clean message, not the raw envelope. Matches what the
+            // server records via recordErrorTurn so reload looks identical.
+            const raw = await res.text();
+            let msg = raw;
+            try { const j = JSON.parse(raw); msg = j.hint || j.error || raw; } catch { /* plain text */ }
+            updateAssistant(`Error: ${msg}`);
+            return;
+          }
+        } else {
+          await readAgentStream(res);
+          endTurn();
+        }
+      }
+      // The server starts the next tasks by itself, one at a time: keep following them.
+      for (let i = 0; i < 100 && following(); i++) {
+        const view = await fetchOrchestrator();
+        if (!view?.active || !following()) break;
+        waiting = false; assistantText = ""; lastEventId = null; deployPhase = null; turnActivity = [];
+        await reconnectLive();
+        endTurn();
+      }
     } catch (err) {
       if (!following()) return;
+      // A followed task has nothing of ours to annotate; the saved history shows where it got to.
+      if (message === null) { await loadHistoryRef.current(); return; }
       const errMsg = (err as Error).message || String(err);
       const isTransient = errMsg.includes("reset") || errMsg.includes("network") || errMsg.includes("Failed to fetch") || errMsg.includes("aborted") || errMsg.includes("ECONNRESET");
       if (isTransient) {
@@ -491,7 +533,7 @@ export function useAgent() {
           if (!assistantText && !waiting) updateAssistant(noTextSummary());
         } catch {
           if (!following()) return;
-          await loadHistory();
+          await loadHistoryRef.current();
           updateAssistant(`${assistantText}\n\nConnection interrupted. Reopen this project to resume from the saved build state.`);
         }
       } else {
@@ -499,73 +541,109 @@ export function useAgent() {
       }
     } finally {
       if (following()) {
-        // A turn that ends on a failed build puts a fix, carrying the error, next in the backlog (#1022).
-        if (deployPhase === "error") {
-          setQueueScope(`${accountId}:${sessionId}`);
-          setQueuedMessages((queue) => shouldQueueBuildFix(message, queue)
-            ? [{ id: crypto.randomUUID(), content: buildFixPrompt(deployError), config: aiConfig }, ...queue]
-            : queue);
-        }
         // A task that only asked a question has no reply text: the tile shows the question.
         setMessages((previous) => finishActivities(waiting && !assistantText ? previous.filter((row) => !(row.role === "assistant" && row.content === "" && row.turnId === activeTurnId)) : previous, turnIds));
         streamAbortRef.current = null;
         isStreamingRef.current = false;
         setIsStreaming(false);
-        // The saved session has the turn's real reply when the stream showed none.
-        if (!assistantText && !waiting) void loadHistory();
+        // The saved session has each task's real reply and outcome when the stream missed them.
+        if (!assistantText && !waiting) void loadHistoryRef.current();
       }
     }
-  }, [sessionId, subscribePush, projectsMgr, loadHistory]);
+  }, [sessionId, subscribePush, projectsMgr, fetchOrchestrator]);
+  followRef.current = () => { if (!isStreamingRef.current) void streamMessage(null, null); };
+
+  /** One call to the orchestrator; the reply is the new backlog. Starts following a task the server began. */
+  const callOrchestrator = useCallback(async (path: string, body?: unknown): Promise<OrchestratorView | null> => {
+    if (!sessionId) return null;
+    const accountId = accountIdRef.current;
+    const res = await fetch(`${AGENT_URL}/session/${sessionId}/orchestrator${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: authHeaders(),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    const view = readOrchestratorView(await res.json());
+    if (!view || sessionIdRef.current !== sessionId || accountIdRef.current !== accountId) return null;
+    setOrchestrator(view);
+    if (view.active) followRef.current();
+    return view;
+  }, [sessionId]);
+
+  const withErrorNote = useCallback(async (action: () => Promise<unknown>) => {
+    try { await action(); } catch (err) {
+      const note = { role: "assistant" as const, content: `Error: ${(err as Error).message || String(err)}`, at: Date.now() };
+      setOrchestrator((view) => ({ ...view, messages: [...view.messages, note] }));
+    }
+  }, []);
+
+  /** A message to the project goes to its orchestrator, which plans tasks and keeps the backlog. */
+  const sendMessage = useCallback(async (message: string, aiConfig: AIConfig) => {
+    if (!sessionId || !message.trim()) return;
+    subscribePush();
+    setOrchestrator((view) => ({ ...view, messages: [...view.messages, { role: "user", content: message, at: Date.now() }] }));
+    setPlanning(true);
+    try { await withErrorNote(() => callOrchestrator("/message", { message, aiConfig })); } finally { setPlanning(false); }
+  }, [sessionId, subscribePush, callOrchestrator, withErrorNote]);
+
+  /** Put a prompt in the backlog as it is, with no planning: publish, repair, retry. */
+  const addTask = useCallback(async (prompt: string, aiConfig: AIConfig, title?: string) => {
+    if (!sessionId || !prompt.trim()) return;
+    subscribePush();
+    await withErrorNote(() => callOrchestrator("/add", { prompt, aiConfig, ...(title ? { title } : {}) }));
+  }, [sessionId, subscribePush, callOrchestrator, withErrorNote]);
 
   const answerTask = useCallback(async (taskId: string, answer: string, aiConfig: AIConfig) => {
     if (!sessionId || !answer.trim()) return;
     await streamMessage(answer, aiConfig, taskId);
   }, [sessionId, streamMessage]);
 
-  const sendMessage = useCallback(async (message: string, aiConfig: AIConfig) => {
-    if (!sessionId || !message.trim()) return;
-    if (isStreamingRef.current) {
-      setQueueScope(`${accountIdRef.current}:${sessionId}`);
-      setQueuedMessages((queue) => addQueuedMessage(queue, {
-        id: crypto.randomUUID(),
-        content: message,
-        config: aiConfig,
-      }));
-      return;
-    }
-    await streamMessage(message, aiConfig);
-  }, [sessionId, streamMessage]);
+  const approveBacklog = useCallback(async (aiConfig: AIConfig) => {
+    await withErrorNote(() => callOrchestrator("/approve", { aiConfig }));
+  }, [callOrchestrator, withErrorNote]);
 
-  // Once a turn ends, claim exactly one waiting message and send it. The
-  // remaining items stay visible and editable while that newly-started run is
-  // in flight, then this effect advances the next one in FIFO order.
-  // A task waiting for the user's answer holds the queue: nothing starts until it is answered (#1043).
-  const hasWaitingTask = tasks.some((task) => task.status === "needs_input");
+  /** The upcoming tasks in a new order (ids of tasks that have not started). */
+  const reorderBacklog = useCallback(async (order: string[]) => {
+    setOrchestrator((view) => {
+      const byId = new Map(view.items.map((item) => [item.id, item]));
+      const first = order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+      return { ...view, items: [...first, ...view.items.filter((item) => !order.includes(item.id))] };
+    });
+    await withErrorNote(() => callOrchestrator("/reorder", { order }));
+  }, [callOrchestrator, withErrorNote]);
+
+  const updateBacklogItem = useCallback(async (id: string, patch: { title?: string; prompt?: string }) => {
+    await withErrorNote(() => callOrchestrator("/update", { id, ...patch }));
+  }, [callOrchestrator, withErrorNote]);
+
+  const removeBacklogItem = useCallback(async (id: string) => {
+    await withErrorNote(() => callOrchestrator("/remove", { id }));
+  }, [callOrchestrator, withErrorNote]);
+
+  /** The planner's own model for this provider; null goes back to the cheaper default. */
+  const setOrchestratorModel = useCallback(async (provider: string, model: string | null) => {
+    await withErrorNote(() => callOrchestrator("/settings", { provider, model }));
+  }, [callOrchestrator, withErrorNote]);
+
+  // The server runs the backlog without this page. While tasks are upcoming (or running on another
+  // device), look now and then so a task it started is followed here.
+  const pollNeeded = orchestrator.items.length > 0 || orchestrator.active;
   useEffect(() => {
-    if (hasWaitingTask || isStreamingRef.current || queuedMessages.length === 0 || queueScope !== `${accountIdRef.current}:${sessionId}`) return;
-    const { next, remaining } = takeNextQueuedMessage(queuedMessages);
-    if (!next) return;
-    setQueuedMessages(remaining);
-    if (next.content.trim()) void streamMessage(next.content, next.config);
-  }, [queuedMessages, queueScope, sessionId, streamMessage, hasWaitingTask]);
-
-  const editQueuedMessage = useCallback((id: string, content: string) => {
-    setQueuedMessages((queue) => editQueueItem(queue, id, content));
-  }, []);
-
-  const moveQueuedMessage = useCallback((id: string, delta: -1 | 1) => {
-    setQueuedMessages((queue) => moveQueueItem(queue, id, delta));
-  }, []);
-
-  const deleteQueuedMessage = useCallback((id: string) => {
-    setQueuedMessages((queue) => removeQueuedMessage(queue, id));
-  }, []);
+    if (!sessionId || isStreaming || !pollNeeded) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible" && !isStreamingRef.current) void callOrchestrator("").catch(() => {});
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [sessionId, isStreaming, pollNeeded, callOrchestrator]);
 
   return {
-    messages, tasks, queuedMessages, isStreaming, isLoadingHistory, historyError, tokensIn, tokensOut, deployState,
+    messages, tasks, orchestrator, planning, isStreaming, isLoadingHistory, historyError, tokensIn, tokensOut, deployState,
     projects: projectsMgr.projects, currentProjectId: projectsMgr.currentId,
     projectsLoading: projectsMgr.loading, projectsError: projectsMgr.loadError, reloadProjects: projectsMgr.reload,
-    sendMessage, answerTask, editQueuedMessage, moveQueuedMessage, deleteQueuedMessage,
+    sendMessage, addTask, answerTask, approveBacklog, reorderBacklog, updateBacklogItem, removeBacklogItem, setOrchestratorModel,
     createProject, switchProject, openApp, retryHistory: loadHistory,
   };
 }

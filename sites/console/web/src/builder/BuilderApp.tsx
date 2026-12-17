@@ -31,6 +31,7 @@ export default function BuilderApp({ basename }: { basename: string }) {
           {/* Per-app URL — bookmarkable / pin-to-home-screen, scoped to one app. */}
           <Route path="/app/:id" element={<Create />} />
           {/* Per-app developer API keys (third-party proxy secrets). */}
+          <Route path="/app/:id/task/:taskId" element={<Create />} />
           <Route path="/app/:id/keys" element={<AppKeys />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/admin" element={<Admin />} />

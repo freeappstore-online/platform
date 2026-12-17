@@ -3,6 +3,8 @@ import type { Agent } from "../../hooks/useAgent";
 import type { StudioSettings } from "./types";
 import { SettingsPanel } from "./SettingsPanel";
 import { CopyLogButton } from "./CopyLogButton";
+import { MODEL_OPTIONS } from "../../lib/ai-keys";
+import { orchestratorDefaultModel } from "../../../../../../../packages/cli/src/lib/backlog";
 
 /**
  * "⋯": everything about this project's conversation in one place — tokens,
@@ -41,6 +43,7 @@ export function ConversationMenu({ agent, settings, onAllProjects }: {
             <CopyLogButton agent={agent} provider={settings.provider} model={settings.model} />
           </div>
           <SettingsPanel {...settings} />
+          <PlannerModel agent={agent} provider={settings.provider} model={settings.model} />
           <button
             type="button"
             onClick={() => { setOpen(false); onAllProjects(); }}
@@ -51,5 +54,28 @@ export function ConversationMenu({ agent, settings, onAllProjects }: {
         </div>
       )}
     </div>
+  );
+}
+
+/** The orchestrator's own model: by default a cheaper one of the selected provider; the user can pick another. */
+function PlannerModel({ agent, provider, model }: { agent: Agent; provider: string; model: string }) {
+  const options = MODEL_OPTIONS[provider] ?? [];
+  const fallback = orchestratorDefaultModel(provider, model);
+  const label = options.find((option) => option.value === fallback)?.label ?? fallback;
+  const chosen = agent.orchestrator.provider === provider ? agent.orchestrator.model ?? "" : "";
+  return (
+    <label className="flex items-center gap-2 text-xs text-muted">
+      <span className="shrink-0">Planner model</span>
+      <select
+        value={chosen}
+        onChange={(e) => void agent.setOrchestratorModel(provider, e.target.value || null)}
+        aria-label="Planner model"
+        title="The orchestrator plans tasks and keeps the backlog; it writes no code"
+        className="min-h-[38px] min-w-0 flex-1 rounded-control-sm border border-line bg-paper px-2 py-[0.35rem] font-[inherit] text-[0.85rem] text-ink"
+      >
+        <option value="">Auto · {label}</option>
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    </label>
   );
 }

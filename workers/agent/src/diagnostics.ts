@@ -242,6 +242,7 @@ export function sessionDiagnostics(
   now: number,
   stallBudget: number,
   tasks: PromptTask[] = [],
+  backlog?: { items: Array<{ id: string; origin: string; attempt: number }>; awaitingApproval: boolean },
 ) {
   const heartbeat = timestamp(pending?.heartbeat);
   const startedAt = timestamp(pending?.startedAt ?? log?.startedAt);
@@ -273,6 +274,16 @@ export function sessionDiagnostics(
       heartbeatStale: heartbeat === null ? null : now - heartbeat > stallBudget,
     },
     steps: diagnosticSteps(session.messages, log),
+    // Upcoming tasks in run order (#1044); their titles and prompts are not part of diagnostics.
+    backlog: {
+      awaitingApproval: backlog?.awaitingApproval ?? false,
+      upcoming: backlog?.items.length ?? 0,
+      next: (backlog?.items ?? []).slice(0, 5).map((item) => ({
+        id: item.id,
+        origin: ["user", "orchestrator", "fix"].includes(item.origin) ? item.origin : "user",
+        attempt: finiteCount(item.attempt) ?? 1,
+      })),
+    },
     turns: tasks.slice(-MAX_TURNS).flatMap((task) =>
       task.usage || task.status === "needs_input"
         ? [

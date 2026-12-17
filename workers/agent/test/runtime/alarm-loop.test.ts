@@ -20,6 +20,10 @@ function stubFor(sessionId: string) {
 
 /** Start a turn the way the builder does, then close the tab straight away. */
 async function startTurnAndLeave(sessionId: string, message: string) {
+  // These tests follow one turn. A failed turn would queue a fix and start it (#1044), so the backlog waits for approval.
+  await runInDurableObject(stubFor(sessionId), (_instance, state) =>
+    state.storage.put("backlog", { items: [], awaitingApproval: true, approved: false, attempts: {}, proceed: [] }),
+  );
   await env.DB.prepare("INSERT OR IGNORE INTO agent_sessions (session_id, user_id, name) VALUES (?, 'gh:1', 'New App')").bind(sessionId).run();
   const res = await exports.default.fetch(
     new Request(`https://agent.freeappstore.online/session/${sessionId}/chat`, {
@@ -157,6 +161,35 @@ describe("alarm loop on a real Durable Object (#41)", () => {
     const row = await sessionRow("alarm-closed-tab");
     expect(JSON.parse(row!.messages).at(-1).content).toBe("Done — built it.");
     expect(row).toMatchObject({ input_tokens: 200, output_tokens: 40, ai_source: "browser_key" });
+  });
+
+  it("runs the backlog's tasks one after another through the worker route, with the tab closed (#1044)", async () => {
+    const id = "alarm-backlog";
+    await env.DB.prepare("INSERT OR IGNORE INTO agent_sessions (session_id, user_id, name) VALUES (?, 'gh:1', 'New App')").bind(id).run();
+    for (const prompt of ["build a timer", "build a timer again"]) {
+      const res = await exports.default.fetch(
+        new Request(`https://agent.freeappstore.online/session/${id}/orchestrator/add`, {
+          method: "POST",
+          headers: { ...ALICE, "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt, aiConfig: { provider: "anthropic", model: "claude-sonnet-4-6", apiKey: "sk-test" } }),
+        }),
+      );
+      expect(res.status).toBe(200);
+    }
+    const deadline = Date.now() + 8000;
+    let tasks = (await history(id)).tasks;
+    while (Date.now() < deadline && !(tasks.length === 2 && tasks.every((task) => task.status === "completed"))) {
+      const { alarm } = await doState(id);
+      if (alarm !== null) await runDurableObjectAlarm(stubFor(id));
+      else await sleep(20);
+      tasks = (await history(id)).tasks;
+    }
+    expect(tasks.map((task) => task.status)).toEqual(["completed", "completed"]);
+    const view = (await (await exports.default.fetch(new Request(`https://agent.freeappstore.online/session/${id}/orchestrator`, { headers: ALICE }))).json()) as {
+      items: unknown[];
+      active: boolean;
+    };
+    expect(view).toMatchObject({ items: [], active: false });
   });
 
   it("resumes from storage when the object is evicted between every step", async () => {

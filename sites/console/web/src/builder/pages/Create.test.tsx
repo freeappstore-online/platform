@@ -5,7 +5,7 @@ import { Create } from "./Create";
 
 vi.mock("../components/Nav", () => ({ Nav: () => <nav>Studio navigation</nav> }));
 vi.mock("../hooks/useAuth", () => ({ useAuth: () => ({ user: null, loading: false, signIn: () => {} }) }));
-vi.mock("../hooks/useAgent", () => ({ useAgent: () => ({ projects: [], messages: [], tasks: [], queuedMessages: [], currentProjectId: null }) }));
+vi.mock("../hooks/useAgent", () => ({ useAgent: () => ({ projects: [], messages: [], tasks: [], orchestrator: { items: [], awaitingApproval: false, messages: [], model: null, provider: null, active: false, waiting: [] }, currentProjectId: null }) }));
 vi.mock("../hooks/useSpeech", () => ({ useSpeech: () => ({ supported: false, enabled: false }) }));
 vi.stubGlobal("localStorage", { getItem: () => null });
 

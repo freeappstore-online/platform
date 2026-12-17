@@ -14,7 +14,7 @@ function snapshot(over: Partial<BuilderSnapshot> = {}): BuilderSnapshot {
     messages: [{ role: "user", content: "Build a tea timer" }, { role: "assistant", content: "Done" }],
     isStreaming: false,
     isLoadingHistory: false,
-    queuedCount: 0,
+    backlog: { awaitingApproval: false, upcoming: [], recent: [] },
     waitingTasks: [],
     deployState: null,
     previewUrl: null,
@@ -34,6 +34,8 @@ function setup(over: Partial<BuilderSnapshot> = {}) {
     openProject: vi.fn(),
     send: vi.fn(),
     answerTask: vi.fn(),
+    reorderBacklog: vi.fn(),
+    approveBacklog: vi.fn(),
     publishDraft: vi.fn(),
   };
   const tools = Object.fromEntries(builderTools(() => control).map((t) => [t.name, t]));
@@ -68,13 +70,40 @@ describe("builder remote AI tools (#1015)", () => {
     expect(setup({ chatOpen: false }).call("get_conversation").hint).toMatch(/No project is open/);
   });
 
-  it("sends through the page's Send action, and reports queueing while a build runs", () => {
+  it("sends through the page's Send action, which goes to the orchestrator even while a task runs", () => {
     const idle = setup();
-    expect(idle.call("send_message", { message: " Add a chime " })).toMatchObject({ sent: true, queued: false });
+    expect(idle.call("send_message", { message: " Add a chime " })).toMatchObject({ sent: true, goes_to: "orchestrator" });
     expect(idle.control.send).toHaveBeenCalledWith("Add a chime");
-    expect(setup({ isStreaming: true }).call("send_message", { message: "more" })).toMatchObject({ queued: true });
+    expect(setup({ isStreaming: true }).call("send_message", { message: "more" })).toMatchObject({ sent: true });
     expect(setup({ chatOpen: false }).call("send_message", { message: "x" }).error).toMatch(/No project is open/);
     expect(idle.call("send_message", {}).error).toMatch(/required/);
+  });
+
+  it("shows the backlog in run order and reorders only upcoming tasks (#1044)", () => {
+    const upcoming = [
+      { id: "u1", title: "Footer", origin: "orchestrator", attempt: 1 },
+      { id: "u2", title: "Fix: Timer", origin: "fix", attempt: 2 },
+    ];
+    const { control, call } = setup({ backlog: { awaitingApproval: true, upcoming, recent: [{ role: "assistant", content: "Here is the plan." }] } });
+    const read = call("get_conversation");
+    expect(read.backlog.awaiting_approval).toBe(true);
+    expect(read.backlog.upcoming).toEqual([
+      { position: 1, task_id: "u1", title: "Footer", kind: "task", attempt: 1 },
+      { position: 2, task_id: "u2", title: "Fix: Timer", kind: "fix", attempt: 2 },
+    ]);
+    expect(call("reorder_backlog", { order: ["started-task"] }).error).toMatch(/upcoming tasks/);
+    expect(control.reorderBacklog).not.toHaveBeenCalled();
+    expect(call("reorder_backlog", { order: ["u2", "u1"] })).toMatchObject({ reordered: 2 });
+    expect(control.reorderBacklog).toHaveBeenCalledWith(["u2", "u1"]);
+  });
+
+  it("approves a proposed plan only when one is waiting and a key is ready (#1044)", () => {
+    expect(setup().call("approve_backlog").error).toMatch(/No plan is waiting/);
+    const waiting = { awaitingApproval: true, upcoming: [{ id: "u1", title: "A", origin: "orchestrator", attempt: 1 }], recent: [] };
+    expect(setup({ backlog: waiting, keyReady: false }).call("approve_backlog").error).toMatch(/AI Providers/);
+    const s = setup({ backlog: waiting });
+    expect(s.call("approve_backlog")).toMatchObject({ approved: true });
+    expect(s.control.approveBacklog).toHaveBeenCalled();
   });
 
   it("opens only known projects and starts new ones", () => {

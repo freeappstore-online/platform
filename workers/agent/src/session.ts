@@ -2,6 +2,13 @@
  *  Stores conversation history, virtual filesystem, token usage, deploy status. */
 
 import { activityPayload, readActivity } from "../../../packages/cli/src/lib/agent-activity";
+import {
+  type BacklogItem,
+  MAX_ORCHESTRATOR_MESSAGES,
+  type OrchestratorMessage,
+  type OrchestratorView,
+  orchestratorDefaultModel,
+} from "../../../packages/cli/src/lib/backlog";
 import { boundPromptTask } from "../../../packages/cli/src/lib/prompt-tasks";
 import { failedToolResult, publicEvent, publicHistory, toolResultEvent } from "./activity";
 import {
@@ -30,6 +37,26 @@ import type { DeployEnv, DeployStatus } from "./deploy";
 import { sessionDiagnostics } from "./diagnostics";
 import type { Env } from "./index";
 import { editAccess, executeInfraTool, readAppOwner } from "./infra-exec";
+import {
+  addItems,
+  alternating,
+  applyOrchestratorCalls,
+  type BacklogState,
+  emptyBacklog,
+  type FailureReport,
+  needsApproval,
+  ORCHESTRATOR_TOOLS,
+  orchestratorContext,
+  orchestratorSystemPrompt,
+  planFailure,
+  removeItem,
+  reorderBacklog,
+  resetFailures,
+  startBlock,
+  updateItem,
+  waitingBlocks,
+} from "./orchestrator";
+import { runOrchestratorModel } from "./orchestrator-model";
 import { PROJECT_MAX_FILES } from "./project-limits";
 import { buildProjectMap } from "./project-map";
 import {
@@ -182,6 +209,16 @@ const RELAY_MAX_MS = 15 * 60 * 1000;
 const RELAY_POLL_MS = 300;
 const MAX_TURN_EVENTS = 200;
 const LATEST_TURN_ID_KEY = "latestTurnId";
+/** The turn before the latest, kept when the backlog chains turns so a client still reading it gets its last events. */
+const OLDER_TURN_ID_KEY = "olderTurnId";
+const BACKLOG_KEY = "backlog";
+const ORCH_MESSAGES_KEY = "orchMessages";
+const ORCH_SETTINGS_KEY = "orchSettings";
+/** What starts a task: the model, and the caller's token for infra tools. */
+interface RunCreds {
+  aiConfig: AIConfig;
+  authHeader?: string;
+}
 
 type TurnPhase = "main" | "main-infra" | "followup" | "followup-infra";
 /** aiSource is set by the worker entry (index.ts), never by the client. */
@@ -237,6 +274,8 @@ export interface PendingTurn {
   failureReason?: string;
   /** Set when the agent called ask_user: the turn ends and its task waits for the answer. */
   question?: { text: string; options: string[] };
+  /** The latest deploy error of this turn, cleared by a later live deploy. The orchestrator turns it into a fix task (#1044). */
+  deployError?: string;
 }
 
 interface TurnEventLog {
@@ -627,6 +666,22 @@ export class AgentSession implements DurableObject {
         return this.handleReset(request);
       case "POST /push-subscribe":
         return this.handlePushSubscribe(request);
+      case "GET /orchestrator":
+        return json(await this.orchestratorView(), 200, request, this.config.domain);
+      case "POST /orchestrator/message":
+        return this.handleOrchestratorMessage(request);
+      case "POST /orchestrator/approve":
+        return this.handleBacklogEdit(request, "approve");
+      case "POST /orchestrator/add":
+        return this.handleBacklogEdit(request, "add");
+      case "POST /orchestrator/reorder":
+        return this.handleBacklogEdit(request, "reorder");
+      case "POST /orchestrator/update":
+        return this.handleBacklogEdit(request, "update");
+      case "POST /orchestrator/remove":
+        return this.handleBacklogEdit(request, "remove");
+      case "POST /orchestrator/settings":
+        return this.handleOrchestratorSettings(request);
       default:
         return json({ error: "not found" }, 404, request, this.config.domain);
     }
@@ -711,6 +766,18 @@ export class AgentSession implements DurableObject {
       if (waiting?.status !== "needs_input") {
         return json({ error: "That task is not waiting for an answer." }, 400, request, this.config.domain);
       }
+    } else {
+      // A new prompt does not start while a task waits for its answer; the orchestrator decides what runs (#1044).
+      const tasks = await this.readTasks();
+      if (waitingBlocks(await this.readBacklog(tasks), tasks)) {
+        const waitingTask = tasks.find((task) => task.status === "needs_input");
+        return json(
+          { error: "A task is waiting for your answer. Answer it first, or tell the orchestrator to carry on.", taskId: waitingTask?.id },
+          409,
+          request,
+          this.config.domain,
+        );
+      }
     }
 
     // Reading the body let other requests in: a second /chat may have started
@@ -757,67 +824,12 @@ export class AgentSession implements DurableObject {
     };
   }
 
-  /** /chat: persist the turn, arm the alarm, relay events. */
+  /** /chat: start the turn, then relay its events. */
   private async startAlarmTurn(request: Request, body: { message: string; aiConfig: AIConfig; taskId?: string }): Promise<Response> {
-    const session = await this.load();
-    const previewErrors = session.previewDiagnostics?.errors;
-    const typeErrors = session.previewDiagnostics?.typeErrors;
-    // An answer resumes its task under the same id; a prompt starts a new task.
-    const turnId = body.taskId ?? crypto.randomUUID();
-    const { history, ctx } = await this.taskContext(session, turnId);
-    session.messages.push({ role: "user", content: body.message, turnId });
-    capMessages(session);
-    await this.save();
-
-    const now = Date.now();
-    const pending: PendingTurn = {
-      turnId,
-      message: body.message,
-      aiConfig: body.aiConfig,
-      authHeader: request.headers.get("Authorization") || undefined,
-      phase: "main",
-      loopIndex: 0,
-      retries: 0,
-      messagesCursor: session.messages.length - 1,
-      prepared: prepareTurn(body.aiConfig, history, body.message, this.config, { ...ctx, previewErrors, typeErrors }),
-      newMessages: [{ role: "user", content: body.message, turnId }],
-      anyToolCalls: false,
-      infraQueue: [],
-      infraResults: [],
-      turnSaved: false,
-      heartbeat: now,
-      startedAt: now,
-    };
-    const previousTurnId = await this.state.storage.get<string>(LATEST_TURN_ID_KEY);
-    if (previousTurnId && previousTurnId !== pending.turnId) await this.state.storage.delete(turnEventsKey(previousTurnId));
-    await this.state.storage.put("pendingTurn", pending);
-    await this.state.storage.put(LATEST_TURN_ID_KEY, pending.turnId);
-    await this.state.storage.put(turnEventsKey(pending.turnId), {
-      turnId: pending.turnId,
-      startedAt: now,
-      nextSeq: 1,
-      events: [],
-    } satisfies TurnEventLog);
-    await this.state.storage.delete("turnEvents"); // pre-#43 compatibility key; do not replay stale turns.
-    const resumed = body.taskId ? await this.state.storage.get<PromptTask>(taskKey(turnId)) : undefined;
-    if (resumed) {
-      const { question: _q, options: _o, completedAt: _c, result: _r, ...rest } = resumed;
-      await this.storeTask({ ...rest, status: "running" });
-    } else {
-      await this.storeTask({
-        id: turnId,
-        prompt: taskText(scrubber(body.aiConfig)(body.message)),
-        status: "running",
-        startedAt: now,
-        activities: [],
-        changedFiles: [],
-      });
-    }
-    await this.emitter(pending)({ type: "task", data: JSON.stringify(await this.state.storage.get(taskKey(turnId))) });
-    await this.flushEvents();
-    await this.state.storage.setAlarm(now);
-    await this.syncToD1();
-
+    const pending = await this.beginTurn(
+      { aiConfig: body.aiConfig, authHeader: request.headers.get("Authorization") || undefined },
+      { turnId: body.taskId ?? crypto.randomUUID(), message: body.message, resume: !!body.taskId },
+    );
     const { readable, writable } = new TransformStream<Uint8Array>();
     // Not awaited: the relay lives as long as the client reads. If the client
     // goes away the write fails and the relay stops; the alarm carries on.
@@ -831,6 +843,86 @@ export class AgentSession implements DurableObject {
         ...corsHeaders(request, this.config.domain),
       },
     });
+  }
+
+  /** Persist a turn, arm the alarm and record its task. `resume` continues a waiting task under its id; `item` is the backlog task starting. */
+  private async beginTurn(
+    creds: RunCreds,
+    turn: { turnId: string; message: string; resume: boolean; item?: BacklogItem; chained?: boolean },
+  ): Promise<PendingTurn> {
+    const { aiConfig, authHeader } = creds;
+    const session = await this.load();
+    const previewErrors = session.previewDiagnostics?.errors;
+    const turnId = turn.turnId;
+    const { history, ctx } = await this.taskContext(session, turnId);
+    session.messages.push({ role: "user", content: turn.message, turnId });
+    capMessages(session);
+    await this.save();
+
+    const now = Date.now();
+    const pending: PendingTurn = {
+      turnId,
+      message: turn.message,
+      aiConfig,
+      authHeader,
+      phase: "main",
+      loopIndex: 0,
+      retries: 0,
+      messagesCursor: session.messages.length - 1,
+      prepared: prepareTurn(aiConfig, history, turn.message, this.config, { ...ctx, previewErrors }),
+      newMessages: [{ role: "user", content: turn.message, turnId }],
+      anyToolCalls: false,
+      infraQueue: [],
+      infraResults: [],
+      turnSaved: false,
+      heartbeat: now,
+      startedAt: now,
+    };
+    const previousTurnId = await this.state.storage.get<string>(LATEST_TURN_ID_KEY);
+    // Turns the backlog chains keep the one before, so a client still reading it gets its last events.
+    const olderTurnId = await this.state.storage.get<string>(OLDER_TURN_ID_KEY);
+    if (olderTurnId && olderTurnId !== pending.turnId) await this.state.storage.delete(turnEventsKey(olderTurnId));
+    await this.state.storage.delete(OLDER_TURN_ID_KEY);
+    if (previousTurnId && previousTurnId !== pending.turnId) {
+      if (turn.chained) await this.state.storage.put(OLDER_TURN_ID_KEY, previousTurnId);
+      else await this.state.storage.delete(turnEventsKey(previousTurnId));
+    }
+    await this.state.storage.put("pendingTurn", pending);
+    await this.state.storage.put(LATEST_TURN_ID_KEY, pending.turnId);
+    await this.state.storage.put(turnEventsKey(pending.turnId), {
+      turnId: pending.turnId,
+      startedAt: now,
+      nextSeq: 1,
+      events: [],
+    } satisfies TurnEventLog);
+    await this.state.storage.delete("turnEvents"); // pre-#43 compatibility key; do not replay stale turns.
+    const resumed = turn.resume ? await this.state.storage.get<PromptTask>(taskKey(turnId)) : undefined;
+    if (resumed) {
+      const { question: _q, options: _o, completedAt: _c, result: _r, reason: _why, ...rest } = resumed;
+      await this.storeTask({ ...rest, status: "running" });
+    } else {
+      await this.storeTask({
+        id: turnId,
+        prompt: taskText(scrubber(aiConfig)(turn.message)),
+        status: "running",
+        startedAt: now,
+        activities: [],
+        changedFiles: [],
+        ...(turn.item
+          ? {
+              title: turn.item.title,
+              origin: turn.item.origin,
+              attempt: turn.item.attempt,
+              ...(turn.item.fixOf ? { fixOf: turn.item.fixOf } : {}),
+            }
+          : {}),
+      });
+    }
+    await this.emitter(pending)({ type: "task", data: JSON.stringify(await this.state.storage.get(taskKey(turnId))) });
+    await this.flushEvents();
+    await this.state.storage.setAlarm(now);
+    await this.syncToD1();
+    return pending;
   }
 
   /** GET /live — reconnect to the current or most recent turn event log. */
@@ -1314,6 +1406,8 @@ export class AgentSession implements DurableObject {
           onDeployStatus: async (status) => {
             if (this.abandonedTurns.has(pending.turnId)) return;
             reportedPhase = status.phase;
+            if (status.phase === "error") pending.deployError = status.error;
+            else if (status.phase === "live") pending.deployError = undefined;
             session.deployStatus = status;
             this.logDeploy(status.phase, deployStatusDetail(status));
             if (status.phase === "error") this.logError("deploy", status.error);
@@ -1400,6 +1494,7 @@ export class AgentSession implements DurableObject {
     await this.clearPendingTurn(pending.turnId);
     await this.save();
     await this.syncToD1();
+    await this.afterTurn(pending);
   }
 
   /** End a turn with an error that is durable in session.errors and D1. */
@@ -1423,6 +1518,7 @@ export class AgentSession implements DurableObject {
     await this.clearPendingTurn(pending.turnId);
     await this.save();
     await this.syncToD1();
+    await this.afterTurn(pending);
   }
 
   private async clearPendingTurn(turnId: string): Promise<void> {
@@ -1432,6 +1528,264 @@ export class AgentSession implements DurableObject {
       if (log) await this.putTurnLog({ ...log, startedAt: log.startedAt ?? current.startedAt, completedAt: Date.now() });
       await this.state.storage.delete("pendingTurn");
     }
+  }
+
+  // ── Orchestrator and backlog (#1044) ──
+
+  private async readBacklog(tasks?: PromptTask[]): Promise<BacklogState> {
+    const stored = await this.state.storage.get<BacklogState>(BACKLOG_KEY);
+    if (stored) return { ...emptyBacklog(true), ...stored };
+    // A session from before the orchestrator needs no approval of a backlog.
+    const session = await this.load();
+    return emptyBacklog(!!session.appId || (tasks ?? (await this.readTasks())).length > 0);
+  }
+
+  private async writeBacklog(backlog: BacklogState): Promise<void> {
+    await this.state.storage.put(BACKLOG_KEY, backlog);
+  }
+
+  private async readOrchMessages(): Promise<OrchestratorMessage[]> {
+    return (await this.state.storage.get<OrchestratorMessage[]>(ORCH_MESSAGES_KEY)) ?? [];
+  }
+
+  private async pushOrchMessage(role: OrchestratorMessage["role"], content: string): Promise<void> {
+    const messages = [...(await this.readOrchMessages()), { role, content: content.slice(0, 3000), at: Date.now() }];
+    await this.state.storage.put(ORCH_MESSAGES_KEY, messages.slice(-MAX_ORCHESTRATOR_MESSAGES));
+  }
+
+  private async orchestratorView(): Promise<OrchestratorView> {
+    const tasks = await this.readTasks();
+    const backlog = await this.readBacklog(tasks);
+    const settings = await this.state.storage.get<{ provider: string; model: string }>(ORCH_SETTINGS_KEY);
+    return {
+      items: backlog.items,
+      awaitingApproval: backlog.awaitingApproval,
+      messages: await this.readOrchMessages(),
+      model: settings?.model ?? null,
+      provider: settings?.provider ?? null,
+      active: !!(await this.state.storage.get("pendingTurn")),
+      waiting: tasks.filter((task) => task.status === "needs_input").map((task) => task.id),
+    };
+  }
+
+  /** The planner's model: the user's choice for this provider, else a cheaper model of the selected provider. */
+  private async orchestratorModel(aiConfig: AIConfig): Promise<string> {
+    const settings = await this.state.storage.get<{ provider: string; model: string }>(ORCH_SETTINGS_KEY);
+    return settings?.model && settings.provider === aiConfig.provider
+      ? settings.model
+      : orchestratorDefaultModel(aiConfig.provider, aiConfig.model);
+  }
+
+  /** The reason a request's aiConfig cannot run a task, or null. */
+  private aiConfigError(aiConfig: AIConfig | undefined): string | null {
+    if (!aiConfig?.provider || !aiConfig.model) return "aiConfig.provider and aiConfig.model are required";
+    if (!aiConfig.apiKey) return "No API key found. Add one in Profile → AI Providers, or configure it in the platform key vault.";
+    if (!["anthropic", "openai", "google", "github", "openrouter"].includes(aiConfig.provider)) return "Invalid provider.";
+    return null;
+  }
+
+  /** Start the first upcoming task if nothing runs and nothing holds the backlog. Returns the task started. */
+  private async scheduleNext(creds: RunCreds | null): Promise<BacklogItem | null> {
+    if (!creds || (await this.state.storage.get("pendingTurn"))) return null;
+    const tasks = await this.readTasks();
+    const backlog = await this.readBacklog(tasks);
+    if (startBlock(backlog, tasks)) return null;
+    const [item, ...rest] = backlog.items;
+    if (!item) return null;
+    await this.writeBacklog({
+      ...backlog,
+      items: rest,
+      proceed: backlog.proceed.filter((id) => tasks.some((task) => task.id === id && task.status === "needs_input")),
+    });
+    await this.beginTurn(creds, { turnId: item.id, message: item.prompt, resume: false, item, chained: true });
+    return item;
+  }
+
+  /** What follows a turn: a failed task or deploy gets a fix (or a question), then the next task starts. */
+  private async afterTurn(pending: PendingTurn): Promise<void> {
+    try {
+      const task = await this.state.storage.get<PromptTask>(taskKey(pending.turnId));
+      if (task && task.status !== "needs_input") {
+        const failed = task.status === "failed" || task.status === "interrupted";
+        if (pending.deployError) await this.handleFailure({ task, kind: "deploy", text: pending.deployError });
+        else if (failed) await this.handleFailure({ task, kind: "task", text: task.reason ?? "The task stopped without a result." });
+      }
+      await this.scheduleNext({ aiConfig: pending.aiConfig, authHeader: pending.authHeader });
+    } catch (err) {
+      this.logError("orchestrator", scrubber(pending.aiConfig)(String(err)));
+      await this.save();
+    }
+  }
+
+  private async handleFailure(report: FailureReport): Promise<void> {
+    const tasks = await this.readTasks();
+    const { backlog, decision } = planFailure(await this.readBacklog(tasks), report, tasks, Date.now());
+    await this.writeBacklog(backlog);
+    if (decision.action === "ask") {
+      const root = tasks.find((task) => task.id === decision.rootId) ?? report.task;
+      await this.storeTask({
+        ...root,
+        status: "needs_input",
+        question: taskText(decision.question, 1000),
+        options: decision.options,
+        completedAt: root.completedAt ?? Date.now(),
+      });
+      await this.sendPush("Your task needs an answer");
+    }
+    await this.pushOrchMessage("assistant", decision.message);
+  }
+
+  private async handleOrchestratorMessage(request: Request): Promise<Response> {
+    const reply = (body: unknown, status = 200) => json(body, status, request, this.config.domain);
+    const body = await request.json<{ message?: string; aiConfig?: AIConfig }>().catch(() => null);
+    const message = typeof body?.message === "string" ? body.message.trim().slice(0, 6000) : "";
+    if (!body || !message) return reply({ error: "message is required" }, 400);
+    const invalid = this.aiConfigError(body.aiConfig);
+    if (invalid) return reply({ error: invalid }, 400);
+    const aiConfig = body.aiConfig as AIConfig;
+    const creds: RunCreds = { aiConfig, authHeader: request.headers.get("Authorization") || undefined };
+    const session = await this.load();
+    await this.pushOrchMessage("user", message);
+
+    // The model call can take seconds: the project's state is read again afterwards.
+    const tasks = await this.readTasks();
+    const before = await this.readBacklog(tasks);
+    const system = `${orchestratorSystemPrompt()}\n\n${orchestratorContext({
+      appId: session.appId,
+      deploy: session.deployStatus
+        ? session.deployStatus.phase === "error"
+          ? `error: ${session.deployStatus.error.slice(0, 160)}`
+          : session.deployStatus.phase
+        : null,
+      tasks,
+      backlog: before,
+      firstBacklog: needsApproval(before, { appId: session.appId, taskCount: tasks.length }),
+    })}`;
+    const chat = alternating((await this.readOrchMessages()).slice(-12)).map(
+      (row) => ({ role: row.role, content: row.content }) as Message,
+    );
+    // The planner's model first; the task model once if that one is refused (an account may not have the cheaper one).
+    const models = [...new Set([await this.orchestratorModel(aiConfig), aiConfig.model])];
+    let result: Awaited<ReturnType<typeof runOrchestratorModel>> | null = null;
+    for (const model of models) {
+      result = await runOrchestratorModel({ ...aiConfig, model }, system, chat, ORCHESTRATOR_TOOLS, this.env);
+      addUsage(session.tokenUsage, result.usage);
+      if (!result.error) break;
+      this.logError("orchestrator", scrubber(aiConfig)(result.error));
+    }
+
+    const now = Date.now();
+    const current = await this.readTasks();
+    let backlog = await this.readBacklog(current);
+    const approval = needsApproval(backlog, { appId: session.appId, taskCount: current.length });
+    let text: string;
+    let applied: ReturnType<typeof applyOrchestratorCalls> | null = null;
+    if (!result || result.error) {
+      // The planner is unavailable: the message still becomes a task rather than being lost.
+      const added = addItems(backlog, [{ prompt: message }], "user", now);
+      backlog = { ...added.backlog, awaitingApproval: backlog.awaitingApproval || (approval && added.added.length > 0) };
+      text = "I could not plan this with the model, so I added your message as a single task.";
+    } else {
+      applied = applyOrchestratorCalls({ backlog, tasks: current, needsApproval: approval, now }, result.calls);
+      backlog = applied.backlog;
+      const said =
+        result.text.trim() || applied.done.join(" ") || (result.calls.length ? "" : "I did not catch that. Could you say it another way?");
+      text = [said, ...applied.refused].filter(Boolean).join("\n");
+    }
+    await this.writeBacklog(backlog);
+    const notes = applied ? await this.runEffects(applied.effects, creds) : [];
+    await this.pushOrchMessage("assistant", [text, ...notes].filter(Boolean).join("\n") || "Done.");
+    await this.save();
+    await this.scheduleNext(creds);
+    return reply(await this.orchestratorView());
+  }
+
+  /** What the model's calls ask of the session itself. Returns notes for the user when one could not be done. */
+  private async runEffects(
+    effects: { answers: Array<{ taskId: string; text: string }>; cancelWaiting: string[] },
+    creds: RunCreds,
+  ): Promise<string[]> {
+    const notes: string[] = [];
+    for (const id of effects.cancelWaiting) {
+      const task = await this.state.storage.get<PromptTask>(taskKey(id));
+      if (task?.status !== "needs_input") continue;
+      const { question: _q, options: _o, ...rest } = task;
+      await this.storeTask({ ...rest, status: "interrupted", reason: "Given up by the user.", completedAt: Date.now() });
+    }
+    const answer = effects.answers[0];
+    if (answer) {
+      if (await this.state.storage.get("pendingTurn"))
+        notes.push("A task is running, so your answer was not passed on yet. Tell me again when it has finished.");
+      else {
+        const waiting = await this.state.storage.get<PromptTask>(taskKey(answer.taskId));
+        if (waiting?.status === "needs_input") {
+          await this.writeBacklog(resetFailures(await this.readBacklog(), waiting.fixOf ?? waiting.id));
+          await this.beginTurn(creds, { turnId: answer.taskId, message: answer.text, resume: true });
+        }
+      }
+    }
+    return notes;
+  }
+
+  /** The console's backlog controls: approve, add, reorder, edit, remove. */
+  private async handleBacklogEdit(request: Request, action: "approve" | "add" | "reorder" | "update" | "remove"): Promise<Response> {
+    const reply = (body: unknown, status = 200) => json(body, status, request, this.config.domain);
+    const body = await request
+      .json<{ aiConfig?: AIConfig; prompt?: string; title?: string; order?: unknown; id?: unknown }>()
+      .catch(() => null);
+    if (!body || typeof body !== "object") return reply({ error: "invalid JSON body" }, 400);
+    let creds: RunCreds | null = null;
+    if (action === "approve" || action === "add") {
+      const invalid = this.aiConfigError(body.aiConfig);
+      if (invalid) return reply({ error: invalid }, 400);
+      creds = { aiConfig: body.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
+    }
+    const tasks = await this.readTasks();
+    let backlog = await this.readBacklog(tasks);
+    const id = typeof body.id === "string" ? body.id : "";
+    switch (action) {
+      case "approve":
+        backlog = { ...backlog, awaitingApproval: false, approved: true };
+        break;
+      case "add": {
+        const prompt = typeof body.prompt === "string" ? body.prompt : "";
+        if (!prompt.trim()) return reply({ error: "prompt is required" }, 400);
+        const added = addItems(backlog, [{ title: typeof body.title === "string" ? body.title : undefined, prompt }], "user", Date.now());
+        if (!added.added.length) return reply({ error: "The backlog is full." }, 409);
+        backlog = added.backlog;
+        break;
+      }
+      case "reorder": {
+        const order = Array.isArray(body.order) ? body.order.filter((row): row is string => typeof row === "string") : [];
+        backlog = { ...backlog, items: reorderBacklog(backlog.items, order, new Set(tasks.map((task) => task.id)), false).items };
+        break;
+      }
+      case "update": {
+        const next = updateItem(backlog, id, { title: body.title, prompt: body.prompt });
+        if (!next) return reply({ error: "No upcoming task with that id." }, 404);
+        backlog = next;
+        break;
+      }
+      case "remove": {
+        const next = removeItem(backlog, id);
+        if (!next) return reply({ error: "No upcoming task with that id." }, 404);
+        backlog = next;
+        break;
+      }
+    }
+    await this.writeBacklog(backlog);
+    if (action === "approve") await this.pushOrchMessage("assistant", "Approved. The tasks run one at a time, in this order.");
+    await this.scheduleNext(creds);
+    return reply(await this.orchestratorView());
+  }
+
+  private async handleOrchestratorSettings(request: Request): Promise<Response> {
+    const body = await request.json<{ provider?: unknown; model?: unknown }>().catch(() => null);
+    if (!body || typeof body !== "object") return json({ error: "invalid JSON body" }, 400, request, this.config.domain);
+    if (typeof body.provider === "string" && typeof body.model === "string" && body.model.trim() && body.model.length <= 100)
+      await this.state.storage.put(ORCH_SETTINGS_KEY, { provider: body.provider.slice(0, 40), model: body.model.trim() });
+    else await this.state.storage.delete(ORCH_SETTINGS_KEY);
+    return json(await this.orchestratorView(), 200, request, this.config.domain);
   }
 
   /** GET /status — current session state */
@@ -1462,7 +1816,8 @@ export class AgentSession implements DurableObject {
     const revision = await workspaceRevision(previewFiles(session.files));
     const log = await this.loadTurnLog();
     const budget = pending?.phase.endsWith("infra") ? INFRA_STALL_THRESHOLD_MS : STALL_THRESHOLD_MS;
-    return sessionDiagnostics(session, pending, log, revision, Date.now(), budget, await this.readTasks());
+    const tasks = await this.readTasks();
+    return sessionDiagnostics(session, pending, log, revision, Date.now(), budget, tasks, await this.readBacklog(tasks));
   }
 
   /** Read stored state only. Do not call activePendingTurn(): that method may
@@ -1676,6 +2031,7 @@ export class AgentSession implements DurableObject {
       {
         messages: history,
         tasks: await this.readTasks(),
+        orchestrator: await this.orchestratorView(),
         appId: session.appId,
         appName: session.appName,
         deployStatus: session.deployStatus,
@@ -1772,6 +2128,9 @@ export class AgentSession implements DurableObject {
     const latestTurnId = await this.state.storage.get<string>(LATEST_TURN_ID_KEY);
     const taskIds = (await this.state.storage.get<string[]>(TASK_IDS_KEY)) ?? [];
     await this.state.storage.delete([
+      BACKLOG_KEY,
+      ORCH_MESSAGES_KEY,
+      OLDER_TURN_ID_KEY,
       TASK_IDS_KEY,
       ...taskIds.map(taskKey),
       "pendingTurn",

@@ -36,6 +36,7 @@ test('a waiting task shows its question and the answer resumes that task', async
   await page.setViewportSize({ width: 1280, height: 900 });
   const errors: string[] = [];
   const chats: Array<{ message: string; taskId?: string }> = [];
+  const orchestrated: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const user = { id: 'task-answer-owner', login: 'Task fixture', avatarUrl: null, aud: 'console' };
   const project = {
@@ -90,6 +91,39 @@ test('a waiting task shows its question and the answer resumes that task', async
                     ? { used: 0, limit: 1000, day: 'fixture' }
                     : { apps: [], devices: [], statuses: {}, ok: true };
         return route.fulfill({ json: body, headers });
+      }
+      if (url.pathname === `/session/${projectId}/orchestrator/message` && method === 'POST') {
+        const body = route.request().postDataJSON() as { message: string };
+        orchestrated.push(body.message);
+        // The orchestrator queues it behind the task that waits for its answer.
+        return route.fulfill({
+          headers,
+          json: {
+            items: [
+              {
+                id: newId,
+                title: 'Add a footer',
+                prompt: body.message,
+                origin: 'user',
+                attempt: 1,
+                createdAt: now + 20_000,
+              },
+            ],
+            awaitingApproval: false,
+            messages: [
+              { role: 'user', content: body.message, at: now + 20_000 },
+              {
+                role: 'assistant',
+                content: 'Queued. It starts once the waiting task is answered.',
+                at: now + 20_001,
+              },
+            ],
+            model: null,
+            provider: null,
+            active: false,
+            waiting: [waitingId],
+          },
+        });
       }
       if (url.pathname === `/session/${projectId}/chat` && method === 'POST') {
         const body = route.request().postDataJSON() as { message: string; taskId?: string };
@@ -151,30 +185,46 @@ test('a waiting task shows its question and the answer resumes that task', async
   );
 
   await page.goto(`${origin}/build/app/${projectId}`);
-  const tile = page
-    .locator('details')
-    .filter({ has: page.locator(':scope > summary', { hasText: waitingPrompt }) });
-  await expect(tile.locator(':scope > summary')).toContainText('Needs you');
-  // A waiting task is open without being the latest prompt, and shows its question and suggestions.
-  await expect(tile).toHaveAttribute('open', '');
+  // The backlog row flags the waiting task; its question lives in the task's own view.
+  const row = page.locator('button', { hasText: waitingPrompt });
+  await expect(row).toContainText('Needs you');
+  await row.click();
+  await expect(page).toHaveURL(new RegExp(`/build/app/${projectId}/task/${waitingId}$`));
+  const tile = page.locator('main, body').first();
   await expect(tile).toContainText('Which accent colour should I use?');
   await expect(tile.getByRole('button', { name: 'Blue', exact: true })).toBeVisible();
+  // Back to the backlog, and in again with the browser's back/forward.
+  await page.getByRole('button', { name: 'Back to backlog', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/build/app/${projectId}$`));
+  await row.click();
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/build/app/${projectId}$`));
 
-  // A new prompt typed meanwhile is its own task, not an answer.
+  // A message typed meanwhile goes to the orchestrator, not to the waiting task. The server does not
+  // start the next task while this one waits.
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Add a footer');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect.poll(() => chats.length).toBe(1);
-  expect(chats[0]).toEqual({ message: 'Add a footer' });
+  await expect.poll(() => orchestrated.length).toBe(1);
+  expect(orchestrated).toEqual(['Add a footer']);
+  expect(chats).toEqual([]);
+  await expect(
+    page.getByText('Queued. It starts once the waiting task is answered.'),
+  ).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Upcoming tasks', exact: true })).toContainText(
+    'held while a task waits for your answer',
+  );
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
 
-  await tile.getByLabel('Your answer').fill('Teal');
-  await tile.getByRole('button', { name: 'Answer', exact: true }).click();
-  await expect.poll(() => chats.length).toBe(2);
-  expect(chats[1]).toEqual({ message: 'Teal', taskId: waitingId });
-  await expect(tile.locator(':scope > summary')).toContainText('Done');
-  await expect(tile).not.toContainText('Which accent colour should I use?');
-  // The answer joined the task's own tile instead of starting a new one.
-  await expect(tile).toContainText('Teal');
-  await expect(tile).toContainText('Applied Teal.');
+  await row.click();
+  await page.getByLabel('Your answer').fill('Teal');
+  await page.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect.poll(() => chats.length).toBe(1);
+  expect(chats[0]).toEqual({ message: 'Teal', taskId: waitingId });
+  await expect(page.getByText('Applied Teal.')).toBeVisible();
+  await expect(page.getByText('Which accent colour should I use?')).toHaveCount(0);
+  // The answer joined the task's own thread instead of starting a new task.
+  await expect(page.getByText('Teal').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Back to backlog', exact: true }).click();
+  await expect(row).toContainText('Done');
   expect(errors).toEqual([]);
 });

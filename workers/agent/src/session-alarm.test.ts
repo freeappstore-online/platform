@@ -10,6 +10,7 @@ import { getConfig } from "./config";
 import { computeFileDelta } from "./deploy";
 import { fakeKv, savedSession } from "./fake-storage";
 import { executeInfraTool } from "./infra-exec";
+import { runOrchestratorModel } from "./orchestrator-model";
 import type { Message } from "./providers/types";
 import { SEARCH_PROGRESS_ERROR } from "./search-progress";
 import { AgentSession, excessMessages, INFRA_STALL_THRESHOLD_MS, type PendingTurn, STALL_THRESHOLD_MS } from "./session";
@@ -20,16 +21,20 @@ vi.mock("./agent", async (importOriginal) => {
   return { ...actual, runAgentStep: vi.fn() };
 });
 vi.mock("./infra-exec", () => ({ executeInfraTool: vi.fn() }));
+vi.mock("./orchestrator-model", () => ({ runOrchestratorModel: vi.fn() }));
 
 const stepMock = vi.mocked(runAgentStep);
 const infraMock = vi.mocked(executeInfraTool);
+const plannerMock = vi.mocked(runOrchestratorModel);
 
 const API_KEY = "sk-test-secret-123456";
 
 // ── Fakes ──
 
-function fakeState() {
+/** The backlog before a session has used it: tests of one turn do not want a failure to start a fix, so the backlog waits for approval unless `chain` is set (#1044). */
+function fakeState({ chain = false }: { chain?: boolean } = {}) {
   const store = new Map<string, unknown>();
+  if (!chain) store.set("backlog", { items: [], awaitingApproval: true, approved: false, attempts: {}, proceed: [] });
   let alarmAt: number | null = null;
   const kv = fakeKv(store);
   const storage = {
@@ -1631,5 +1636,294 @@ describe("task threads and ask_user (#1043)", () => {
     await (await new AgentSession(state, fakeEnv().env).fetch(chatRequest("next"))).body?.cancel();
     const prepared = (await pendingOf(store))!.prepared!;
     expect(prepared.messages.map((m) => m.content)).toEqual(["old prompt", "old reply", "next"]);
+  });
+});
+
+describe("orchestrator: backlog, sequential runs, failures (#1044)", () => {
+  const cfg = { provider: "anthropic", model: "claude-sonnet-4-6", apiKey: API_KEY };
+  const headers = { Authorization: "Bearer tok", "X-Session-Id": "sess-1", "Content-Type": "application/json" };
+  const call = (session: AgentSession, path: string, body?: unknown) =>
+    session.fetch(
+      new Request(`https://agent/orchestrator${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+    );
+  const view = async (response: Response) => (await response.json()) as any;
+  const plan = (text: string, ...calls: Array<[string, Record<string, unknown>]>) =>
+    plannerMock.mockResolvedValueOnce({
+      text,
+      calls: calls.map(([name, input], i) => ({ id: `plan-${i}`, name, input })),
+      usage: { input: 20, output: 10 },
+    });
+  const taskOf = (store: Map<string, unknown>, id: string) => store.get(`promptTask:${id}`) as any;
+  const tasksOf = (store: Map<string, unknown>) =>
+    (store.get("promptTaskIds") as string[]).map((id) => store.get(`promptTask:${id}`) as any);
+  const backlogOf = (store: Map<string, unknown>) => store.get("backlog") as any;
+  const twoTasks: [string, Record<string, unknown>] = [
+    "create_tasks",
+    {
+      tasks: [
+        { title: "Timer", prompt: "Build a timer" },
+        { title: "Alarm", prompt: "Add an alarm sound" },
+      ],
+    },
+  ];
+
+  beforeEach(() => plannerMock.mockReset());
+
+  it("proposes a new app's first backlog with the cheaper model and waits for approval", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    plan("Here is a plan.", twoTasks);
+    const body = await view(await call(session, "/message", { message: "A timer app with an alarm", aiConfig: cfg }));
+    expect(plannerMock.mock.calls[0]![0].model).toBe("claude-haiku-4-5-20251001");
+    expect(body.items.map((item: any) => item.title)).toEqual(["Timer", "Alarm"]);
+    expect(body.awaitingApproval).toBe(true);
+    expect(body.active).toBe(false);
+    expect(body.messages.map((m: any) => m.role)).toEqual(["user", "assistant"]);
+    expect(stepMock).not.toHaveBeenCalled();
+    expect(store.has("pendingTurn")).toBe(false);
+  });
+
+  it("uses the planner model the user picked, for that provider only", async () => {
+    const { state } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    await call(session, "/settings", { provider: "anthropic", model: "claude-opus-4-6" });
+    plan("ok");
+    await call(session, "/message", { message: "hello", aiConfig: cfg });
+    expect(plannerMock.mock.calls[0]![0].model).toBe("claude-opus-4-6");
+    plan("ok");
+    await call(session, "/message", { message: "hello", aiConfig: { ...cfg, provider: "openai", model: "gpt-4o" } });
+    expect(plannerMock.mock.calls[1]![0].model).toBe("gpt-4o-mini");
+    const cleared = await view(await call(session, "/settings", { provider: "anthropic", model: null }));
+    expect(cleared.model).toBeNull();
+  });
+
+  it("after approval runs the tasks one at a time, in order, without the page", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    plan("Plan.", twoTasks);
+    await call(session, "/message", { message: "A timer app", aiConfig: cfg });
+    const [timer, alarm] = backlogOf(store).items;
+
+    scriptSteps({ kind: "final", appended: [assistant("Timer built.")] }, { kind: "final", appended: [assistant("Alarm added.")] });
+    const approved = await view(await call(session, "/approve", { aiConfig: cfg }));
+    expect(approved.awaitingApproval).toBe(false);
+    expect((await pendingOf(store))?.turnId).toBe(timer.id);
+    expect(backlogOf(store).items.map((item: any) => item.id)).toEqual([alarm.id]);
+    expect(stepMock).not.toHaveBeenCalled(); // one step per alarm
+
+    await session.alarm(); // the timer task finishes; the alarm task starts by itself
+    expect((await pendingOf(store))?.turnId).toBe(alarm.id);
+    expect(taskOf(store, timer.id)).toMatchObject({ status: "completed", title: "Timer", origin: "orchestrator" });
+    expect(stepMock).toHaveBeenCalledTimes(1); // never two tasks at once
+    await drain(session, store);
+    expect(tasksOf(store).map((task) => [task.title, task.status])).toEqual([
+      ["Timer", "completed"],
+      ["Alarm", "completed"],
+    ]);
+    expect(backlogOf(store).items).toEqual([]);
+    // The user prompt of each task is the backlog item's prompt, as the task's own thread.
+    const saved = savedSession(store);
+    expect(saved.messages.filter((m: any) => m.role === "user").map((m: any) => m.content)).toEqual([
+      "Build a timer",
+      "Add an alarm sound",
+    ]);
+  });
+
+  it("starts a later task straight away once the app already exists", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    scriptSteps({ kind: "final", appended: [assistant("First.")] });
+    await (await session.fetch(chatRequest("first"))).body?.cancel();
+    await drain(session, store);
+    plan("On it.", ["create_tasks", { tasks: [{ title: "Footer", prompt: "Add a footer" }] }]);
+    const body = await view(await call(session, "/message", { message: "add a footer", aiConfig: cfg }));
+    expect(body.awaitingApproval).toBe(false);
+    expect(body.active).toBe(true);
+    expect((await pendingOf(store))?.message).toBe("Add a footer");
+  });
+
+  it("queues a fix first when a task fails, tries twice, then asks the user", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    await call(session, "/add", { prompt: "Build the timer", title: "Timer", aiConfig: cfg });
+    await call(session, "/add", { prompt: "Add an alarm", title: "Alarm", aiConfig: cfg });
+    const root = (await pendingOf(store))!.turnId;
+    const failing = () => ({ kind: "stream_error", message: "Upstream failed" }) as const;
+    scriptSteps(failing(), failing(), failing());
+
+    await session.alarm(); // the task fails: a fix is queued at the front and starts before "Alarm"
+    const backlog = backlogOf(store);
+    let running = taskOf(store, (await pendingOf(store))!.turnId);
+    expect(running).toMatchObject({ origin: "fix", attempt: 1, fixOf: root, title: "Fix: Timer" });
+    expect(backlog.items.map((item: any) => item.title)).toEqual(["Alarm"]);
+
+    await session.alarm(); // the same failure again: attempt 2
+    running = taskOf(store, (await pendingOf(store))!.turnId);
+    expect(running).toMatchObject({ origin: "fix", attempt: 2, fixOf: root });
+
+    await session.alarm(); // a third failure: no third fix; the original task asks the user
+    expect(taskOf(store, root)).toMatchObject({ status: "needs_input" });
+    expect(taskOf(store, root).question).toContain("Timer");
+    expect(taskOf(store, root).options).toEqual(["Try again", "Skip it"]);
+    expect(tasksOf(store).filter((task) => task.origin === "fix")).toHaveLength(2);
+    // The waiting task changed no files, so the next task goes on.
+    expect((await pendingOf(store))?.message).toBe("Add an alarm");
+    const messages = ((await view(await call(session, ""))) as any).messages.map((m: any) => m.content).join("\n");
+    expect(messages).toContain("attempt 1 of 2");
+    expect(messages).toContain("attempt 2 of 2");
+    expect(messages).toContain("waits for your answer");
+  });
+
+  it("turns a failed deploy into a fix that carries the deploy's error", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    infraMock.mockImplementationOnce(async (_tc, ctx: any) => {
+      await ctx.onDeployStatus({ phase: "error", error: "Build failed: Cannot find module 'zod'" });
+      return "Deploy failed";
+    });
+    scriptSteps(
+      {
+        kind: "infra",
+        appended: [assistant("Deploying", [{ id: "d1", name: "deploy", input: {} }])],
+        infraRequests: [{ toolCall: { id: "d1", name: "deploy", input: {} } }],
+      },
+      { kind: "final", appended: [assistant("Could not deploy.")] },
+    );
+    await call(session, "/add", { prompt: "Build and publish", aiConfig: cfg });
+    const first = (await pendingOf(store))!.turnId;
+    for (let i = 0; i < 6 && (await pendingOf(store))?.turnId === first; i++) await session.alarm();
+    const next = (await pendingOf(store))!;
+    expect(next.message).toMatch(/^Fix the failed build\. The deploy reported:\n\nBuild failed: Cannot find module 'zod'/);
+    expect(taskOf(store, next.turnId)).toMatchObject({ origin: "fix", attempt: 1 });
+  });
+
+  it("does not start a task while one waits for its answer, unless it changed no files or the user said so", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    const asking =
+      (withFile: boolean) =>
+      async (files: Map<string, string>): Promise<StepOutcome> => {
+        if (withFile) files.set("web/src/Colour.tsx", "// colour");
+        return {
+          kind: "ask",
+          appended: [
+            assistant("Need a decision.", [{ id: "ask-1", name: "ask_user", input: { question: "Which colour?" } }]),
+            { role: "tool_result", content: "", toolResults: [{ id: "ask-1", content: "shown" }] },
+          ],
+          question: "Which colour?",
+          options: [],
+        };
+      };
+    scriptSteps(asking(true));
+    await call(session, "/add", { prompt: "Restyle", aiConfig: cfg });
+    await drain(session, store);
+    const waitingId = tasksOf(store)[0].id;
+    expect(taskOf(store, waitingId)).toMatchObject({ status: "needs_input" });
+    expect(taskOf(store, waitingId).changedFiles).toEqual(["web/src/Colour.tsx"]);
+
+    // The backlog holds: the next task is queued, not started, and a direct prompt is refused.
+    const added = await view(await call(session, "/add", { prompt: "Add a footer", aiConfig: cfg }));
+    expect(added.items).toHaveLength(1);
+    expect(added.waiting).toEqual([waitingId]);
+    expect(store.has("pendingTurn")).toBe(false);
+    const direct = await session.fetch(chatRequest("start something else"));
+    expect(direct.status).toBe(409);
+    expect(((await direct.json()) as any).taskId).toBe(waitingId);
+
+    // Told to carry on, the orchestrator lets the backlog run past it.
+    scriptSteps({ kind: "final", appended: [assistant("Footer added.")] });
+    plan("Carrying on.", ["proceed_while_waiting", {}]);
+    await call(session, "/message", { message: "go ahead without it", aiConfig: cfg });
+    expect((await pendingOf(store))?.message).toBe("Add a footer");
+    await drain(session, store);
+    expect(taskOf(store, waitingId)).toMatchObject({ status: "needs_input" });
+  });
+
+  it("goes on past a waiting task that changed no files", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    scriptSteps(
+      async () => ({
+        kind: "ask",
+        appended: [
+          assistant("?", [{ id: "a", name: "ask_user", input: { question: "Which?" } }]),
+          { role: "tool_result", content: "", toolResults: [{ id: "a", content: "shown" }] },
+        ],
+        question: "Which?",
+        options: [],
+      }),
+      { kind: "final", appended: [assistant("Done.")] },
+    );
+    await call(session, "/add", { prompt: "First", aiConfig: cfg });
+    await call(session, "/add", { prompt: "Second", aiConfig: cfg });
+    await drain(session, store);
+    expect(tasksOf(store).map((task) => task.status)).toEqual(["needs_input", "completed"]);
+  });
+
+  it("lets the user reorder only the upcoming tasks and approve a proposal, and refuses a started task", async () => {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    plan("Plan.", [
+      "create_tasks",
+      {
+        tasks: [
+          { title: "A", prompt: "a" },
+          { title: "B", prompt: "b" },
+          { title: "C", prompt: "c" },
+        ],
+      },
+    ]);
+    const proposed = await view(await call(session, "/message", { message: "an app", aiConfig: cfg }));
+    const [a, b, c] = proposed.items;
+    const reordered = await view(await call(session, "/reorder", { order: [c.id, a.id] }));
+    expect(reordered.items.map((item: any) => item.title)).toEqual(["C", "A", "B"]);
+    const edited = await view(await call(session, "/update", { id: b.id, prompt: "b but better" }));
+    expect(edited.items[2].prompt).toBe("b but better");
+    const removed = await view(await call(session, "/remove", { id: a.id }));
+    expect(removed.items.map((item: any) => item.title)).toEqual(["C", "B"]);
+    expect(removed.awaitingApproval).toBe(true);
+    expect((await call(session, "/remove", { id: a.id })).status).toBe(404);
+
+    scriptSteps({ kind: "final", appended: [assistant("C done.")] });
+    await call(session, "/approve", { aiConfig: cfg });
+    expect((await pendingOf(store))?.turnId).toBe(c.id);
+    // C has started: it is no longer in the backlog and cannot be moved back.
+    const after = await view(await call(session, "/reorder", { order: [c.id, b.id] }));
+    expect(after.items.map((item: any) => item.title)).toEqual(["B"]);
+  });
+
+  it("still adds the user's message as one task when the planner model fails", async () => {
+    const { state } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    plannerMock.mockResolvedValue({ text: "", calls: [], usage: { input: 0, output: 0 }, error: `Anthropic API error 404: ${API_KEY}` });
+    const body = await view(await call(session, "/message", { message: "Make me a todo list", aiConfig: cfg }));
+    expect(plannerMock).toHaveBeenCalledTimes(2); // the cheaper model, then the task model
+    expect(plannerMock.mock.calls[1]![0].model).toBe("claude-sonnet-4-6");
+    expect(body.items.map((item: any) => item.prompt)).toEqual(["Make me a todo list"]);
+    expect(JSON.stringify(body)).not.toContain(API_KEY);
+  });
+
+  it("rejects a message without a key and keeps old sessions' history working", async () => {
+    const { state } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    const noKey = await call(session, "/message", { message: "hi", aiConfig: { ...cfg, apiKey: "" } });
+    expect(noKey.status).toBe(400);
+    const history = (await (await session.fetch(new Request("https://agent/history", { headers }))).json()) as any;
+    expect(history.orchestrator).toMatchObject({ items: [], awaitingApproval: false, active: false });
   });
 });

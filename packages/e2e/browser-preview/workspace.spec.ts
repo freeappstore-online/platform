@@ -132,6 +132,7 @@ test('built builder shows AI draft updates without a deployment', async ({ page 
     },
   );
   const chats: string[] = [];
+  let liveBody = '';
   const publishCalls: string[] = [];
   let historyMessages: unknown[] = [];
   let historyUnavailable = false;
@@ -167,7 +168,11 @@ test('built builder shows AI draft updates without a deployment', async ({ page 
       'Access-Control-Allow-Headers': 'Authorization,Content-Type',
       'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
     };
-    if (path.endsWith('/chat') && route.request().method() === 'POST') {
+    // A message goes to the orchestrator, which starts the task; the page then follows it on /live (#1044).
+    if (path.endsWith('/live')) {
+      return route.fulfill({ contentType: 'text/event-stream', headers, body: liveBody });
+    }
+    if (path.endsWith('/orchestrator/message') && route.request().method() === 'POST') {
       chats.push(route.request().postDataJSON().message);
       files = {
         ...files,
@@ -213,10 +218,18 @@ test('built builder shows AI draft updates without a deployment', async ({ page 
         },
       ]);
       events.push({ type: 'text', data: 'Updated the draft.' });
+      liveBody = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
       return route.fulfill({
-        contentType: 'text/event-stream',
+        json: {
+          items: [],
+          awaitingApproval: false,
+          messages: [],
+          model: null,
+          provider: null,
+          active: true,
+          waiting: [],
+        },
         headers,
-        body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
       });
     }
     if (path.endsWith('/history') && historyUnavailable)
@@ -285,12 +298,16 @@ test('built builder shows AI draft updates without a deployment', async ({ page 
   await expect(page.getByText(/(^|· )Could not write web\/src\/Blocked\.tsx( ·|$)/)).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Publish draft', exact: true })).toBeEnabled();
   await page.reload();
+  await page.locator('button', { hasText: 'Change the heading' }).click();
   await expect(page.getByText(/(^|· )Wrote App\.tsx( ·|$)/)).toHaveCount(1);
   await expect(page.getByText(/(^|· )Could not write web\/src\/Blocked\.tsx( ·|$)/)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Back to backlog', exact: true }).click();
   historyUnavailable = true;
   await page.reload();
+  await page.locator('button', { hasText: 'Change the heading' }).click();
   await expect(page.getByText(/(^|· )Wrote App\.tsx( ·|$)/)).toHaveCount(1);
   await expect(page.getByText(/(^|· )Could not write web\/src\/Blocked\.tsx( ·|$)/)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Back to backlog', exact: true }).click();
   await page.screenshot({ path: test.info().outputPath('builder-workspace.png'), fullPage: true });
 });
 
