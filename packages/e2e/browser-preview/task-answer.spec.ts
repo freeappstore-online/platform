@@ -38,7 +38,15 @@ test('a waiting task shows its question and the answer resumes that task', async
   const chats: Array<{ message: string; taskId?: string }> = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const user = { id: 'task-answer-owner', login: 'Task fixture', avatarUrl: null, aud: 'console' };
-  const project = { id: projectId, name: appId, appId, appUrl: `https://${appId}.freeappstore.online`, deployed: true, createdAt: now, updatedAt: now };
+  const project = {
+    id: projectId,
+    name: appId,
+    appId,
+    appUrl: `https://${appId}.freeappstore.online`,
+    deployed: true,
+    createdAt: now,
+    updatedAt: now,
+  };
   const headers = {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Headers': 'Authorization,Content-Type',
@@ -54,7 +62,13 @@ test('a waiting task shows its question and the answer resumes that task', async
       try {
         return route.fulfill({
           body: await readFile(resolve(assets, file)),
-          contentType: file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.html') ? 'text/html' : 'application/octet-stream',
+          contentType: file.endsWith('.js')
+            ? 'text/javascript'
+            : file.endsWith('.css')
+              ? 'text/css'
+              : file.endsWith('.html')
+                ? 'text/html'
+                : 'application/octet-stream',
         });
       } catch {
         return route.fulfill({ status: 404, body: 'Missing artifact' });
@@ -64,32 +78,64 @@ test('a waiting task shows its question and the answer resumes that task', async
       if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
       if (url.origin === api) {
         const body =
-          url.pathname === '/v1/auth/me' ? user
-          : url.pathname === '/v1/agent/sessions' ? { sessions: [project] }
-          : url.pathname === `/v1/agent/sessions/${projectId}` ? { session: { ...project, messages } }
-          : url.pathname === '/v1/keys/status' ? { keys: [{ provider: 'anthropic', configured: true }] }
-          : url.pathname === '/v1/keys/usage' ? { used: 0, limit: 1000, day: 'fixture' }
-          : { apps: [], devices: [], statuses: {}, ok: true };
+          url.pathname === '/v1/auth/me'
+            ? user
+            : url.pathname === '/v1/agent/sessions'
+              ? { sessions: [project] }
+              : url.pathname === `/v1/agent/sessions/${projectId}`
+                ? { session: { ...project, messages } }
+                : url.pathname === '/v1/keys/status'
+                  ? { keys: [{ provider: 'anthropic', configured: true }] }
+                  : url.pathname === '/v1/keys/usage'
+                    ? { used: 0, limit: 1000, day: 'fixture' }
+                    : { apps: [], devices: [], statuses: {}, ok: true };
         return route.fulfill({ json: body, headers });
       }
       if (url.pathname === `/session/${projectId}/chat` && method === 'POST') {
         const body = route.request().postDataJSON() as { message: string; taskId?: string };
         chats.push({ message: body.message, taskId: body.taskId });
         const task = body.taskId
-          ? { ...waitingTask, status: 'completed', question: undefined, options: undefined, result: `Used ${body.message}.` }
-          : { id: newId, prompt: body.message, status: 'completed', startedAt: now + 30_000, completedAt: now + 31_000, activities: [], changedFiles: [] };
+          ? {
+              ...waitingTask,
+              status: 'completed',
+              question: undefined,
+              options: undefined,
+              result: `Used ${body.message}.`,
+            }
+          : {
+              id: newId,
+              prompt: body.message,
+              status: 'completed',
+              startedAt: now + 30_000,
+              completedAt: now + 31_000,
+              activities: [],
+              changedFiles: [],
+            };
         return route.fulfill({
           contentType: 'text/event-stream',
           headers,
           body: stream([
             { type: 'task', data: JSON.stringify(task) },
-            { type: 'text', data: body.taskId ? `Applied ${body.message}.` : 'Local fixture response finished.' },
+            {
+              type: 'text',
+              data: body.taskId ? `Applied ${body.message}.` : 'Local fixture response finished.',
+            },
           ]),
         });
       }
       if (url.pathname === `/session/${projectId}/history`)
-        return route.fulfill({ json: { messages, tasks: [waitingTask], appId, appName: appId, deployStatus: { phase: 'live', appUrl: project.appUrl } }, headers });
-      if (url.pathname.endsWith('/workspace')) return route.fulfill({ status: 404, json: { error: 'No draft fixture' }, headers });
+        return route.fulfill({
+          json: {
+            messages,
+            tasks: [waitingTask],
+            appId,
+            appName: appId,
+            deployStatus: { phase: 'live', appUrl: project.appUrl },
+          },
+          headers,
+        });
+      if (url.pathname.endsWith('/workspace'))
+        return route.fulfill({ status: 404, json: { error: 'No draft fixture' }, headers });
       return route.fulfill({ json: { state: 'idle', detail: 'Fixture' }, headers });
     }
     return route.abort();
@@ -105,7 +151,9 @@ test('a waiting task shows its question and the answer resumes that task', async
   );
 
   await page.goto(`${origin}/build/app/${projectId}`);
-  const tile = page.locator('details').filter({ has: page.locator(':scope > summary', { hasText: waitingPrompt }) });
+  const tile = page
+    .locator('details')
+    .filter({ has: page.locator(':scope > summary', { hasText: waitingPrompt }) });
   await expect(tile.locator(':scope > summary')).toContainText('Needs you');
   // A waiting task is open without being the latest prompt, and shows its question and suggestions.
   await expect(tile).toHaveAttribute('open', '');

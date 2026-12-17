@@ -89,7 +89,9 @@ export function readPromptTask(value: unknown): PromptTask | null {
     typeof task.id !== 'string' ||
     !/^[a-f0-9-]{36}$/.test(task.id) ||
     typeof task.prompt !== 'string' ||
-    !['running', 'needs_input', 'completed', 'failed', 'interrupted'].includes(String(task.status)) ||
+    !['running', 'needs_input', 'completed', 'failed', 'interrupted'].includes(
+      String(task.status),
+    ) ||
     typeof task.startedAt !== 'number' ||
     !Number.isFinite(task.startedAt)
   )
@@ -109,7 +111,9 @@ export function readPromptTask(value: unknown): PromptTask | null {
     ...(Array.isArray(task.options)
       ? {
           options: task.options
-            .filter((option): option is string => typeof option === 'string' && option.trim() !== '')
+            .filter(
+              (option): option is string => typeof option === 'string' && option.trim() !== '',
+            )
             .slice(0, MAX_QUESTION_OPTIONS)
             .map((option) => option.slice(0, 100)),
         }
