@@ -841,11 +841,19 @@ export class AgentSession implements DurableObject {
       }
       // A publish that waits (Try again / Stop, or held on a repo conflict) is answered by the orchestrator, whichever endpoint the client used (#1058).
       if (task.status === "needs_input" && task.origin === "publish") return this.answerPublishTask(request, task, body);
-      // Skipping a task that stopped at its budget ends it; any other answer gives it more budget (#1058).
-      if (task.status === "needs_input" && task.budgetStop && stopsPublish(body.message)) {
-        await this.closeWaiting(task, "Skipped by you.");
-        await this.scheduleNext({ aiConfig: body.aiConfig, authHeader: request.headers.get("Authorization") || undefined });
-        return json(await this.orchestratorView(), 200, request, this.config.domain);
+      if (task.status === "needs_input") {
+        // Skipping ends a task that stopped at its budget (stop, cancel and no too) or that kept failing (its "Skip it" option); any
+        // other answer resumes it (#1058, #1059). A question the model asked keeps "no" as an answer for the model.
+        const skips = task.budgetStop
+          ? stopsPublish(body.message)
+          : !!task.options?.some((o) => /^skip\b/i.test(o)) && /^\s*skip\b/i.test(body.message);
+        if (skips) {
+          await this.closeWaiting(task, "Skipped by you.");
+          await this.scheduleNext({ aiConfig: body.aiConfig, authHeader: request.headers.get("Authorization") || undefined });
+          return json(await this.orchestratorView(), 200, request, this.config.domain);
+        }
+        // Its failures count from zero again, as for an answer through the orchestrator (resumeWaiting).
+        await this.writeBacklog(resetFailures(await this.readBacklog(), task.fixOf ?? task.id));
       }
       if (task.status !== "needs_input") {
         // A follow-up on a finished task (#1053): not a publish, and like a new prompt it waits for any task that asks the user.
@@ -2694,7 +2702,6 @@ export class AgentSession implements DurableObject {
   private async handleDelete(request: Request): Promise<Response> {
     const reply = (body: unknown, status: number) => json(body, status, request, this.config.domain);
     const session = await this.load();
-    if (await this.activePendingTurn()) return reply({ error: "A task is running. Wait for it to finish, then delete the project." }, 409);
     const sessionId = request.headers.get("X-Session-Id") ?? session.sessionId;
     const row = sessionId
       ? await this.env.DB.prepare("SELECT app_id, deployed FROM agent_sessions WHERE session_id = ? AND user_id = ?")
@@ -2704,6 +2711,8 @@ export class AgentSession implements DurableObject {
       : null;
     if (session.appId || session.deployStatus?.phase === "live" || row?.app_id || row?.deployed)
       return reply({ error: "This project is bound to a published app. Deleting it would not remove the app, so it is kept." }, 409);
+    // Checked last: reading the row let other requests in, and nothing from here to deleteAll yields (#1059).
+    if (await this.activePendingTurn()) return reply({ error: "A task is running. Wait for it to finish, then delete the project." }, 409);
     await this.state.storage.deleteAll();
     await this.state.storage.deleteAlarm();
     this.session = null;

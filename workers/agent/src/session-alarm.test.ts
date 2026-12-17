@@ -1796,6 +1796,44 @@ describe("orchestrator: backlog, sequential runs, failures (#1044)", () => {
     expect(messages).toContain("waits for your answer");
   });
 
+  /** The Timer task failed three times and asks "Try again / Skip it"; the Alarm task after it has finished. */
+  async function askedAfterFailures() {
+    const { state, store } = fakeState({ chain: true });
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    await call(session, "/add", { prompt: "Build the timer", title: "Timer", aiConfig: cfg });
+    await call(session, "/add", { prompt: "Add an alarm", title: "Alarm", aiConfig: cfg });
+    const root = (await pendingOf(store))!.turnId;
+    const failing = () => ({ kind: "stream_error", message: "Upstream failed" }) as const;
+    scriptSteps(failing(), failing(), failing(), { kind: "final", appended: [assistant("Alarm done.")] });
+    await session.alarm();
+    await session.alarm();
+    await session.alarm();
+    await session.alarm(); // the Alarm task finishes
+    expect(taskOf(store, root)).toMatchObject({ status: "needs_input" });
+    expect(await pendingOf(store)).toBeUndefined();
+    return { session, store, root };
+  }
+  const chatAnswer = (session: AgentSession, taskId: string, message: string) =>
+    session.fetch(new Request("https://agent/chat", { method: "POST", headers, body: JSON.stringify({ message, taskId, aiConfig: cfg }) }));
+
+  it("Skip it on a task that kept failing ends it instead of running it again (#1059)", async () => {
+    const { session, store, root } = await askedAfterFailures();
+    const res = await chatAnswer(session, root, "Skip it");
+    expect(res.status).toBe(200);
+    expect(taskOf(store, root)).toMatchObject({ status: "interrupted", reason: "Skipped by you." });
+    expect(await pendingOf(store)).toBeUndefined();
+  });
+
+  it("Try again on a task that kept failing counts its failures from zero, like the orchestrator's answer (#1059)", async () => {
+    const { session, store, root } = await askedAfterFailures();
+    expect(Object.keys(backlogOf(store).attempts).some((key) => key.startsWith(`${root}:`))).toBe(true);
+    scriptSteps({ kind: "final", appended: [assistant("Fine now.")] });
+    const res = await chatAnswer(session, root, "Try again");
+    expect(res.status).toBe(200);
+    expect(Object.keys(backlogOf(store).attempts).some((key) => key.startsWith(`${root}:`))).toBe(false);
+  });
+
   it("tasks update the draft and the orchestrator publishes once the backlog is done; a failed deploy becomes a fix (#1045)", async () => {
     const { state, store } = fakeState({ chain: true });
     const { env } = fakeEnv();
