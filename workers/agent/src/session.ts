@@ -850,7 +850,7 @@ export class AgentSession implements DurableObject {
       if (waiting?.status !== "needs_input") {
         return json({ error: "That task is not waiting for an answer." }, 400, request, this.config.domain);
       }
-      if (waiting.origin === "publish")
+      if (await this.asksAboutPublish(waiting))
         return json(
           { error: "A publish is answered through the orchestrator (POST /orchestrator/answer)." },
           400,
@@ -1858,8 +1858,7 @@ export class AgentSession implements DurableObject {
     if (request.byUser) {
       await this.writeBacklog(resetFailures(await this.readBacklog(tasks), PUBLISH_ROOT));
       // A publish that waits for an answer is replaced by this one.
-      for (const waiting of tasks.filter((task) => task.origin === "publish" && task.status === "needs_input"))
-        await this.closeWaiting(waiting, "Published again.");
+      for (const waiting of tasks) if (await this.asksAboutPublish(waiting)) await this.closeWaiting(waiting, "Published again.");
     }
     const item = makeItem({ title: "Publish the draft", prompt: "Publish the draft" }, "publish", now, { fixOf: PUBLISH_ROOT });
     await this.beginTurn(creds, { turnId: item.id, message: item.prompt, resume: false, item, chained: true, publish: call });
@@ -1994,6 +1993,11 @@ export class AgentSession implements DurableObject {
     await this.pushOrchMessage("assistant", `${question} Answer on the waiting task.`);
     await this.sendPush("Your task needs an answer");
     return question;
+  }
+
+  /** A publish that waits for Try again / Stop after its fixes failed (not one held on a repo conflict, #1048). */
+  private async asksAboutPublish(task: PromptTask): Promise<boolean> {
+    return task.status === "needs_input" && task.origin === "publish" && !(await this.state.storage.get(repoHoldKey(task.id)));
   }
 
   /** A waiting task the user no longer needs to answer. */
@@ -2166,7 +2170,7 @@ export class AgentSession implements DurableObject {
         notes.push("A task is running, so your answer was not passed on yet. Tell me again when it has finished.");
       else {
         const waiting = await this.state.storage.get<PromptTask>(taskKey(answer.taskId));
-        if (waiting?.status === "needs_input" && waiting.origin === "publish") {
+        if (waiting && (await this.asksAboutPublish(waiting))) {
           const refused = await this.answerPublish(creds, waiting, answer.text);
           if (refused) notes.push(`I could not publish: ${refused}.`);
         } else if (waiting?.status === "needs_input") {
@@ -2278,7 +2282,7 @@ export class AgentSession implements DurableObject {
     const invalid = this.aiConfigError(body?.aiConfig);
     if (invalid) return json({ error: invalid }, 400, request, this.config.domain);
     const task = typeof body?.taskId === "string" ? await this.state.storage.get<PromptTask>(taskKey(body.taskId)) : undefined;
-    if (task?.status !== "needs_input" || task.origin !== "publish")
+    if (!task || !(await this.asksAboutPublish(task)))
       return json({ error: "That publish is not waiting for an answer." }, 400, request, this.config.domain);
     const creds: RunCreds = { aiConfig: body?.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
     const refused = await this.answerPublish(creds, task, typeof body?.answer === "string" ? body.answer : "");

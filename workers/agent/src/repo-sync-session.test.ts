@@ -393,3 +393,97 @@ describe("publishing never pushes a stale baseline (#1048)", () => {
     expect(savedSession(store).repoHead).toBe("pushed-sha");
   });
 });
+
+describe("a publish that keeps failing (#1049)", () => {
+  it("stops after 2 failed fixes whatever the log says, asks Try again / Stop, and resets on a good publish", async () => {
+    const repo = new FakeRepo(REPO_AT_IMPORT);
+    mockGitHub(repo);
+    const { state, store, env } = await openApp(repo);
+    store.set(`file:${"web/src/App.tsx"}`, "export default () => 'edited';");
+    const session = new AgentSession(state, env);
+    const backlog = store.get("backlog") as Record<string, unknown> | undefined;
+    store.set("backlog", {
+      items: [],
+      awaitingApproval: false,
+      approved: true,
+      attempts: {},
+      proceed: [],
+      paused: false,
+      ...backlog,
+      dirty: true,
+    });
+    let round = 0;
+    // Every deploy fails with a different log, as a real one does.
+    infraMock.mockImplementation(async () => `FAILED: build error ${"x".repeat(++round)} in web/src/File${round}.tsx`);
+    stepMock.mockImplementation(async () => ({ kind: "final", appended: [assistant("Fixed.")] }) as StepOutcome);
+
+    expect((await orch(session, "/publish", { aiConfig: cfg })).status).toBe(200);
+    for (let n = 0; n < 30 && !tasksOf(store).some((task) => task.status === "needs_input"); n++) await drain(session, store);
+
+    const all = tasksOf(store);
+    expect(all.filter((task) => task.origin === "fix").map((task) => task.attempt)).toEqual([1, 2]);
+    expect(all.filter((task) => task.origin === "publish")).toHaveLength(3);
+    const asking = all.at(-1);
+    expect(asking).toMatchObject({ origin: "publish", status: "needs_input", options: ["Try again", "Stop"] });
+    expect(orchMessages(store)).toContain("still fails after 2 automatic fixes");
+    expect(pendingOf(store)).toBeUndefined();
+
+    // Stop leaves it: nothing starts.
+    const stopped = await orch(session, "/answer", { taskId: asking.id, answer: "Stop", aiConfig: cfg });
+    expect(stopped.status).toBe(200);
+    expect(taskOf(store, asking.id).status).toBe("interrupted");
+    expect(pendingOf(store)).toBeUndefined();
+
+    // Try again after the next failure starts a publish and counts from zero; a good publish clears the root.
+    infraMock.mockReset();
+    infraMock.mockResolvedValue("Pushed update. LIVE.");
+    expect((await orch(session, "/publish", { aiConfig: cfg })).status).toBe(200);
+    await drain(session, store);
+    expect(tasksOf(store).at(-1)).toMatchObject({ origin: "publish", status: "completed" });
+    expect((store.get("backlog") as { attempts: object }).attempts).toEqual({});
+  });
+
+  it("answers a waiting publish with Try again by publishing once more", async () => {
+    const repo = new FakeRepo(REPO_AT_IMPORT);
+    mockGitHub(repo);
+    const { state, store, env } = await openApp(repo);
+    store.set(`file:${"web/src/App.tsx"}`, "export default () => 'edited';");
+    const session = new AgentSession(state, env);
+    store.set("promptTaskIds", ["w1"]);
+    store.set("promptTask:w1", {
+      id: "w1",
+      prompt: "Publish the draft",
+      title: "Publish the draft",
+      status: "needs_input",
+      origin: "publish",
+      fixOf: "publish",
+      startedAt: 1,
+      activities: [],
+      changedFiles: [],
+      question: "q",
+      options: ["Try again", "Stop"],
+    });
+    infraMock.mockResolvedValue("Pushed update. LIVE.");
+    expect((await orch(session, "/answer", { taskId: "w1", answer: "Try again", aiConfig: cfg })).status).toBe(200);
+    expect(taskOf(store, "w1").status).toBe("interrupted");
+    await drain(session, store);
+    expect(tasksOf(store).at(-1)).toMatchObject({ origin: "publish", status: "completed" });
+    // A task that is not a waiting publish is refused.
+    expect((await orch(session, "/answer", { taskId: "nope", answer: "Stop", aiConfig: cfg })).status).toBe(400);
+  });
+
+  it("pauses: a task added while paused waits, a running one finishes, and resume starts it", async () => {
+    const repo = new FakeRepo(REPO_AT_IMPORT);
+    mockGitHub(repo);
+    const { store, session } = await openApp(repo);
+    stepMock.mockImplementation(async () => ({ kind: "final", appended: [assistant("Done.")] }) as StepOutcome);
+    expect(await (await orch(session, "/pause", {})).json()).toMatchObject({ paused: true });
+    expect(await (await orch(session, "/add", { prompt: "Add a footer", aiConfig: cfg })).json()).toMatchObject({
+      paused: true,
+      items: [{}],
+    });
+    expect(pendingOf(store)).toBeUndefined();
+    expect(await (await orch(session, "/resume", { aiConfig: cfg })).json()).toMatchObject({ paused: false, active: true });
+    expect(pendingOf(store)?.message).toBe("Add a footer");
+  });
+});
