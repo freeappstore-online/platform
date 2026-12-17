@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import type { PromptTask } from "../../../../../../packages/cli/src/lib/prompt-tasks";
 import type { Turn } from "../lib/conversation";
+import { Markdown } from "./Markdown";
 
 // Label (screen readers and tooltip), dot colour and the tile's left edge: colour carries the state, not words.
 const STATUS: Record<PromptTask["status"], [string, string, string]> = {
@@ -71,6 +72,10 @@ export function TaskThread({
     setAnswer("");
   };
   const failedChecks = task?.checks?.filter((check) => check.status === "fail") ?? [];
+  // The result is often the agent's final reply again; show it only when it adds something.
+  const replies = turn.items.flatMap((item) => (item.kind === "message" && item.message.role === "assistant" ? [item.message.content.trim()] : []));
+  const result = task?.result?.trim();
+  const showResult = !!result && !replies.some((reply) => reply === result || reply.endsWith(result));
   return (
     <div className="flex flex-col gap-1.5">
       {turn.items.map((item, i) =>
@@ -132,7 +137,7 @@ export function TaskThread({
       {task && task.status !== "running" && task.status !== "needs_input" && (
         <div className="px-0.5 text-xs text-muted">
           {task.reason && <p className="m-0 whitespace-pre-wrap break-words">{task.reason}</p>}
-          {task.result && <p className="m-0 whitespace-pre-wrap break-words">{task.result}</p>}
+          {showResult && result && <div className="text-[0.82rem] text-ink"><Markdown text={result} /></div>}
           {task.deployment && <p className="m-0">Publishing: {task.deployment}</p>}
           {failedChecks.length > 0 && <p className="m-0">Failed checks: {failedChecks.map((check) => check.name).join(", ")}</p>}
           {task.changedFiles.length > 0 && <p className="m-0 break-words">Changed: {task.changedFiles.join(", ")}</p>}
