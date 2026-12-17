@@ -295,8 +295,21 @@ async function runFileTool(
     output = { id: tc.id, content: "The tool could not complete. Inspect the current files before retrying.", isError: true };
   }
   await emit({ type: "tool_result", data: JSON.stringify(toolResultEvent(tc, output)) });
-  // Capability plans are bounded; other model-facing results may contain large file bodies.
-  return tc.name === "install_capabilities" ? output : { ...output, content: output.content.slice(0, 1500) };
+  return modelFacingResult(tc.name, output);
+}
+
+// Whole files must reach the model: a 1,500-character cut made it search, re-read
+// and rebuild files from fragments (#1026). Other tool results stay short.
+const FULL_RESULT_TOOLS = new Set(["read_file", "list_files"]);
+const FULL_RESULT_LIMIT = 60_000;
+
+/** What the model sees of a file tool's result. Capability plans are bounded already. */
+export function modelFacingResult(name: string, output: ToolResult): ToolResult {
+  if (name === "install_capabilities") return output;
+  const limit = FULL_RESULT_TOOLS.has(name) ? FULL_RESULT_LIMIT : 1500;
+  if (output.content.length <= limit) return output;
+  const rest = output.content.length - limit;
+  return { ...output, content: `${output.content.slice(0, limit)}\n[truncated: ${rest} more characters not shown]` };
 }
 
 /**

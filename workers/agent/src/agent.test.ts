@@ -8,6 +8,7 @@ import {
   appendStallNudge,
   collectUsage,
   emptyNoOutputError,
+  modelFacingResult,
   prepareTurn,
   readOnlyStallAction,
   runAgentStep,
@@ -314,5 +315,20 @@ describe("read-only stall helpers (#37)", () => {
       expect(list.at(-1)).toEqual({ role: "user", content: STALL_NUDGE, internal: true });
       expect(list.at(-2)?.role).toBe("user");
     }
+  });
+});
+
+describe("modelFacingResult (#1026)", () => {
+  it("gives the model whole files and file lists", () => {
+    const body = "x".repeat(8000);
+    expect(modelFacingResult("read_file", { id: "1", content: body }).content).toBe(body);
+    expect(modelFacingResult("list_files", { id: "1", content: body }).content).toBe(body);
+  });
+  it("says when a very large file is cut", () => {
+    const out = modelFacingResult("read_file", { id: "1", content: "y".repeat(60_010) }).content;
+    expect(out).toContain("[truncated: 10 more characters not shown]");
+  });
+  it("keeps other tool results short", () => {
+    expect(modelFacingResult("write_file", { id: "1", content: "z".repeat(5000) }).content.length).toBeLessThan(1600);
   });
 });
