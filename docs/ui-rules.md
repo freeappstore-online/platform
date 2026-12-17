@@ -12,6 +12,33 @@ Everything else you verify by hand. Where a rule is guidance, it says so.
 Test at 320×640 and 390×844 (phones), 844×390 (landscape phone, touch) and
 1280×800 (desktop), each at the default and the Huge text size (175%).
 
+## Small-phone UI checklist
+
+Use this checklist for phone layouts, especially at 320–390 CSS px in portrait.
+Also check the same workflow on a phone in landscape. This section does not set
+tablet or desktop layout requirements. The rules below it still apply.
+
+- **Reflow, don't shrink the interface to fit.** Don't force a smaller root font
+  size or scale the app as a workaround for a narrow screen. Stack panels, wrap
+  controls, or move secondary tools into a labelled menu. Let reading text follow
+  the user's text-size setting. For example, put mixer controls on a second row
+  rather than shrinking every label and control to fit on one line.
+- **Keep the main task obvious.** Give the primary action a clear label and keep
+  it reachable. Collapse optional details before hiding core actions. Use the
+  SDK's phone navigation by default; avoid a second competing row of navigation.
+  If a workflow spans screens, preserve in-progress work, such as a playing mix,
+  when the user switches tabs or goes back.
+- **Design for fingers, the keyboard, and screen edges.** Apply the touch-target,
+  input, and safe-area rules below. Check that the focused input and its next
+  action remain reachable with the keyboard open, and that the last item scrolls
+  clear of any fixed controls. Don't rely on hover.
+- **Test the task, not just the screenshot.** Use `fas screencheck` at the phone
+  sizes above, at default and Huge text. Then walk through the primary task on
+  iOS Safari and Android Chrome: tap the main controls, enter text if applicable,
+  navigate back, and rotate. Check for clipped controls, hidden actions, or lost
+  state. Record the browser and result; mark a phone/browser check as unverified
+  if you only ran viewport emulation.
+
 ## Viewport & layout
 
 1. **Never scroll sideways, never crop a control.** From 320px wide, at every text
