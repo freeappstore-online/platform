@@ -38,6 +38,14 @@ export function Create() {
   // straight into one app (iOS captures the current URL on Add to Home Screen).
   const view: "console" | "chat" = routeId ? "chat" : "console";
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  // The scrolling chat (orchestrator chat, or the open task's thread) follows new messages only while
+  // the user is at its end; scrolled up to read, it stays put (#1050).
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
+  const onChatScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  };
 
   // getDefaultProvider drops a stale provider (e.g. legacy "github") that's no
   // longer offered. Ensure the stored model is valid for the chosen provider.
@@ -191,14 +199,21 @@ export function Create() {
   useEffect(() => () => { remoteAi.control.current = null; }, []);
 
   useEffect(() => {
-    const behavior = agent.messages.length <= 1 ? "instant" : "smooth";
-    setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: behavior as ScrollBehavior }), 50);
-  }, [agent.messages, agent.orchestrator.messages.length, agent.orchestrator.items.length]);
-  // On app switch / after history loads, jump straight to the latest message.
+    if (!followRef.current) return;
+    setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 50);
+  }, [agent.messages, agent.orchestrator.messages.length]);
+  // Entering a view: the orchestrator chat, and a task that is running or needs you, open at their latest
+  // message; a finished task opens at its start.
+  const openTask = taskId ? agent.tasks.find((task) => task.id === taskId) : undefined;
+  const openAtEnd = !taskId || openTask?.status === "running" || openTask?.status === "needs_input";
   useEffect(() => {
     if (agent.isLoadingHistory) return;
-    setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "instant" as ScrollBehavior }), 60);
-  }, [agent.currentProjectId, agent.isLoadingHistory]);
+    followRef.current = openAtEnd;
+    setTimeout(() => {
+      const el = scrollerRef.current;
+      if (el) el.scrollTop = openAtEnd ? el.scrollHeight : 0;
+    }, 60);
+  }, [agent.currentProjectId, agent.isLoadingHistory, taskId]);
   // Show only the last 10 prompts per app; "Load older" reveals 10 more.
   useEffect(() => { setVisibleCount(10); }, [agent.currentProjectId]);
   useEffect(() => { localStorage.setItem("fas_provider", provider); }, [provider]);
@@ -318,9 +333,25 @@ export function Create() {
               onOpenApp={(id: string) => navigate(`/?app=${encodeURIComponent(id)}`)}
             />
           </div>
-          <div className="flex-1 overflow-y-auto p-1.5 md:p-2 flex flex-col gap-1.5 min-h-0">
-            <div className="flex-1" />
-            {agent.historyError && agent.messages.length <= 1 ? (
+          {(() => {
+            const turns = groupTurns(agent.messages);
+            const tasks = new Map(agent.tasks.map((task) => [task.id, task]));
+            const renderMessage = ({ message: m, index }: { message: (typeof agent.messages)[number]; index: number }) => {
+              const id = `msg-${index}`;
+              return (
+                <ChatMessage
+                  key={id}
+                  role={m.role}
+                  content={m.content}
+                  activity={m.activity}
+                  canSpeak={speech.supported}
+                  speaking={speech.speakingId === id}
+                  onSpeak={() => speech.speak(id, m.content)}
+                />
+              );
+            };
+            const loading =
+            agent.historyError && agent.messages.length <= 1 ? (
               <div className="self-center text-center py-8">
                 <p className="text-sm font-semibold mb-1">Couldn't load this conversation</p>
                 <p className="text-xs mb-3 text-muted">Connection issue — your history is safe on the server.</p>
@@ -333,87 +364,65 @@ export function Create() {
                 <div className="inline-block w-5 h-5 border-2 rounded-full animate-spin mb-2 border-line border-t-accent"  />
                 <p className="text-xs text-muted">Loading conversation…</p>
               </div>
-            ) : (
-              (() => {
-                const turns = groupTurns(agent.messages);
-                const tasks = new Map(agent.tasks.map((task) => [task.id, task]));
-                const renderMessage = ({ message: m, index }: { message: (typeof agent.messages)[number]; index: number }) => {
-                  const id = `msg-${index}`;
-                  return (
-                    <ChatMessage
-                      key={id}
-                      role={m.role}
-                      content={m.content}
-                      activity={m.activity}
-                      canSpeak={speech.supported}
-                      speaking={speech.speakingId === id}
-                      onSpeak={() => speech.speak(id, m.content)}
-                    />
-                  );
-                };
-                // A task's own view: its thread, and a reply box when it waits for the user.
-                if (taskId) {
-                  const turn = turns.find((row) => row.key === taskId && row.prompt);
-                  const task = tasks.get(taskId);
-                  const status = taskStatus(task);
-                  return (
-                    <>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button type="button" onClick={() => navigate(`/app/${agent.currentProjectId}`)} aria-label="Back to backlog" title="Back to the backlog" className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-control-sm border border-line bg-paper px-2 text-xs font-semibold text-ink">
-                          <span aria-hidden>←</span> Backlog
-                        </button>
-                        {status && <span title={status[0]} className={`h-2 w-2 shrink-0 rounded-full ${status[1]}`}><span className="sr-only">{status[0]}</span></span>}
-                        <h2 className="m-0 min-w-0 flex-1 truncate text-[0.92rem] font-semibold text-ink-strong">{task?.title ?? turn?.prompt?.content ?? "Task"}</h2>
-                        {status && <span className="shrink-0 text-xs text-muted">{[status[0], ...taskMeta(task)].join(" · ")}</span>}
-                      </div>
-                      {turn ? (
-                        <TaskThread
-                          turn={turn}
-                          task={task}
-                          renderMessage={renderMessage}
-                          onAnswer={(answer) => void agent.answerTask(turn.key, answer, aiConfig())}
-                          answerDisabled={agent.isStreaming}
-                        />
-                      ) : (
-                        <p className="m-0 text-xs text-muted">This task is not in the project's history.</p>
-                      )}
-                    </>
-                  );
-                }
-                // The backlog view: a row per task, in time order. Older ones load on request.
-                const rows = turns.filter((turn) => turn.prompt);
-                const intro = turns.filter((turn) => !turn.prompt);
-                const hidden = Math.max(0, rows.length - visibleCount);
-                return (
-                  <>
-                    {intro.flatMap((turn) =>
-                      turn.items.map((item, j) =>
-                        item.kind === "message" ? renderMessage(item) : <p key={`intro-${j}`} className="m-0 text-xs text-muted">{item.text}</p>,
-                      ),
-                    )}
-                    {hidden > 0 && (
-                      <button
-                        onClick={() => setVisibleCount((c) => c + 10)}
-                        className="self-center text-xs font-semibold mb-1 px-3 py-1.5 rounded-full bg-panel border border-line text-muted cursor-pointer"
-                      >
-                        Load {Math.min(10, hidden)} older {hidden === 1 ? "task" : "tasks"}
-                      </button>
-                    )}
-                    {rows.slice(hidden).map((turn) => (
-                      <TaskRow
-                        key={turn.key}
-                        title={tasks.get(turn.key)?.title ?? turn.prompt?.content ?? ""}
-                        task={tasks.get(turn.key)}
-                        onOpen={() => navigate(`/app/${agent.currentProjectId}/task/${turn.key}`)}
+            ) : null;
+            // A task's own view: the header stays at the top, the thread scrolls under it.
+            if (taskId) {
+              const turn = turns.find((row) => row.key === taskId && row.prompt);
+              const task = tasks.get(taskId);
+              const status = taskStatus(task);
+              return (
+                <>
+                  <div className="shrink-0 border-b border-line px-1.5 py-1 md:px-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button type="button" onClick={() => navigate(`/app/${agent.currentProjectId}`)} aria-label="Back to backlog" title="Back to the backlog" className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-control-sm border border-line bg-paper px-2 text-xs font-semibold text-ink">
+                      <span aria-hidden>←</span> Backlog
+                    </button>
+                    {status && <span title={status[0]} className={`h-2 w-2 shrink-0 rounded-full ${status[1]}`}><span className="sr-only">{status[0]}</span></span>}
+                    <h2 className="m-0 min-w-0 flex-1 truncate text-[0.92rem] font-semibold text-ink-strong">{task?.title ?? turn?.prompt?.content ?? "Task"}</h2>
+                    {status && <span className="shrink-0 text-xs text-muted">{[status[0], ...taskMeta(task)].join(" · ")}</span>}
+                  </div>
+                  </div>
+                  <div ref={scrollerRef} onScroll={onChatScroll} className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-1.5 md:p-2">
+                    {loading}
+                    {turn ? (
+                      <TaskThread
+                        turn={turn}
+                        task={task}
+                        renderMessage={renderMessage}
+                        onAnswer={(answer) => void agent.answerTask(turn.key, answer, aiConfig())}
+                        answerDisabled={agent.isStreaming}
                       />
-                    ))}
-                  </>
-                );
-              })()
-            )}
-            {!taskId && agent.planning && <p role="status" className="m-0 text-xs text-muted">Planning…</p>}
-            {!taskId && (
+                    ) : (
+                      <p className="m-0 text-xs text-muted">This task is not in the project's history.</p>
+                    )}
+                    <div ref={messagesEndRef} />
+                  </div>
+                </>
+              );
+            }
+            // The backlog view: the tasks at the top in their own scroll, the orchestrator chat below.
+            const rows = turns.filter((turn) => turn.prompt);
+            const intro = turns.filter((turn) => !turn.prompt);
+            const hidden = Math.max(0, rows.length - visibleCount);
+            return (
               <>
+                <div aria-label="Backlog" role="region" className="flex max-h-[45%] shrink-0 flex-col gap-1.5 overflow-y-auto border-b border-line p-1.5 md:p-2 empty:hidden">
+                {hidden > 0 && (
+                  <button
+                    onClick={() => setVisibleCount((c) => c + 10)}
+                    className="self-center text-xs font-semibold mb-1 px-3 py-1.5 rounded-full bg-panel border border-line text-muted cursor-pointer"
+                  >
+                    Load {Math.min(10, hidden)} older {hidden === 1 ? "task" : "tasks"}
+                  </button>
+                )}
+                {rows.slice(hidden).map((turn) => (
+                  <TaskRow
+                    key={turn.key}
+                    title={tasks.get(turn.key)?.title ?? turn.prompt?.content ?? ""}
+                    task={tasks.get(turn.key)}
+                    onOpen={() => navigate(`/app/${agent.currentProjectId}/task/${turn.key}`)}
+                  />
+                ))}
                 <Backlog
                   items={upcoming}
                   awaitingApproval={agent.orchestrator.awaitingApproval}
@@ -423,13 +432,24 @@ export function Create() {
                   onRemove={(id) => void agent.removeBacklogItem(id)}
                   onEdit={(id, patch) => void agent.updateBacklogItem(id, patch)}
                 />
-                {agent.orchestrator.messages.map((message, index) => (
-                  <ChatMessage key={`planner-${index}`} role={message.role} content={message.content} />
-                ))}
+                </div>
+                <div ref={scrollerRef} onScroll={onChatScroll} className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-1.5 md:p-2">
+                  <div className="flex-1" />
+                  {loading}
+                  {intro.flatMap((turn) =>
+                    turn.items.map((item, j) =>
+                      item.kind === "message" ? renderMessage(item) : <p key={`intro-${j}`} className="m-0 text-xs text-muted">{item.text}</p>,
+                    ),
+                  )}
+                  {agent.planning && <p role="status" className="m-0 text-xs text-muted">Planning…</p>}
+                  {agent.orchestrator.messages.map((message, index) => (
+                    <ChatMessage key={`planner-${index}`} role={message.role} content={message.content} />
+                  ))}
+                  <div ref={messagesEndRef} />
+                </div>
               </>
-            )}
-            <div ref={messagesEndRef} />
-          </div>
+            );
+          })()}
           {!taskId && <div className="flex gap-2 shrink-0 p-[0.5rem_0.75rem] border-t border-line bg-panel">
             <textarea
               value={inputValue}
