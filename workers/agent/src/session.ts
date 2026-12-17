@@ -58,6 +58,7 @@ import {
   type FailureReport,
   type Listing,
   listingFrom,
+  MAX_FIX_ATTEMPTS,
   makeItem,
   needsApproval,
   ORCHESTRATOR_TOOLS,
@@ -72,6 +73,7 @@ import {
   resetFailures,
   shouldPublish,
   startBlock,
+  stopsPublish,
   updateItem,
   waitingBlocks,
 } from "./orchestrator";
@@ -756,6 +758,12 @@ export class AgentSession implements DurableObject {
         return this.handleBacklogEdit(request, "remove");
       case "POST /orchestrator/publish":
         return this.handlePublish(request);
+      case "POST /orchestrator/pause":
+        return this.handlePause(request, true);
+      case "POST /orchestrator/resume":
+        return this.handlePause(request, false);
+      case "POST /orchestrator/answer":
+        return this.handleAnswerPublish(request);
       case "POST /orchestrator/settings":
         return this.handleOrchestratorSettings(request);
       default:
@@ -842,6 +850,13 @@ export class AgentSession implements DurableObject {
       if (waiting?.status !== "needs_input") {
         return json({ error: "That task is not waiting for an answer." }, 400, request, this.config.domain);
       }
+      if (waiting.origin === "publish")
+        return json(
+          { error: "A publish is answered through the orchestrator (POST /orchestrator/answer)." },
+          400,
+          request,
+          this.config.domain,
+        );
     } else {
       // A new prompt does not start while a task waits for its answer; the orchestrator decides what runs (#1044).
       const tasks = await this.readTasks();
@@ -1711,6 +1726,7 @@ export class AgentSession implements DurableObject {
       model: settings?.model ?? null,
       provider: settings?.provider ?? null,
       active: !!(await this.state.storage.get("pendingTurn")),
+      paused: backlog.paused,
       waiting: tasks.filter((task) => task.status === "needs_input").map((task) => task.id),
       budget: budgetView(budget, await this.projectUse(budget), tasks),
     };
@@ -1803,7 +1819,9 @@ export class AgentSession implements DurableObject {
     const tasks = await this.readTasks();
     let backlog = await this.readBacklog(tasks);
     const dirty = task.origin === "publish" ? false : backlog.dirty || task.changedFiles.length > 0;
-    if (dirty !== backlog.dirty) {
+    // A publish that went through ends the failure: the next one starts counting from zero (#1049).
+    if (task.origin === "publish") backlog = resetFailures(backlog, PUBLISH_ROOT);
+    if (dirty !== backlog.dirty || task.origin === "publish") {
       backlog = { ...backlog, dirty };
       await this.writeBacklog(backlog);
     }
@@ -1837,7 +1855,12 @@ export class AgentSession implements DurableObject {
       const listing = await this.firstListing(creds, session, tasks, request.listing);
       call = { id: crypto.randomUUID(), name: "deploy", input: { ...listing } };
     }
-    if (request.byUser) await this.writeBacklog(resetFailures(await this.readBacklog(tasks), PUBLISH_ROOT));
+    if (request.byUser) {
+      await this.writeBacklog(resetFailures(await this.readBacklog(tasks), PUBLISH_ROOT));
+      // A publish that waits for an answer is replaced by this one.
+      for (const waiting of tasks.filter((task) => task.origin === "publish" && task.status === "needs_input"))
+        await this.closeWaiting(waiting, "Published again.");
+    }
     const item = makeItem({ title: "Publish the draft", prompt: "Publish the draft" }, "publish", now, { fixOf: PUBLISH_ROOT });
     await this.beginTurn(creds, { turnId: item.id, message: item.prompt, resume: false, item, chained: true, publish: call });
     return null;
@@ -1973,6 +1996,23 @@ export class AgentSession implements DurableObject {
     return question;
   }
 
+  /** A waiting task the user no longer needs to answer. */
+  private async closeWaiting(task: PromptTask, reason: string): Promise<void> {
+    const { question: _q, options: _o, ...rest } = task;
+    await this.storeTask({ ...rest, status: "interrupted", reason, completedAt: Date.now() });
+  }
+
+  /** The user's answer to a publish that kept failing: Stop leaves it, anything else publishes once more with the count at zero. */
+  private async answerPublish(creds: RunCreds, task: PromptTask, answer: string): Promise<string | null> {
+    if (stopsPublish(answer)) {
+      await this.writeBacklog(resetFailures(await this.readBacklog(), PUBLISH_ROOT));
+      await this.closeWaiting(task, "Stopped by the user.");
+      await this.pushOrchMessage("assistant", "I left the publish as it is. Press Publish draft when you want to try again.");
+      return null;
+    }
+    return this.startPublish(creds, { byUser: true });
+  }
+
   /** The store listing of a first publish: the planner's proposal from the project's tasks, cleaned, with the project's own words as fallback. */
   private async firstListing(
     creds: RunCreds,
@@ -2018,8 +2058,8 @@ export class AgentSession implements DurableObject {
     const tasks = await this.readTasks();
     const { backlog, decision } = planFailure(await this.readBacklog(tasks), report, tasks, Date.now());
     await this.writeBacklog(backlog);
-    // A failed publish has no conversation to resume: after the fix limit it only reports.
-    if (decision.action === "ask" && report.task.origin !== "publish") {
+    // A publish that keeps failing waits for the user too (Try again / Stop): its answer goes to /orchestrator/answer, not to a model.
+    if (decision.action === "ask") {
       const root = tasks.find((task) => task.id === decision.rootId) ?? report.task;
       await this.storeTask({
         ...root,
@@ -2032,8 +2072,8 @@ export class AgentSession implements DurableObject {
     }
     await this.pushOrchMessage(
       "assistant",
-      decision.action === "ask" && report.task.origin === "publish"
-        ? "The publish still fails after the automatic fixes. Tell me when to try again, or press Publish draft."
+      decision.action === "ask" && decision.rootId === PUBLISH_ROOT
+        ? `The publish still fails after ${MAX_FIX_ATTEMPTS} automatic fixes, so I stopped. Answer "Try again" to publish once more or "Stop" to leave it. Nothing else publishes until you do.`
         : decision.message,
     );
   }
@@ -2126,7 +2166,10 @@ export class AgentSession implements DurableObject {
         notes.push("A task is running, so your answer was not passed on yet. Tell me again when it has finished.");
       else {
         const waiting = await this.state.storage.get<PromptTask>(taskKey(answer.taskId));
-        if (waiting?.status === "needs_input") {
+        if (waiting?.status === "needs_input" && waiting.origin === "publish") {
+          const refused = await this.answerPublish(creds, waiting, answer.text);
+          if (refused) notes.push(`I could not publish: ${refused}.`);
+        } else if (waiting?.status === "needs_input") {
           await this.writeBacklog(resetFailures(await this.readBacklog(), waiting.fixOf ?? waiting.id));
           const started = await this.beginTurn(creds, { turnId: answer.taskId, message: answer.text, resume: true });
           if ("held" in started) notes.push(started.held);
@@ -2195,6 +2238,50 @@ export class AgentSession implements DurableObject {
     if (invalid) return json({ error: invalid }, 400, request, this.config.domain);
     const creds: RunCreds = { aiConfig: body?.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
     const refused = await this.startPublish(creds, { byUser: true });
+    if (refused) return json({ error: `Could not publish: ${refused}.` }, 409, request, this.config.domain);
+    return json(await this.orchestratorView(), 200, request, this.config.domain);
+  }
+
+  /** Pause or resume the backlog (#1049). A running task finishes; nothing starts or publishes while paused. */
+  private async handlePause(request: Request, paused: boolean): Promise<Response> {
+    const body = await request.json<{ aiConfig?: AIConfig }>().catch(() => null);
+    const tasks = await this.readTasks();
+    const backlog = await this.readBacklog(tasks);
+    if (backlog.paused !== paused) {
+      await this.writeBacklog({ ...backlog, paused });
+      await this.pushOrchMessage(
+        "assistant",
+        paused
+          ? "Paused. The task that is running finishes; nothing else starts or publishes until you resume."
+          : "Resumed. The tasks run one at a time again.",
+      );
+    }
+    if (!paused) {
+      // Resuming needs the user's key, like any start.
+      const creds = this.aiConfigError(body?.aiConfig)
+        ? null
+        : { aiConfig: body?.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
+      if (!(await this.scheduleNext(creds)) && creds) {
+        // Work that finished while paused is published now.
+        const now = await this.readTasks();
+        const current = await this.readBacklog(now);
+        if (current.dirty && !current.items.length && !current.awaitingApproval && !now.some((task) => task.status === "needs_input"))
+          await this.startPublish(creds, {});
+      }
+    }
+    return json(await this.orchestratorView(), 200, request, this.config.domain);
+  }
+
+  /** The console's answer to a publish that waits (Try again / Stop). */
+  private async handleAnswerPublish(request: Request): Promise<Response> {
+    const body = await request.json<{ taskId?: string; answer?: string; aiConfig?: AIConfig }>().catch(() => null);
+    const invalid = this.aiConfigError(body?.aiConfig);
+    if (invalid) return json({ error: invalid }, 400, request, this.config.domain);
+    const task = typeof body?.taskId === "string" ? await this.state.storage.get<PromptTask>(taskKey(body.taskId)) : undefined;
+    if (task?.status !== "needs_input" || task.origin !== "publish")
+      return json({ error: "That publish is not waiting for an answer." }, 400, request, this.config.domain);
+    const creds: RunCreds = { aiConfig: body?.aiConfig as AIConfig, authHeader: request.headers.get("Authorization") || undefined };
+    const refused = await this.answerPublish(creds, task, typeof body?.answer === "string" ? body.answer : "");
     if (refused) return json({ error: `Could not publish: ${refused}.` }, 409, request, this.config.domain);
     return json(await this.orchestratorView(), 200, request, this.config.domain);
   }

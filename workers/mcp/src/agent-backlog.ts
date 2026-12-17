@@ -19,6 +19,8 @@ export interface BacklogHistory {
   orchestrator?: {
     items?: Array<{ id: string; title: string; origin: string; attempt?: number }>;
     awaitingApproval?: boolean;
+    /** The user paused the backlog (#1049). */
+    paused?: boolean;
     messages?: Array<{ role: string; content: string }>;
     waiting?: string[];
     active?: boolean;
@@ -55,6 +57,8 @@ export function formatBacklog(sessionId: string, history: BacklogHistory): strin
   const lines = [`Session **${sessionId}** backlog`];
   if (view.awaitingApproval)
     lines.push("Awaiting your approval: nothing runs until you approve (agent_backlog_edit action approve, or edit the order first).");
+  if (view.paused)
+    lines.push("PAUSED: nothing starts or publishes (a running task finishes). Resume with agent_backlog_edit action resume.");
   lines.push("Started (oldest first):");
   if (!tasks.length) lines.push("  none yet");
   for (const task of tasks.slice(-20)) {
@@ -129,6 +133,8 @@ export interface BudgetEdit {
 export type BacklogEdit =
   | { action: "approve"; provider?: string; model?: string }
   | { action: "publish"; provider?: string; model?: string }
+  | { action: "pause" }
+  | { action: "resume"; provider?: string; model?: string }
   | { action: "budget"; budget: BudgetEdit; provider?: string; model?: string }
   | { action: "reorder"; order: string[] }
   | { action: "remove"; task_id: string };
@@ -161,9 +167,12 @@ export async function editAgentBacklog(context: BacklogContext, sessionId: strin
   const ids = items.map((item) => item.id);
   let path: string;
   let body: Record<string, unknown>;
-  if (edit.action === "approve" || edit.action === "publish" || edit.action === "budget") {
+  if (edit.action === "pause") {
+    path = "/pause";
+    body = {};
+  } else if (edit.action === "approve" || edit.action === "publish" || edit.action === "resume" || edit.action === "budget") {
     const provider = edit.provider ?? "anthropic";
-    path = edit.action === "approve" ? "/approve" : edit.action === "publish" ? "/publish" : "/settings";
+    path = edit.action === "budget" ? "/settings" : `/${edit.action}`;
     const aiConfig = { provider, model: edit.model ?? DEFAULT_MODELS[provider] ?? "claude-sonnet-4-6" };
     body = edit.action === "budget" ? { budget: edit.budget, aiConfig } : { aiConfig };
   } else if (edit.action === "reorder") {
@@ -226,13 +235,13 @@ export function registerBacklogTools(server: McpServer, context: () => BacklogCo
   server.registerTool(
     "agent_backlog_edit",
     {
-      title: "Approve, reorder, publish or set the budget of a VibeCode backlog",
+      title: "Approve, reorder, publish, pause or set the budget of a VibeCode backlog",
       description:
-        "Approve a proposed backlog (a new app's first one, so its tasks start), reorder upcoming tasks (list their ids in the new order; unlisted ones follow), remove one upcoming task, publish the draft, or set the step and token caps (action budget; raising the project cap restarts a paused backlog). Started tasks cannot be moved. Tasks always run one at a time, in order. Tasks never deploy: the orchestrator publishes the draft by itself when the backlog has no more work, after the type check and compliance checks pass, and action publish does it now (not while a task is running); a failed deploy becomes a fix task. A task that reaches its budget waits for an answer (agent_build with task_id: Continue with more budget, or Skip this task). Requires runtime permission and a session you own; approving and publishing use your key vault.",
+        "Approve a proposed backlog (a new app's first one, so its tasks start), reorder upcoming tasks (list their ids in the new order; unlisted ones follow), remove one upcoming task, publish the draft, pause the backlog (action pause: a running task finishes, nothing else starts or publishes) and resume it (action resume), or set the step and token caps (action budget; raising the project cap restarts a paused backlog). Started tasks cannot be moved. Tasks always run one at a time, in order. Tasks never deploy: the orchestrator publishes the draft by itself when the backlog has no more work, after the type check and compliance checks pass, and action publish does it now (not while a task is running); a failed deploy becomes a fix task. A task that reaches its budget waits for an answer (agent_build with task_id: Continue with more budget, or Skip this task). Requires runtime permission and a session you own; approving and publishing use your key vault.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         session_id: z.string().describe("Session id from agent_build or the Console URL"),
-        action: z.enum(["approve", "reorder", "remove", "publish", "budget"]),
+        action: z.enum(["approve", "reorder", "remove", "publish", "budget", "pause", "resume"]),
         order: z
           .array(z.string())
           .max(30)
@@ -265,13 +274,15 @@ export function registerBacklogTools(server: McpServer, context: () => BacklogCo
       if (action === "budget" && Object.values(budget).every((value) => value === undefined))
         return fail("budget needs at least one of task_steps, task_tokens, project_steps, project_tokens.");
       const edit: BacklogEdit =
-        action === "approve" || action === "publish"
-          ? { action, provider, model }
-          : action === "budget"
-            ? { action, budget, provider, model }
-            : action === "reorder"
-              ? { action, order: order ?? [] }
-              : { action, task_id: task_id ?? "" };
+        action === "pause"
+          ? { action }
+          : action === "approve" || action === "publish" || action === "resume"
+            ? { action, provider, model }
+            : action === "budget"
+              ? { action, budget, provider, model }
+              : action === "reorder"
+                ? { action, order: order ?? [] }
+                : { action, task_id: task_id ?? "" };
       return editAgentBacklog(c, session_id, edit);
     },
   );

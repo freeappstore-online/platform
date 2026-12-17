@@ -118,6 +118,23 @@ describe("agent backlog (#1044)", () => {
     expect(formatBacklog(sid, { orchestrator: { items: [] } })).not.toContain("Budget:");
   });
 
+  it("shows a paused backlog and pauses and resumes it through the orchestrator's routes (#1049)", async () => {
+    expect(formatBacklog(sid, { orchestrator: { items: [], paused: true } })).toContain("PAUSED: nothing starts or publishes");
+    expect(formatBacklog(sid, { orchestrator: { items: [] } })).not.toContain("PAUSED");
+    const api = vi.fn(async () => Response.json({ session: { id: sid } }));
+    const agent = vi.fn(async (url: string, _init?: RequestInit) =>
+      Response.json(url.endsWith("/history") ? history : { ...history.orchestrator, paused: true }),
+    );
+    const withBinding = { ...context, apiService: binding(api), agentService: binding(agent) };
+    const paused = await editAgentBacklog(withBinding, sid, { action: "pause" });
+    const pause = agent.mock.calls.find(([url]) => (url as string).endsWith("/orchestrator/pause"))!;
+    expect(JSON.parse(pause[1]?.body as string)).toEqual({});
+    expect(paused.content[0]?.text).toContain("PAUSED");
+    await editAgentBacklog(withBinding, sid, { action: "resume", provider: "openai" });
+    const resume = agent.mock.calls.find(([url]) => (url as string).endsWith("/orchestrator/resume"))!;
+    expect(JSON.parse(resume[1]?.body as string)).toEqual({ aiConfig: { provider: "openai", model: "gpt-4o" } });
+  });
+
   it("publishes and changes the budget through the orchestrator's own routes", async () => {
     const api = vi.fn(async () => Response.json({ session: { id: sid } }));
     const agent = vi.fn(async (url: string, _init?: RequestInit) =>

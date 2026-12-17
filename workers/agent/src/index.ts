@@ -91,7 +91,7 @@ export default {
 
     // Routes: /session/:id/chat, /session/:id/capabilities, /session/:id/live, ...
     const match = path.match(
-      /^\/session\/([a-zA-Z0-9_-]{1,64})\/(chat|capabilities|live|status|files|workspace|workspace\/files|history|errors|diagnostics|import|reset|push-subscribe|orchestrator|orchestrator\/(?:message|approve|add|reorder|update|remove|settings|publish))$/,
+      /^\/session\/([a-zA-Z0-9_-]{1,64})\/(chat|capabilities|live|status|files|workspace|workspace\/files|history|errors|diagnostics|import|reset|push-subscribe|orchestrator|orchestrator\/(?:message|approve|add|reorder|update|remove|settings|publish|pause|resume|answer))$/,
     );
     if (!match) {
       return new Response(JSON.stringify({ error: "not found", hint: "Use /session/:id/chat" }), {
@@ -114,9 +114,15 @@ export default {
     // Routes that can start a task also need the resolved key (#1044).
     if (
       (route === "chat" ||
-        ["orchestrator/message", "orchestrator/approve", "orchestrator/add", "orchestrator/publish", "orchestrator/settings"].includes(
-          route,
-        )) &&
+        [
+          "orchestrator/message",
+          "orchestrator/approve",
+          "orchestrator/add",
+          "orchestrator/publish",
+          "orchestrator/settings",
+          "orchestrator/resume",
+          "orchestrator/answer",
+        ].includes(route)) &&
       request.method === "POST"
     ) {
       const bodyText = await request.text();

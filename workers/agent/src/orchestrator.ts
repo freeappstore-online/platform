@@ -38,10 +38,12 @@ export interface BacklogState {
   proceed: string[];
   /** A finished task changed the draft and it has not been published since (#1045). */
   dirty: boolean;
+  /** The user paused the backlog (#1049): no task and no publish starts; a running task finishes. */
+  paused: boolean;
 }
 
 export function emptyBacklog(approved: boolean): BacklogState {
-  return { items: [], awaitingApproval: false, approved, attempts: {}, proceed: [], dirty: false };
+  return { items: [], awaitingApproval: false, approved, attempts: {}, proceed: [], dirty: false, paused: false };
 }
 
 /** A new app's first backlog is the one the user approves; later ones start by themselves. */
@@ -170,8 +172,13 @@ export type FailureDecision =
   | { action: "fix"; item: BacklogItem; message: string }
   | { action: "ask"; rootId: string; question: string; options: string[]; message: string };
 
-/** The same failure: same first task of the chain, same kind, same message once numbers and ids are removed. */
+/**
+ * The same failure: same first task of the chain, same kind, same message once numbers and ids are removed.
+ * Publishes are one failure root whatever the message says: a deploy log differs every time, and a fix that
+ * did not make the publish pass must count against the same limit (#1049).
+ */
 export function failureKey(rootId: string, kind: FailureReport["kind"], text: string): string {
+  if (rootId === PUBLISH_ROOT) return `${rootId}:publish`;
   const normalized = text
     .toLowerCase()
     .replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "#")
@@ -219,7 +226,7 @@ export function planFailure(
         action: "ask",
         rootId,
         question,
-        options: ["Try again", "Skip it"],
+        options: rootId === PUBLISH_ROOT ? PUBLISH_OPTIONS : ["Try again", "Skip it"],
         message: `"${clip(title, 60)}" still fails after ${MAX_FIX_ATTEMPTS} automatic fixes. It now waits for your answer.`,
       },
     };
@@ -255,8 +262,9 @@ export function waitingBlocks(backlog: BacklogState, tasks: PromptTask[]): boole
 }
 
 /** Why nothing starts now, or null when the first upcoming task may start. The caller checks that no task is running. */
-export function startBlock(backlog: BacklogState, tasks: PromptTask[]): "empty" | "approval" | "waiting" | null {
+export function startBlock(backlog: BacklogState, tasks: PromptTask[]): "empty" | "paused" | "approval" | "waiting" | null {
   if (backlog.items.length === 0) return "empty";
+  if (backlog.paused) return "paused";
   if (backlog.awaitingApproval) return "approval";
   return waitingBlocks(backlog, tasks) ? "waiting" : null;
 }
@@ -269,13 +277,17 @@ export function startBlock(backlog: BacklogState, tasks: PromptTask[]): "empty" 
  * Nothing publishes while a task waits for the user (its work is not finished) or a proposed backlog awaits approval.
  */
 export function shouldPublish(backlog: BacklogState, finished: PromptTask, tasks: PromptTask[]): boolean {
-  if (finished.status !== "completed" || finished.origin === "publish" || !backlog.dirty || backlog.awaitingApproval) return false;
+  if (finished.status !== "completed" || finished.origin === "publish" || !backlog.dirty || backlog.awaitingApproval || backlog.paused)
+    return false;
   if (tasks.some((task) => task.status === "needs_input")) return false;
   return backlog.items.length === 0 || finished.milestone === true;
 }
 
 /** The task a publish runs as. Its failures count together (fixOf), so the fix limit holds across repeated publishes. */
 export const PUBLISH_ROOT = "publish";
+/** What a publish that keeps failing asks the user. Anything but Stop tries again. */
+export const PUBLISH_OPTIONS = ["Try again", "Stop"];
+export const stopsPublish = (answer: string) => /^\s*(stop|cancel|no|skip)\b/i.test(answer);
 
 const APP_ID = /^[a-z][a-z0-9-]{1,30}$/;
 const slug = (text: string) =>

@@ -15,6 +15,7 @@ import {
   makeItem,
   needsApproval,
   orchestratorContext,
+  PUBLISH_ROOT,
   planFailure,
   publishMessage,
   reorderBacklog,
@@ -22,6 +23,7 @@ import {
   resolveId,
   shouldPublish,
   startBlock,
+  stopsPublish,
 } from "./orchestrator";
 
 const now = 1_800_000_000_000;
@@ -159,6 +161,57 @@ describe("failure handling", () => {
     const { backlog } = planFailure(emptyBacklog(true), report, [failed], now);
     expect(Object.keys(backlog.attempts)).toHaveLength(1);
     expect(Object.keys(resetFailures(backlog, failed.id).attempts)).toHaveLength(0);
+  });
+});
+
+describe("a publish that keeps failing (#1049)", () => {
+  const publish = (n: number, over: Partial<PromptTask> = {}) =>
+    task(n, { status: "failed", origin: "publish", fixOf: PUBLISH_ROOT, title: "Publish the draft", ...over });
+
+  it("counts one root across publish, fix, publish cycles whatever the messages say, then asks", () => {
+    let backlog = emptyBacklog(true);
+    const decisions: string[] = [];
+    const attempts: number[] = [];
+    // Each round: the publish fails with a different log (and once as a task, not a deploy), the fix is queued and taken off again.
+    const reports = [
+      { kind: "deploy" as const, text: "Build failed: error in src/App.tsx line 12" },
+      { kind: "deploy" as const, text: "tsc: Cannot find name 'foo' in src/Other.tsx" },
+      { kind: "task" as const, text: "The task stopped without a result." },
+    ];
+    reports.forEach((r, i) => {
+      const result = planFailure({ ...backlog, items: [] }, { task: publish(10 + i), ...r }, [publish(10 + i)], now);
+      backlog = result.backlog;
+      decisions.push(result.decision.action);
+      if (result.decision.action === "fix") attempts.push(result.decision.item.attempt);
+      if (result.decision.action === "ask") {
+        expect(result.decision.rootId).toBe(PUBLISH_ROOT);
+        expect(result.decision.options).toEqual(["Try again", "Stop"]);
+      }
+    });
+    expect(decisions).toEqual(["fix", "fix", "ask"]);
+    expect(attempts).toEqual([1, 2]);
+  });
+
+  it("starts from zero after a publish went through or the user answered", () => {
+    const first = planFailure(emptyBacklog(true), { task: publish(1), kind: "deploy", text: "boom" }, [publish(1)], now);
+    expect(Object.keys(first.backlog.attempts)).toEqual([failureKey(PUBLISH_ROOT, "deploy", "boom")]);
+    expect(resetFailures(first.backlog, PUBLISH_ROOT).attempts).toEqual({});
+  });
+
+  it("reads Stop (and only Stop-like words) as the end of the publish", () => {
+    expect(stopsPublish("Stop")).toBe(true);
+    expect(stopsPublish("no thanks")).toBe(true);
+    expect(stopsPublish("Try again")).toBe(false);
+  });
+});
+
+describe("pausing the backlog (#1049)", () => {
+  it("holds every start and every automatic publish while paused", () => {
+    const upcoming = { ...backlogOf(["next", "user"]), paused: true };
+    expect(startBlock(upcoming, [task(1)])).toBe("paused");
+    expect(startBlock({ ...upcoming, paused: false }, [task(1)])).toBeNull();
+    const done = task(1, { changedFiles: ["a.ts"] });
+    expect(shouldPublish({ ...emptyBacklog(true), dirty: true, paused: true }, done, [done])).toBe(false);
   });
 });
 

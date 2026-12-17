@@ -64,3 +64,35 @@ describe("ConversationMenu budget (#1045)", () => {
     expect(host.querySelector("[aria-label='Budget']")).toBeNull();
   });
 });
+
+describe("ConversationMenu pause (#1049)", () => {
+  let host: HTMLDivElement;
+  const pauseBacklog = vi.fn();
+  const resumeBacklog = vi.fn();
+  const mount = async (paused: boolean) => {
+    const agent = {
+      projects: [], currentProjectId: null, tokensIn: 0, tokensOut: 0, messages: [],
+      orchestrator: { provider: null, model: null, budget: null, paused },
+      pauseBacklog, resumeBacklog, setOrchestratorModel: vi.fn(),
+    } as unknown as Agent;
+    await act(async () => {
+      createRoot(host).render(<ConversationMenu agent={agent} settings={settings} onAllProjects={() => {}} />);
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>("button[aria-label='Conversation menu']")!.click(); });
+  };
+  const button = (label: RegExp) => [...host.querySelectorAll("button")].find((b) => label.test(b.textContent ?? ""))!;
+  beforeEach(() => { host = document.createElement("div"); document.body.append(host); pauseBacklog.mockReset(); resumeBacklog.mockReset(); });
+  afterEach(() => host.remove());
+
+  it("pauses a running backlog", async () => {
+    await mount(false);
+    await act(async () => { button(/Pause backlog/).click(); });
+    expect(pauseBacklog).toHaveBeenCalled();
+  });
+
+  it("resumes a paused one with the selected model's config", async () => {
+    await mount(true);
+    await act(async () => { button(/Resume backlog/).click(); });
+    expect(resumeBacklog).toHaveBeenCalledWith(expect.objectContaining({ provider: "anthropic", model: "claude-sonnet-4-6" }));
+  });
+});

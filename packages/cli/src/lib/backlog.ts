@@ -123,6 +123,8 @@ export interface OrchestratorView {
   active: boolean;
   /** Tasks waiting for the user's answer. */
   waiting: string[];
+  /** The user paused the backlog: nothing starts or publishes until it is resumed (#1049). */
+  paused: boolean;
   /** Absent from an older agent worker. */
   budget?: BudgetView | null;
 }
@@ -196,6 +198,7 @@ export function readOrchestratorView(value: unknown): OrchestratorView | null {
     waiting: (Array.isArray(view.waiting) ? view.waiting : []).filter(
       (id): id is string => typeof id === 'string',
     ),
+    paused: view.paused === true,
     budget: readBudgetView(view.budget),
   };
 }

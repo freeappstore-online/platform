@@ -148,6 +148,7 @@ export function Create() {
   };
   const upcoming = agent.orchestrator.items;
   const approveBacklog = () => void agent.approveBacklog(aiConfig());
+  const resumeBacklog = () => void agent.resumeBacklog(aiConfig());
   const moveUpcoming = (id: string, delta: -1 | 1) => {
     const order = upcoming.map((item) => item.id);
     const from = order.indexOf(id);
@@ -175,6 +176,7 @@ export function Create() {
       isLoadingHistory: agent.isLoadingHistory,
       backlog: {
         awaitingApproval: agent.orchestrator.awaitingApproval,
+        paused: agent.orchestrator.paused,
         upcoming: upcoming.map(({ id, title, origin, attempt }) => ({ id, title, origin, attempt })),
         budget: agent.orchestrator.budget ?? null,
         recent: agent.orchestrator.messages.slice(-6).map(({ role, content }) => ({ role, content })),
@@ -195,6 +197,8 @@ export function Create() {
     reorderBacklog: (order) => { void agent.reorderBacklog(order); },
     approveBacklog,
     publishDraft,
+    pauseBacklog: () => { void agent.pauseBacklog(); },
+    resumeBacklog,
   };
   useEffect(() => () => { remoteAi.control.current = null; }, []);
 
@@ -427,6 +431,8 @@ export function Create() {
                   items={upcoming}
                   awaitingApproval={agent.orchestrator.awaitingApproval}
                   held={waitingTasks.length > 0 && !agent.orchestrator.active}
+                  paused={agent.orchestrator.paused}
+                  onResume={resumeBacklog}
                   onApprove={approveBacklog}
                   onMove={moveUpcoming}
                   onRemove={(id) => void agent.removeBacklogItem(id)}

@@ -46,6 +46,7 @@ export function ConversationMenu({ agent, settings, onAllProjects }: {
             </span>
             <CopyLogButton agent={agent} provider={settings.provider} model={settings.model} />
           </div>
+          <PauseBacklog agent={agent} settings={settings} />
           <SettingsPanel {...settings} />
           <PlannerModel agent={agent} provider={settings.provider} model={settings.model} />
           <Budget agent={agent} settings={settings} />
@@ -59,6 +60,22 @@ export function ConversationMenu({ agent, settings, onAllProjects }: {
         </div>
       )}
     </div>
+  );
+}
+
+/** Hold the backlog: the running task finishes, nothing starts or publishes until Resume (#1049). */
+function PauseBacklog({ agent, settings }: { agent: Agent; settings: StudioSettings }) {
+  const paused = agent.orchestrator.paused;
+  const aiConfig = () => ({ provider: settings.provider, model: settings.model, apiKey: getKey(settings.provider), temperature: settings.temperature, maxTokens: 16384 }) as AIConfig;
+  return (
+    <button
+      type="button"
+      onClick={() => void (paused ? agent.resumeBacklog(aiConfig()) : agent.pauseBacklog())}
+      title={paused ? "Start the tasks again" : "The running task finishes; nothing else starts or publishes"}
+      className="min-h-10 w-full cursor-pointer rounded-control-sm border border-line bg-paper px-3 text-left font-semibold text-ink"
+    >
+      {paused ? "▶ Resume backlog (paused)" : "⏸ Pause backlog"}
+    </button>
   );
 }
 

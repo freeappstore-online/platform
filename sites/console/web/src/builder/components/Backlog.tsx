@@ -12,6 +12,8 @@ export function Backlog({
   items,
   awaitingApproval,
   held,
+  paused,
+  onResume,
   onApprove,
   onMove,
   onRemove,
@@ -21,6 +23,9 @@ export function Backlog({
   awaitingApproval: boolean;
   /** The next task is held back by a task waiting for the user's answer. */
   held: boolean;
+  /** The user paused the backlog: nothing starts or publishes until Resume (#1049). */
+  paused: boolean;
+  onResume: () => void;
   onApprove: () => void;
   onMove: (id: string, delta: -1 | 1) => void;
   onRemove: (id: string) => void;
@@ -29,7 +34,7 @@ export function Backlog({
   const [editing, setEditing] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
-  if (items.length === 0) return null;
+  if (items.length === 0 && !paused) return null;
   const startEdit = (item: BacklogItem) => {
     setEditing(item.id);
     setTitle(item.title);
@@ -44,8 +49,19 @@ export function Backlog({
         <p className="m-0 min-w-0 flex-1 text-xs text-muted">
           {awaitingApproval
             ? `Proposed plan · ${items.length} ${items.length === 1 ? "task" : "tasks"} · edit, reorder, then approve to start`
-            : `Up next · ${items.length} · one at a time, in this order${held ? " · held while a task waits for your answer" : ""}`}
+            : `${paused ? "Paused · " : ""}Up next · ${items.length} · one at a time, in this order${held ? " · held while a task waits for your answer" : ""}`}
         </p>
+        {paused && (
+          <button
+            type="button"
+            onClick={onResume}
+            aria-label="Resume backlog"
+            title="Start the tasks again"
+            className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-[0.35rem] border-0 bg-accent px-2.5 text-xs font-semibold text-white"
+          >
+            <span aria-hidden>▶</span> Resume
+          </button>
+        )}
         {awaitingApproval && (
           <button
             type="button"

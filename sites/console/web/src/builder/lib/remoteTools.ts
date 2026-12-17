@@ -15,6 +15,8 @@ export interface BuilderSnapshot {
   /** The orchestrator's backlog: tasks that have not started, in the order they will run. */
   backlog: {
     awaitingApproval: boolean;
+    /** The user paused the backlog (#1049). */
+    paused: boolean;
     upcoming: Array<{ id: string; title: string; origin: string; attempt: number }>;
     recent: Array<{ role: string; content: string }>;
     /** Step and token budget use; absent from an older agent worker. */
@@ -45,6 +47,8 @@ export interface BuilderControl {
   reorderBacklog(order: string[]): void;
   approveBacklog(): void;
   publishDraft(): void;
+  pauseBacklog(): void;
+  resumeBacklog(): void;
 }
 
 const MAX_RESULT_BYTES = 11 * 1024;
@@ -71,6 +75,7 @@ function conversation(s: BuilderSnapshot, limit: number) {
     // The orchestrator plans what is sent here, then runs the tasks one at a time in this order.
     backlog: {
       awaiting_approval: s.backlog.awaitingApproval,
+      paused: s.backlog.paused,
       upcoming: s.backlog.upcoming.map((t, i) => ({ position: i + 1, task_id: t.id, title: clip(t.title, 80), kind: t.origin === "fix" ? "fix" : "task", attempt: t.attempt })),
       orchestrator_recent: s.backlog.recent.map((m) => ({ role: m.role, content: clip(m.content, 400) })),
       budget: s.backlog.budget
@@ -266,6 +271,39 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
         if (!s.keyReady) return { error: `No usable AI key for ${s.provider}. The user must add one in Profile → AI Providers.` };
         c.approveBacklog();
         return { approved: true, hint: "The first task starts now; follow it with get_conversation." };
+      },
+    },
+    {
+      name: "pause_backlog",
+      description: "Pause the open project's backlog, like Pause in the conversation menu: the task that is running finishes, but no task starts and nothing is published until resume_backlog. get_conversation shows backlog.paused.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      readOnly: false,
+      destructive: false,
+      handler: () => {
+        const c = live();
+        if ("error" in c) return c;
+        const s = c.snapshot();
+        if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project first." };
+        if (s.backlog.paused) return { error: "The backlog is already paused." };
+        c.pauseBacklog();
+        return { paused: true, hint: "A running task finishes. Call resume_backlog to start the tasks again." };
+      },
+    },
+    {
+      name: "resume_backlog",
+      description: "Resume a paused backlog of the open project: the next task starts, and finished work that was waiting is published.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      readOnly: false,
+      destructive: false,
+      handler: () => {
+        const c = live();
+        if ("error" in c) return c;
+        const s = c.snapshot();
+        if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project first." };
+        if (!s.backlog.paused) return { error: "The backlog is not paused." };
+        if (!s.keyReady) return { error: `No usable AI key for ${s.provider}. The user must add one in Profile → AI Providers.` };
+        c.resumeBacklog();
+        return { resumed: true, hint: "Follow progress with get_conversation." };
       },
     },
     {

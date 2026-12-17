@@ -39,7 +39,7 @@ const DEFAULT_MSG: ChatMessage[] = [{ role: "system", content: "Describe the app
 
 /** A project with no backlog yet (and every project from before the orchestrator). */
 export const EMPTY_ORCHESTRATOR: OrchestratorView = {
-  items: [], awaitingApproval: false, messages: [], model: null, provider: null, active: false, waiting: [], budget: null,
+  items: [], awaitingApproval: false, messages: [], model: null, provider: null, active: false, waiting: [], paused: false, budget: null,
 };
 
 export function useAgent() {
@@ -598,8 +598,13 @@ export function useAgent() {
 
   const answerTask = useCallback(async (taskId: string, answer: string, aiConfig: AIConfig) => {
     if (!sessionId || !answer.trim()) return;
+    // A publish that keeps failing asks Try again / Stop; the orchestrator answers it, no model reads it (#1049).
+    if (tasks.find((task) => task.id === taskId)?.origin === "publish") {
+      await withErrorNote(() => callOrchestrator("/answer", { taskId, answer, aiConfig }));
+      return;
+    }
     await streamMessage(answer, aiConfig, taskId);
-  }, [sessionId, streamMessage]);
+  }, [sessionId, streamMessage, tasks, callOrchestrator, withErrorNote]);
 
   const approveBacklog = useCallback(async (aiConfig: AIConfig) => {
     await withErrorNote(() => callOrchestrator("/approve", { aiConfig }));
@@ -629,6 +634,16 @@ export function useAgent() {
     await withErrorNote(() => callOrchestrator("/publish", { aiConfig }));
   }, [subscribePush, callOrchestrator, withErrorNote]);
 
+  /** Pause the backlog (a running task finishes) or resume it (#1049). */
+  const pauseBacklog = useCallback(async () => {
+    await withErrorNote(() => callOrchestrator("/pause", {}));
+  }, [callOrchestrator, withErrorNote]);
+
+  const resumeBacklog = useCallback(async (aiConfig: AIConfig) => {
+    subscribePush();
+    await withErrorNote(() => callOrchestrator("/resume", { aiConfig }));
+  }, [subscribePush, callOrchestrator, withErrorNote]);
+
   /** Change step and token caps; the server keeps the ones left out. A raised project cap starts a held backlog. */
   const setBudget = useCallback(async (budget: Partial<BudgetSettings>, aiConfig: AIConfig) => {
     await withErrorNote(() => callOrchestrator("/settings", { budget, aiConfig }));
@@ -654,7 +669,7 @@ export function useAgent() {
     messages, tasks, orchestrator, planning, isStreaming, isLoadingHistory, historyError, tokensIn, tokensOut, deployState,
     projects: projectsMgr.projects, currentProjectId: projectsMgr.currentId,
     projectsLoading: projectsMgr.loading, projectsError: projectsMgr.loadError, reloadProjects: projectsMgr.reload,
-    sendMessage, addTask, answerTask, approveBacklog, reorderBacklog, updateBacklogItem, removeBacklogItem, setOrchestratorModel, publishDraft, setBudget,
+    sendMessage, addTask, answerTask, approveBacklog, reorderBacklog, updateBacklogItem, removeBacklogItem, setOrchestratorModel, publishDraft, setBudget, pauseBacklog, resumeBacklog,
     createProject, switchProject, openApp, retryHistory: loadHistory,
   };
 }

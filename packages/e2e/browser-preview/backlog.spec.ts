@@ -34,6 +34,8 @@ interface Server {
   messages: Array<{ role: string; content: string; at: number }>;
   active: boolean;
   tasks: Array<Record<string, unknown>>;
+  /** The user paused the backlog (#1049). */
+  paused?: boolean;
   /** Budget caps and use, as the orchestrator reports them (#1045). */
   budget?: Record<string, unknown>;
   /** Resolves the held stream of the running task. */
@@ -61,6 +63,7 @@ async function serve(page: Page, server: Server, calls: Array<{ path: string; bo
     provider: null,
     active: server.active,
     waiting: [],
+    paused: server.paused === true,
     budget: server.budget ?? null,
   });
   const stream = (events: Array<{ type: string; data: string }>) =>
@@ -148,6 +151,8 @@ async function serve(page: Page, server: Server, calls: Array<{ path: string; bo
       } else if (path === '/settings') {
         const settings = server.budget?.settings as Record<string, number>;
         server.budget = { ...server.budget, settings: { ...settings, ...(body.budget as object) } };
+      } else if (path === '/pause' || path === '/resume') {
+        server.paused = path === '/pause';
       } else if (path === '/publish') {
         server.messages = [{ role: 'assistant', content: 'Publishing the draft.', at: now }];
       } else if (path === '/approve') {
@@ -396,5 +401,50 @@ test('the Publish draft button goes to the orchestrator, and the menu shows and 
   await expect.poll(() => calls.at(-1)?.path).toBe('/publish');
   expect(calls.at(-1)?.body).toMatchObject({ aiConfig: { provider: 'anthropic' } });
   expect(calls.map((call) => call.path)).not.toContain('/add');
+  expect(errors).toEqual([]);
+});
+
+test('the menu pauses the backlog, the backlog header shows Paused with Resume, and Resume starts it again', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const calls: Array<{ path: string; body: unknown }> = [];
+  const server: Server = {
+    items: [item(2, 'Alarm sound'), item(3, 'Settings page')],
+    awaitingApproval: false,
+    messages: [],
+    active: false,
+    tasks: [
+      {
+        id: id(1),
+        prompt: 'Do the Timer screen task',
+        title: 'Timer screen',
+        status: 'completed',
+        startedAt: now,
+        completedAt: now + 5,
+        activities: [],
+        changedFiles: [],
+      },
+    ],
+  };
+  await serve(page, server, calls);
+  await page.goto(`${origin}/build/app/${projectId}`);
+
+  await expect(upcoming(page)).toContainText('Up next · 2');
+  await expect(upcoming(page)).not.toContainText('Paused');
+  await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
+  await page.getByRole('button', { name: /Pause backlog/ }).click();
+  await expect.poll(() => calls.at(-1)?.path).toBe('/pause');
+  await expect(page.getByRole('button', { name: /Resume backlog \(paused\)/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+  // The backlog header says so and offers Resume.
+  await expect(upcoming(page)).toContainText('Paused · Up next · 2');
+  await upcoming(page).getByRole('button', { name: 'Resume backlog', exact: true }).click();
+  await expect.poll(() => calls.at(-1)?.path).toBe('/resume');
+  expect(calls.at(-1)?.body).toMatchObject({ aiConfig: { provider: 'anthropic' } });
+  await expect(upcoming(page)).not.toContainText('Paused');
   expect(errors).toEqual([]);
 });

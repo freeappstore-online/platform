@@ -193,6 +193,32 @@ describe("alarm loop on a real Durable Object (#41)", () => {
     expect(view).toMatchObject({ items: [], active: false });
   });
 
+  it("holds the backlog while paused and runs it after resume (#1049)", async () => {
+    const id = "alarm-paused";
+    await env.DB.prepare("INSERT OR IGNORE INTO agent_sessions (session_id, user_id, name) VALUES (?, 'gh:1', 'New App')").bind(id).run();
+    const aiConfig = { provider: "anthropic", model: "claude-sonnet-4-6", apiKey: "sk-test" };
+    const post = (path: string, body: unknown) =>
+      exports.default.fetch(
+        new Request(`https://agent.freeappstore.online/session/${id}/orchestrator${path}`, {
+          method: "POST",
+          headers: { ...ALICE, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+    const paused = await post("/pause", {});
+    expect(await paused.json()).toMatchObject({ paused: true });
+    const added = await post("/add", { prompt: "explain the timer", aiConfig });
+    expect(await added.json()).toMatchObject({ paused: true, active: false, items: [{ prompt: "explain the timer" }] });
+    await sleep(300);
+    expect(await pendingOf(id)).toBeUndefined();
+    expect((await history(id)).tasks).toEqual([]);
+
+    const resumed = await post("/resume", { aiConfig });
+    expect(await resumed.json()).toMatchObject({ paused: false, active: true });
+    await waitForTurnEnd(id);
+    expect((await history(id)).tasks.map((task) => task.status)).toEqual(["completed"]);
+  });
+
   it("resumes from storage when the object is evicted between every step", async () => {
     await startTurnAndLeave("alarm-evicted", "build a timer");
 

@@ -14,7 +14,7 @@ function snapshot(over: Partial<BuilderSnapshot> = {}): BuilderSnapshot {
     messages: [{ role: "user", content: "Build a tea timer" }, { role: "assistant", content: "Done" }],
     isStreaming: false,
     isLoadingHistory: false,
-    backlog: { awaitingApproval: false, upcoming: [], recent: [] },
+    backlog: { awaitingApproval: false, paused: false, upcoming: [], recent: [] },
     waitingTasks: [],
     deployState: null,
     previewUrl: null,
@@ -37,6 +37,8 @@ function setup(over: Partial<BuilderSnapshot> = {}) {
     reorderBacklog: vi.fn(),
     approveBacklog: vi.fn(),
     publishDraft: vi.fn(),
+    pauseBacklog: vi.fn(),
+    resumeBacklog: vi.fn(),
   };
   const tools = Object.fromEntries(builderTools(() => control).map((t) => [t.name, t]));
   const call = (name: string, args: Record<string, unknown> = {}) =>
@@ -84,7 +86,7 @@ describe("builder remote AI tools (#1015)", () => {
       { id: "u1", title: "Footer", origin: "orchestrator", attempt: 1 },
       { id: "u2", title: "Fix: Timer", origin: "fix", attempt: 2 },
     ];
-    const { control, call } = setup({ backlog: { awaitingApproval: true, upcoming, recent: [{ role: "assistant", content: "Here is the plan." }] } });
+    const { control, call } = setup({ backlog: { awaitingApproval: true, paused: false, upcoming, recent: [{ role: "assistant", content: "Here is the plan." }] } });
     const read = call("get_conversation");
     expect(read.backlog.awaiting_approval).toBe(true);
     expect(read.backlog.upcoming).toEqual([
@@ -99,7 +101,7 @@ describe("builder remote AI tools (#1015)", () => {
 
   it("approves a proposed plan only when one is waiting and a key is ready (#1044)", () => {
     expect(setup().call("approve_backlog").error).toMatch(/No plan is waiting/);
-    const waiting = { awaitingApproval: true, upcoming: [{ id: "u1", title: "A", origin: "orchestrator", attempt: 1 }], recent: [] };
+    const waiting = { awaitingApproval: true, paused: false, upcoming: [{ id: "u1", title: "A", origin: "orchestrator", attempt: 1 }], recent: [] };
     expect(setup({ backlog: waiting, keyReady: false }).call("approve_backlog").error).toMatch(/AI Providers/);
     const s = setup({ backlog: waiting });
     expect(s.call("approve_backlog")).toMatchObject({ approved: true });
@@ -124,6 +126,20 @@ describe("builder remote AI tools (#1015)", () => {
     expect(s.control.publishDraft).toHaveBeenCalled();
   });
 
+  it("pauses and resumes the backlog, and reports it (#1049)", () => {
+    const running = setup();
+    expect(running.call("get_conversation").backlog.paused).toBe(false);
+    expect(running.call("resume_backlog").error).toMatch(/not paused/);
+    expect(running.call("pause_backlog")).toMatchObject({ paused: true });
+    expect(running.control.pauseBacklog).toHaveBeenCalled();
+    const held = setup({ backlog: { awaitingApproval: false, paused: true, upcoming: [], recent: [] } });
+    expect(held.call("get_conversation").backlog.paused).toBe(true);
+    expect(held.call("pause_backlog").error).toMatch(/already paused/);
+    expect(setup({ backlog: { awaitingApproval: false, paused: true, upcoming: [], recent: [] }, keyReady: false }).call("resume_backlog").error).toMatch(/AI Providers/);
+    expect(held.call("resume_backlog")).toMatchObject({ resumed: true });
+    expect(held.control.resumeBacklog).toHaveBeenCalled();
+  });
+
   it("reports the budget and the publish path in the conversation (#1045)", () => {
     const budget = {
       settings: { taskSteps: 25, taskTokens: 1_500_000, projectSteps: 400, projectTokens: 10_000_000 },
@@ -131,7 +147,7 @@ describe("builder remote AI tools (#1015)", () => {
       task: { id: "t9", steps: 25, tokens: 900, stepCap: 25, tokenCap: 1_500_000 },
       paused: true,
     };
-    const r = setup({ backlog: { awaitingApproval: false, upcoming: [], recent: [], budget } }).call("get_conversation");
+    const r = setup({ backlog: { awaitingApproval: false, paused: false, upcoming: [], recent: [], budget } }).call("get_conversation");
     expect(r.backlog.budget).toEqual({ project: { steps: 400, tokens: 12_000 }, caps: budget.settings, paused: true, current_task: budget.task });
     expect(setup().call("get_conversation").backlog.budget).toBeNull();
     const tools = Object.fromEntries(builderTools(() => null).map((t) => [t.name, t]));
