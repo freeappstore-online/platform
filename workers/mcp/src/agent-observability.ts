@@ -24,7 +24,13 @@ type AgentStatus = {
         }>;
       }>;
     };
-    turns?: Array<{ id: string; status: string; usage: { input: number; output: number; cacheRead?: number; cacheWrite?: number } }>;
+    turns?: Array<{
+      id: string;
+      status: string;
+      usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+      question?: string | null;
+      options?: string[];
+    }>;
     errors?: Array<{ code: string; explanation: string; httpStatus?: number }>;
     preview?: {
       revision?: string;
@@ -61,6 +67,14 @@ function safeSummary(value: string, limit: number): string {
     .slice(0, limit);
 }
 
+type WaitingTask = { id: string; question?: string | null; options?: string[] };
+
+/** A task paused on ask_user: what it asks and how to answer (agent_reply). */
+export function needsYouLine(task: WaitingTask): string {
+  const options = task.options?.length ? ` Suggested answers: ${task.options.map((option) => safeSummary(option, 100)).join(" | ")}.` : "";
+  return `Needs you: task ${task.id} asks "${safeSummary(task.question ?? "", 600)}".${options} Answer with agent_build (session_id, task_id ${task.id}, prompt = the answer).`;
+}
+
 export function formatAgentStatus(sessionId: string, status: AgentStatus): string {
   const state = status.devStatus?.state ?? "unknown";
   const detail = status.devStatus?.detail ? ` — ${safeSummary(status.devStatus.detail, 200)}` : "";
@@ -91,6 +105,8 @@ export function formatAgentStatus(sessionId: string, status: AgentStatus): strin
         lines.push(`Step failed: ${step.name}; detailed cause unavailable in retained evidence.`);
     }
     for (const turn of diagnostics.turns ?? []) {
+      if (turn.status === "needs_input") lines.push(needsYouLine(turn));
+      if (!turn.usage) continue;
       const { input, output, cacheRead, cacheWrite } = turn.usage;
       lines.push(
         `Tokens ${turn.id.slice(0, 8)} (${turn.status}): ${input} in, ${output} out${cacheRead ? `, ${cacheRead} cache read` : ""}${cacheWrite ? `, ${cacheWrite} cache write` : ""}`,
@@ -144,7 +160,13 @@ function renderToolResults(message: ActivityMessage, callsById: Map<string, Acti
     .join("\n");
 }
 
-export function formatAgentActivity(sessionId: string, messages: ActivityMessage[], limit = 30, appName?: string | null): string {
+export function formatAgentActivity(
+  sessionId: string,
+  messages: ActivityMessage[],
+  limit = 30,
+  appName?: string | null,
+  tasks: Array<WaitingTask & { status: string }> = [],
+): string {
   // Automatic repair/nudge prompts belong to the platform, never the creator.
   // Keep any actual tool rows, but omit hidden model-facing instruction text.
   messages = messages.filter((message) => !message.internal || message.toolCalls?.length || message.toolResults?.length);
@@ -174,5 +196,6 @@ export function formatAgentActivity(sessionId: string, messages: ActivityMessage
       return `**${safeSummary(message.role, 40)}:** ${(message.content ?? "").slice(0, 1200)}`;
     })
     .join("\n\n");
-  return `Session **${sessionId}**${appName ? ` — ${safeSummary(appName, 100)}` : ""} (${messages.length} messages, showing ${recent.length}):\n\n${rendered}`;
+  const waiting = tasks.filter((task) => task.status === "needs_input").map(needsYouLine);
+  return `Session **${sessionId}**${appName ? ` — ${safeSummary(appName, 100)}` : ""} (${messages.length} messages, showing ${recent.length}):\n\n${rendered}${waiting.length ? `\n\n${waiting.join("\n")}` : ""}`;
 }

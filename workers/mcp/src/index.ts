@@ -576,9 +576,15 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
             .describe("Which vaulted AI key to use (default anthropic). Must be a provider you have a key for."),
           model: z.string().optional().describe("Model id (defaults per provider, e.g. claude-sonnet-4-6)"),
           session_id: z.string().optional().describe("Continue an existing build session"),
+          task_id: z
+            .string()
+            .optional()
+            .describe(
+              'Answer a task that is waiting for you (agent_activity / agent_status show "Needs you" with its task id): prompt is then your answer and resumes that task. Needs session_id.',
+            ),
         },
       },
-      async ({ prompt, provider, model, session_id }) => {
+      async ({ prompt, provider, model, session_id, task_id }) => {
         const token = this.props.token;
         if (!token) return txt(NOT_SIGNED_IN);
         const denied = await requirePermission(this.safety(), "runtime", "agent_build", { provider: provider ?? "anthropic" });
@@ -612,6 +618,7 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
             body: JSON.stringify({
               message: prompt,
+              ...(task_id ? { taskId: task_id } : {}),
               aiConfig: { provider: prov, model: model ?? defaultModel[prov] ?? "claude-sonnet-4-6" },
             }),
             signal: ctrl.signal,
@@ -809,10 +816,11 @@ export class FasMcpAgent extends McpAgent<Env, unknown, McpProps> {
           }>;
           appId?: string | null;
           appName?: string | null;
+          tasks?: Array<{ id: string; status: string; question?: string | null; options?: string[] }>;
         };
         const msgs = data.messages ?? [];
         if (msgs.length === 0) return txt(`Session **${session_id}**${data.appId ? ` (${data.appId})` : ""}: no messages yet.`);
-        return txt(formatAgentActivity(session_id, msgs, limit ?? 30, data.appName));
+        return txt(formatAgentActivity(session_id, msgs, limit ?? 30, data.appName, data.tasks));
       },
     );
 

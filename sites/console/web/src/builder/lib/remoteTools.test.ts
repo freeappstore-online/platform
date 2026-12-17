@@ -15,6 +15,7 @@ function snapshot(over: Partial<BuilderSnapshot> = {}): BuilderSnapshot {
     isStreaming: false,
     isLoadingHistory: false,
     queuedCount: 0,
+    waitingTasks: [],
     deployState: null,
     previewUrl: null,
     provider: "anthropic",
@@ -32,6 +33,7 @@ function setup(over: Partial<BuilderSnapshot> = {}) {
     newProject: vi.fn(),
     openProject: vi.fn(),
     send: vi.fn(),
+    answerTask: vi.fn(),
     publishDraft: vi.fn(),
   };
   const tools = Object.fromEntries(builderTools(() => control).map((t) => [t.name, t]));
@@ -91,5 +93,16 @@ describe("builder remote AI tools (#1015)", () => {
     const s = setup();
     expect(s.call("publish_draft")).toMatchObject({ started: true });
     expect(s.control.publishDraft).toHaveBeenCalled();
+  });
+
+  it("shows a waiting task's question and lets the assistant answer it (#1043)", () => {
+    const waiting = [{ id: "t1", prompt: "restyle it", question: "Which colour?", options: ["Blue", "Green"] }];
+    const { control, call } = setup({ waitingTasks: waiting });
+    expect(call("get_conversation").needs_you).toEqual([{ task_id: "t1", task: "restyle it", question: "Which colour?", options: ["Blue", "Green"] }]);
+    expect(call("answer_task", { task_id: "nope", answer: "Blue" }).error).toMatch(/No task with that id/);
+    expect(control.answerTask).not.toHaveBeenCalled();
+    expect(call("answer_task", { task_id: "t1", answer: "Blue" })).toMatchObject({ answered: "t1" });
+    expect(control.answerTask).toHaveBeenCalledWith("t1", "Blue");
+    expect(setup({ waitingTasks: waiting, isStreaming: true }).call("answer_task", { task_id: "t1", answer: "Blue" }).error).toMatch(/build is running/);
   });
 });

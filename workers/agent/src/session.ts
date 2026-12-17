@@ -32,7 +32,18 @@ import type { Env } from "./index";
 import { editAccess, executeInfraTool, readAppOwner } from "./infra-exec";
 import { PROJECT_MAX_FILES } from "./project-limits";
 import { buildProjectMap } from "./project-map";
-import { MAX_PROMPT_TASKS, type PromptTask, TASK_IDS_KEY, taskChanges, taskEvents, taskKey, taskText, taskUsage } from "./prompt-tasks";
+import {
+  MAX_PROMPT_TASKS,
+  type PromptTask,
+  TASK_IDS_KEY,
+  taskChanges,
+  taskEvents,
+  taskKey,
+  taskSummary,
+  taskText,
+  taskThread,
+  taskUsage,
+} from "./prompt-tasks";
 import { AI_SOURCES, type AIConfig, type AiSource, type Message, type TokenUsage, type ToolCall, type ToolResult } from "./providers/types";
 import { type PushSubscription, sendWebPush } from "./push";
 import {
@@ -170,7 +181,15 @@ const LATEST_TURN_ID_KEY = "latestTurnId";
 
 type TurnPhase = "main" | "main-infra" | "followup" | "followup-infra";
 /** aiSource is set by the worker entry (index.ts), never by the client. */
-type ChatBody = { preset?: AppPreset; message: string; aiConfig: AIConfig; archetype?: AppArchetype; aiSource?: AiSource };
+type ChatBody = {
+  preset?: AppPreset;
+  message: string;
+  aiConfig: AIConfig;
+  archetype?: AppArchetype;
+  aiSource?: AiSource;
+  /** Answer to this task's question (status needs_input): the message resumes that task. */
+  taskId?: string;
+};
 
 export interface PendingTurn {
   turnId: string;
@@ -212,6 +231,8 @@ export interface PendingTurn {
   heartbeat: number;
   startedAt: number;
   failureReason?: string;
+  /** Set when the agent called ask_user: the turn ends and its task waits for the answer. */
+  question?: { text: string; options: string[] };
 }
 
 interface TurnEventLog {
@@ -677,6 +698,13 @@ export class AgentSession implements DurableObject {
       if (this.applyArchetypeToEmptySession(session, requestedArchetype, requestedPreset)) await this.save();
     }
 
+    if (body.taskId !== undefined) {
+      const waiting = typeof body.taskId === "string" ? await this.state.storage.get<PromptTask>(taskKey(body.taskId)) : undefined;
+      if (waiting?.status !== "needs_input") {
+        return json({ error: "That task is not waiting for an answer." }, 400, request, this.config.domain);
+      }
+    }
+
     // Reading the body let other requests in: a second /chat may have started
     // a turn since the first check (#599). Nothing from here to the pendingTurn
     // write yields to another request.
@@ -712,12 +740,22 @@ export class AgentSession implements DurableObject {
     };
   }
 
+  /** What a task's model call sees: its own thread and a summary of the other tasks (#1043). */
+  private async taskContext(session: SessionState, taskId: string): Promise<{ history: Message[]; ctx: SessionContext }> {
+    const tasks = await this.readTasks();
+    return {
+      history: taskThread(session.messages, taskId, tasks),
+      ctx: { ...this.sessionContext(session), taskSummary: taskSummary(tasks, taskId) },
+    };
+  }
+
   /** /chat: persist the turn, arm the alarm, relay events. */
-  private async startAlarmTurn(request: Request, body: { message: string; aiConfig: AIConfig }): Promise<Response> {
+  private async startAlarmTurn(request: Request, body: { message: string; aiConfig: AIConfig; taskId?: string }): Promise<Response> {
     const session = await this.load();
     const previewErrors = session.previewDiagnostics?.errors;
-    const history = session.messages.slice();
-    const turnId = crypto.randomUUID();
+    // An answer resumes its task under the same id; a prompt starts a new task.
+    const turnId = body.taskId ?? crypto.randomUUID();
+    const { history, ctx } = await this.taskContext(session, turnId);
     session.messages.push({ role: "user", content: body.message, turnId });
     capMessages(session);
     await this.save();
@@ -732,7 +770,7 @@ export class AgentSession implements DurableObject {
       loopIndex: 0,
       retries: 0,
       messagesCursor: session.messages.length - 1,
-      prepared: prepareTurn(body.aiConfig, history, body.message, this.config, { ...this.sessionContext(session), previewErrors }),
+      prepared: prepareTurn(body.aiConfig, history, body.message, this.config, { ...ctx, previewErrors }),
       newMessages: [{ role: "user", content: body.message, turnId }],
       anyToolCalls: false,
       infraQueue: [],
@@ -752,14 +790,20 @@ export class AgentSession implements DurableObject {
       events: [],
     } satisfies TurnEventLog);
     await this.state.storage.delete("turnEvents"); // pre-#43 compatibility key; do not replay stale turns.
-    await this.storeTask({
-      id: turnId,
-      prompt: taskText(scrubber(body.aiConfig)(body.message)),
-      status: "running",
-      startedAt: now,
-      activities: [],
-      changedFiles: [],
-    });
+    const resumed = body.taskId ? await this.state.storage.get<PromptTask>(taskKey(turnId)) : undefined;
+    if (resumed) {
+      const { question: _q, options: _o, completedAt: _c, result: _r, ...rest } = resumed;
+      await this.storeTask({ ...rest, status: "running" });
+    } else {
+      await this.storeTask({
+        id: turnId,
+        prompt: taskText(scrubber(body.aiConfig)(body.message)),
+        status: "running",
+        startedAt: now,
+        activities: [],
+        changedFiles: [],
+      });
+    }
     await this.emitter(pending)({ type: "task", data: JSON.stringify(await this.state.storage.get(taskKey(turnId))) });
     await this.flushEvents();
     await this.state.storage.setAlarm(now);
@@ -944,10 +988,17 @@ export class AgentSession implements DurableObject {
       .reverse()
       .find((message) => message.turnId === pending.turnId && message.role === "assistant" && !message.internal && message.content.trim());
     const scrub = scrubber(pending.aiConfig);
+    const waiting = !interrupted && !pending.failureReason ? pending.question : undefined;
     const finished: PromptTask = boundPromptTask({
       ...task,
-      status: interrupted ? "interrupted" : pending.failureReason ? "failed" : "completed",
+      status: interrupted ? "interrupted" : pending.failureReason ? "failed" : waiting ? "needs_input" : "completed",
       completedAt: Date.now(),
+      ...(waiting
+        ? {
+            question: taskText(waiting.text, 1000),
+            ...(waiting.options.length ? { options: waiting.options.map((o) => taskText(o, 100)) } : {}),
+          }
+        : {}),
       ...(result ? { result: taskText(scrub(result.content)) } : {}),
       ...(pending.failureReason ? { reason: taskText(scrub(pending.failureReason), 500) } : {}),
     });
@@ -1112,6 +1163,11 @@ export class AgentSession implements DurableObject {
     session.files = Object.fromEntries(files);
     delete session.previewDiagnostics;
     if (step.kind === "final") return this.finishFinalStep(session, pending, pending.prepared, step.appended.length === 0);
+    if (step.kind === "ask") {
+      pending.question = { text: scrub(step.question), options: step.options.map(scrub) };
+      this.commitPhaseMessages(session, pending);
+      return this.finishLlmPhase(session, pending);
+    }
     this.commitPhaseMessages(session, pending);
     pending.anyToolCalls = true;
     if (step.kind === "infra") {
@@ -1300,7 +1356,8 @@ export class AgentSession implements DurableObject {
     pending.infraQueue = [];
     pending.infraResults = [];
     pending.messagesCursor = session.messages.length;
-    pending.prepared = prepareTurn(pending.aiConfig, session.messages, followUpPrompt, this.config, this.sessionContext(session));
+    const followup = await this.taskContext(session, pending.turnId);
+    pending.prepared = prepareTurn(pending.aiConfig, followup.history, followUpPrompt, this.config, followup.ctx);
     pending.newMessages = [{ role: "user", content: followUpPrompt, internal: true }];
     return 0;
   }
@@ -1318,6 +1375,7 @@ export class AgentSession implements DurableObject {
 
   private async completeTurn(pending: PendingTurn): Promise<void> {
     await this.finishTask(pending);
+    if (pending.question && !pending.failureReason) await this.sendPush("Your task needs an answer");
     await this.emitter(pending)({ type: "done", data: "" });
     await this.flushEvents();
     await this.clearPendingTurn(pending.turnId);

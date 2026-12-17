@@ -70,3 +70,25 @@ describe("groupTurns (#1020)", () => {
     expect(turn!.items).toMatchObject([{ kind: "actions", text: "Read a.ts" }, { kind: "message", message: search }]);
   });
 });
+
+describe("groupTurns answers (#1043)", () => {
+  it("puts an answer and what the agent did next into the task that asked, not a new turn", () => {
+    const turns = groupTurns([
+      { role: "user", content: "restyle it", turnId: "t1" },
+      { role: "assistant", content: "Which colour?", turnId: "t1" },
+      { role: "user", content: "add a timer", turnId: "t2" },
+      { role: "assistant", content: "Done", turnId: "t2" },
+      { role: "user", content: "Blue", turnId: "t1" },
+      { role: "tool", content: "", activity: { ...act("write_file", "web/src/App.tsx"), turnId: "t1" } },
+      { role: "assistant", content: "Blue it is.", turnId: "t1" },
+    ]);
+    expect(turns.map((turn) => turn.key)).toEqual(["t1", "t2"]);
+    expect(turns[0]!.items.map((item) => (item.kind === "message" ? item.message.content : item.text))).toEqual([
+      "Which colour?",
+      "Blue",
+      "Wrote App.tsx",
+      "Blue it is.",
+    ]);
+    expect(turns[1]!.items).toHaveLength(1);
+  });
+});

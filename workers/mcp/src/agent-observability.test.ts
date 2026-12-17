@@ -112,3 +112,21 @@ describe("MCP agent activity formatting", () => {
     expect(rendered).not.toContain("[agent → tools]");
   });
 });
+
+describe("MCP needs-you state (#1043)", () => {
+  it("shows the waiting task's question and how to answer it, without usage", () => {
+    const status = formatAgentStatus("s", {
+      diagnostics: { turns: [{ id: "t1", status: "needs_input", question: "Which colour?", options: ["Blue", "Green"] }] },
+    });
+    expect(status).toContain('Needs you: task t1 asks "Which colour?"');
+    expect(status).toContain("Suggested answers: Blue | Green");
+    expect(status).toContain("agent_build");
+    expect(status).not.toContain("Tokens");
+    const activity = formatAgentActivity("s", [{ role: "user", content: "restyle" }], 30, null, [
+      { id: "t1", status: "needs_input", question: "Which colour?" },
+      { id: "t2", status: "completed" },
+    ]);
+    expect(activity).toContain("Needs you: task t1");
+    expect(activity).not.toContain("task t2");
+  });
+});

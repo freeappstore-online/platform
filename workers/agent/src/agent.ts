@@ -1,6 +1,7 @@
 /** Agent loop: send messages to AI, handle tool calls, repeat until done. */
 
 import { activityPayload, readActivity } from "../../../packages/cli/src/lib/agent-activity";
+import { MAX_QUESTION_OPTIONS } from "../../../packages/cli/src/lib/prompt-tasks";
 import { failedToolResult, publicEvent, toolResultEvent } from "./activity";
 import type { StoreConfig } from "./config";
 import { type GatewayEnv, resolveGateway } from "./providers/ai-gateway";
@@ -10,7 +11,7 @@ import { GoogleAdapter } from "./providers/google";
 import { OpenAIAdapter } from "./providers/openai";
 import type { AIConfig, Message, ProviderAdapter, StreamEvent, TokenUsage, ToolCall, ToolResult } from "./providers/types";
 import { getSystemPrompt } from "./template";
-import { executeTool, getToolDefinitions, INFRA_TOOLS } from "./tools";
+import { ASK_USER, executeTool, getToolDefinitions, INFRA_TOOLS } from "./tools";
 
 /**
  * Build the provider adapter, routing through Cloudflare AI Gateway when the
@@ -48,6 +49,8 @@ export interface SessionContext {
   projectMap: string;
   freshTemplate?: boolean;
   previewErrors?: string[];
+  /** Earlier tasks of this project (title, outcome, changed files); their threads are not sent. */
+  taskSummary?: string;
 }
 
 /** Everything a turn needs before its first model call: the system prompt with
@@ -102,6 +105,11 @@ export function prepareTurn(
       parts.push(`- Use push_update (not deploy) for changes to this ${noun}.`);
     } else {
       parts.push(`- ${Noun} not yet deployed. Use deploy tool when ready.`);
+    }
+    if (ctx.taskSummary) {
+      parts.push(
+        `- Earlier tasks in this project (their conversations are not shown; read files to see current code):\n${ctx.taskSummary}`,
+      );
     }
     systemPrompt += parts.join("\n");
   }
@@ -237,8 +245,32 @@ export type StepOutcome =
   | { kind: "final"; appended: Message[] }
   /** File tools ran; loop again. */
   | { kind: "continue"; appended: Message[] }
+  /** The model asked the user a question: the task ends here and waits for the answer. */
+  | { kind: "ask"; appended: Message[]; question: string; options: string[] }
   /** Infra tools requested; the session must execute them. */
   | { kind: "infra"; appended: Message[]; infraRequests: InfraRequest[] };
+
+/** The step outcome when the reply calls ask_user with a question, else undefined. */
+function askOutcome(toolCalls: ToolCall[], assistantMsg: Message): StepOutcome | undefined {
+  const asked = toolCalls.find((tc) => tc.name === ASK_USER);
+  const question = typeof asked?.input.question === "string" ? asked.input.question.trim().slice(0, 1000) : "";
+  if (!asked || !question) return undefined;
+  // Other calls in the same reply do not run: the answer may change them.
+  const results: ToolResult[] = toolCalls.map((tc) => ({
+    id: tc.id,
+    content:
+      tc === asked
+        ? "The question was shown to the user. The task is paused until they answer; their answer arrives as the next message."
+        : "Not run: the task paused to ask the user a question. Repeat this call if it is still needed after the answer.",
+  }));
+  const options = Array.isArray(asked.input.options)
+    ? asked.input.options
+        .filter((o): o is string => typeof o === "string" && o.trim() !== "")
+        .slice(0, MAX_QUESTION_OPTIONS)
+        .map((o) => o.slice(0, 100))
+    : [];
+  return { kind: "ask", appended: [assistantMsg, { role: "tool_result", content: "", toolResults: results }], question, options };
+}
 
 /**
  * One iteration of the agent loop: a single model call, then any file tools it
@@ -292,6 +324,9 @@ export async function runAgentStep(
   };
   // An empty reply is not a message: providers reject one in later history (#599).
   if (toolCalls.length === 0) return { kind: "final", appended: assistantText ? [assistantMsg] : [] };
+
+  const ask = askOutcome(toolCalls, assistantMsg);
+  if (ask) return ask;
 
   // Separate file tools (execute now) from infra tools (execute in session)
   const fileToolCalls = toolCalls.filter((tc) => !INFRA_TOOLS.has(tc.name));

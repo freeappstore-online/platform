@@ -12,11 +12,16 @@ export interface TaskUsage {
 export interface PromptTask {
   id: string;
   prompt: string;
-  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  /** needs_input: the agent asked the user something (ask_user) and waits for the answer. */
+  status: 'running' | 'needs_input' | 'completed' | 'failed' | 'interrupted';
   startedAt: number;
   completedAt?: number;
   result?: string;
   reason?: string;
+  /** What the agent asked; set while status is needs_input. */
+  question?: string;
+  /** Suggested answers for the question. */
+  options?: string[];
   activities: ToolActivity[];
   changedFiles: string[];
   deployment?: string;
@@ -27,6 +32,7 @@ export interface PromptTask {
 
 export const MAX_PROMPT_TASKS = 50;
 export const MAX_TASK_ACTIVITIES = 40;
+export const MAX_QUESTION_OPTIONS = 6;
 export const MAX_TASK_BYTES = 64 * 1024;
 
 /** Leave ample room below a Durable Object storage value's byte limit. */
@@ -54,6 +60,7 @@ export function boundPromptTask(task: PromptTask): PromptTask {
     bounded.prompt = bounded.prompt.slice(0, 4000);
     if (bounded.result) bounded.result = bounded.result.slice(0, 4000);
     if (bounded.reason) bounded.reason = bounded.reason.slice(0, 500);
+    if (bounded.question) bounded.question = bounded.question.slice(0, 1000);
     bounded.truncated = true;
   }
   return bounded;
@@ -82,7 +89,7 @@ export function readPromptTask(value: unknown): PromptTask | null {
     typeof task.id !== 'string' ||
     !/^[a-f0-9-]{36}$/.test(task.id) ||
     typeof task.prompt !== 'string' ||
-    !['running', 'completed', 'failed', 'interrupted'].includes(String(task.status)) ||
+    !['running', 'needs_input', 'completed', 'failed', 'interrupted'].includes(String(task.status)) ||
     typeof task.startedAt !== 'number' ||
     !Number.isFinite(task.startedAt)
   )
@@ -98,6 +105,15 @@ export function readPromptTask(value: unknown): PromptTask | null {
       : {}),
     ...(typeof task.result === 'string' ? { result: task.result.slice(0, 4000) } : {}),
     ...(typeof task.reason === 'string' ? { reason: task.reason.slice(0, 500) } : {}),
+    ...(typeof task.question === 'string' ? { question: task.question.slice(0, 1000) } : {}),
+    ...(Array.isArray(task.options)
+      ? {
+          options: task.options
+            .filter((option): option is string => typeof option === 'string' && option.trim() !== '')
+            .slice(0, MAX_QUESTION_OPTIONS)
+            .map((option) => option.slice(0, 100)),
+        }
+      : {}),
     activities: (Array.isArray(task.activities) ? task.activities : [])
       .flatMap((entry) => {
         const activity = readActivity(entry, 'unconfirmed');

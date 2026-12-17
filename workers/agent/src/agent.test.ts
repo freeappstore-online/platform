@@ -449,3 +449,28 @@ describe("unchanged re-read within a turn (#1029)", () => {
     }
   });
 });
+
+describe("ask_user (#1043)", () => {
+  it("ends the step with the question, without a tool activity", async () => {
+    mockFetch(makeReadFileSSE("ask_user", { question: " Which colour? ", options: ["Blue", "Green", 3, ""] }));
+    const files = new Map<string, string>();
+    const { run, events } = step(undefined, files);
+    const outcome = await run();
+    expect(outcome).toMatchObject({ kind: "ask", question: "Which colour?", options: ["Blue", "Green"] });
+    if (outcome.kind !== "ask") return;
+    expect(outcome.appended[1]?.toolResults).toHaveLength(1);
+    expect(events.some((event) => event.type === "tool_result")).toBe(false);
+  });
+
+  it("summarises other tasks into the system prompt without sending their threads", () => {
+    const prepared = prepareTurn(aiConfig, [], "Go on", storeConfig, {
+      appId: null,
+      appName: null,
+      fileCount: 0,
+      projectMap: "",
+      taskSummary: '- "Add a timer" (done). Changed: web/src/App.tsx.',
+    });
+    expect(prepared.systemPrompt).toContain("Earlier tasks in this project");
+    expect(prepared.systemPrompt).toContain('"Add a timer" (done)');
+  });
+});

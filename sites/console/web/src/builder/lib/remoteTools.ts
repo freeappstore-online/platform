@@ -12,6 +12,8 @@ export interface BuilderSnapshot {
   isStreaming: boolean;
   isLoadingHistory: boolean;
   queuedCount: number;
+  /** Tasks paused on a question to the user (status needs_input). */
+  waitingTasks: Array<{ id: string; prompt: string; question: string; options: string[] }>;
   deployState: DeployState | null;
   previewUrl: string | null;
   provider: string;
@@ -31,6 +33,7 @@ export interface BuilderControl {
   newProject(name: string): void;
   openProject(id: string): void;
   send(message: string): void;
+  answerTask(taskId: string, answer: string): void;
   publishDraft(): void;
 }
 
@@ -56,6 +59,8 @@ function conversation(s: BuilderSnapshot, limit: number) {
     streaming: s.isStreaming,
     loading_history: s.isLoadingHistory,
     queued_messages: s.queuedCount,
+    // Tasks waiting for the user's answer; reply with answer_task.
+    needs_you: s.waitingTasks.map((t) => ({ task_id: t.id, task: clip(t.prompt, 200), question: clip(t.question, 600), options: t.options })),
     draft_preview_busy: s.workspaceActive,
     deploy: s.deployState,
     ai: { provider: s.provider, model: s.model, key_ready: s.keyReady, key_status: s.keyStatus },
@@ -168,6 +173,35 @@ export function builderTools(control: () => BuilderControl | null): RuntimeTool[
         if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project or new_project first." };
         c.send(message);
         return { sent: !s.isStreaming, queued: s.isStreaming, hint: "Poll get_conversation at least once a minute to keep this session open." };
+      },
+    },
+    {
+      name: "answer_task",
+      description: "Answer the question a task is waiting on (get_conversation lists them under needs_you). The task resumes with your answer, like typing into that task's reply box. Not available while a build is running.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          task_id: { type: "string", minLength: 1, maxLength: 64, description: "task_id from needs_you." },
+          answer: { type: "string", minLength: 1, maxLength: 6000, description: "The answer, in plain words (or one of the suggested options)." },
+        },
+        required: ["task_id", "answer"],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      destructive: false,
+      handler: (args) => {
+        const c = live();
+        if ("error" in c) return c;
+        const taskId = stringArg(args, "task_id", 64);
+        if (typeof taskId !== "string") return taskId;
+        const answer = stringArg(args, "answer", 6000);
+        if (typeof answer !== "string") return answer;
+        const s = c.snapshot();
+        if (!s.chatOpen || !s.currentProjectId) return { error: "No project is open. Call open_project first." };
+        if (!s.waitingTasks.some((t) => t.id === taskId)) return { error: "No task with that id is waiting for an answer. Call get_conversation and use a task_id from needs_you." };
+        if (s.isStreaming) return { error: "A build is running. Wait until get_conversation shows streaming: false." };
+        c.answerTask(taskId, answer);
+        return { answered: taskId, hint: "Follow progress with get_conversation." };
       },
     },
     {

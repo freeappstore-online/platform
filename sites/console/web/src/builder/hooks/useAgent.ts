@@ -293,7 +293,8 @@ export function useAgent() {
     } catch { /* push subscription failed — continue without */ }
   }, [sessionId]);
 
-  const streamMessage = useCallback(async (message: string, aiConfig: AIConfig) => {
+  /** Send a prompt (a new task), or with `taskId` the answer to that task's question (it resumes). */
+  const streamMessage = useCallback(async (message: string, aiConfig: AIConfig, taskId?: string) => {
     if (!sessionId || isStreamingRef.current) return;
     subscribePush();
     // The ref changes synchronously so the auto-advance effect can never
@@ -304,9 +305,11 @@ export function useAgent() {
     streamAbortRef.current = ctrl;
     const accountId = accountIdRef.current;
     const following = () => streamAbortRef.current === ctrl && accountIdRef.current === accountId;
-    const localTurnId = crypto.randomUUID();
+    const localTurnId = taskId ?? crypto.randomUUID();
     let activeTurnId: string = localTurnId;
-    setMessages((prev) => [...prev, { role: "user", content: message, turnId: localTurnId }, { role: "assistant", content: "", turnId: localTurnId }]);
+    const optimistic: ChatMessage[] = [{ role: "user", content: message, turnId: localTurnId }, { role: "assistant", content: "", turnId: localTurnId }];
+    setMessages((prev) => [...prev, ...optimistic]);
+    let waiting = false;
     let assistantText = "";
     let lastEventId: string | null = null;
     // What the turn did, for when it ends without any reply text (#965).
@@ -345,6 +348,7 @@ export function useAgent() {
           if (!task) break;
           activeTurnId = task.id;
           turnIds.add(task.id);
+          if (task.status === "needs_input") waiting = true;
           setTasks((previous) => upsertPromptTask(previous, task));
           setMessages((previous) => previous.map((row) => row.turnId === localTurnId ? { ...row, turnId: task.id } : row));
           break;
@@ -443,16 +447,19 @@ export function useAgent() {
       const res = await fetch(`${AGENT_URL}/session/${sessionId}/chat`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ message, aiConfig }),
+        body: JSON.stringify({ message, aiConfig, ...(taskId ? { taskId } : {}) }),
         signal: ctrl.signal,
       });
       if (!res.ok) {
         if (res.status === 409) {
           // This request was explicitly not accepted. Keep it editable locally,
           // follow the existing run, then submit it once that run finishes.
-          setQueueScope(`${accountId}:${sessionId}`);
-          setQueuedMessages((queue) => [{ id: localTurnId, content: message, config: aiConfig }, ...queue]);
-          setMessages((previous) => previous.filter((row) => row.turnId !== localTurnId));
+          // An answer is not queued: its task stays waiting and the user can answer again.
+          if (!taskId) {
+            setQueueScope(`${accountId}:${sessionId}`);
+            setQueuedMessages((queue) => [{ id: localTurnId, content: message, config: aiConfig }, ...queue]);
+          }
+          setMessages((previous) => previous.filter((row) => (taskId ? !optimistic.includes(row) : row.turnId !== localTurnId)));
           await reconnectLive();
           return;
         }
@@ -467,7 +474,7 @@ export function useAgent() {
       }
 
       await readAgentStream(res);
-      if (!assistantText) updateAssistant(noTextSummary());
+      if (!assistantText && !waiting) updateAssistant(noTextSummary());
       // Notify when AI response completes while tab is backgrounded
       if (assistantText && document.hidden && Notification.permission === "granted") {
         new Notification("VibeCode", { body: "AI response ready", icon: "/icons/icon-192.png" });
@@ -481,7 +488,7 @@ export function useAgent() {
         await new Promise(r => setTimeout(r, 1000));
         try {
           await reconnectLive();
-          if (!assistantText) updateAssistant(noTextSummary());
+          if (!assistantText && !waiting) updateAssistant(noTextSummary());
         } catch {
           if (!following()) return;
           await loadHistory();
@@ -499,15 +506,21 @@ export function useAgent() {
             ? [{ id: crypto.randomUUID(), content: buildFixPrompt(deployError), config: aiConfig }, ...queue]
             : queue);
         }
-        setMessages((previous) => finishActivities(previous, turnIds));
+        // A task that only asked a question has no reply text: the tile shows the question.
+        setMessages((previous) => finishActivities(waiting && !assistantText ? previous.filter((row) => !(row.role === "assistant" && row.content === "" && row.turnId === activeTurnId)) : previous, turnIds));
         streamAbortRef.current = null;
         isStreamingRef.current = false;
         setIsStreaming(false);
         // The saved session has the turn's real reply when the stream showed none.
-        if (!assistantText) void loadHistory();
+        if (!assistantText && !waiting) void loadHistory();
       }
     }
   }, [sessionId, subscribePush, projectsMgr, loadHistory]);
+
+  const answerTask = useCallback(async (taskId: string, answer: string, aiConfig: AIConfig) => {
+    if (!sessionId || !answer.trim()) return;
+    await streamMessage(answer, aiConfig, taskId);
+  }, [sessionId, streamMessage]);
 
   const sendMessage = useCallback(async (message: string, aiConfig: AIConfig) => {
     if (!sessionId || !message.trim()) return;
@@ -526,13 +539,15 @@ export function useAgent() {
   // Once a turn ends, claim exactly one waiting message and send it. The
   // remaining items stay visible and editable while that newly-started run is
   // in flight, then this effect advances the next one in FIFO order.
+  // A task waiting for the user's answer holds the queue: nothing starts until it is answered (#1043).
+  const hasWaitingTask = tasks.some((task) => task.status === "needs_input");
   useEffect(() => {
-    if (isStreamingRef.current || queuedMessages.length === 0 || queueScope !== `${accountIdRef.current}:${sessionId}`) return;
+    if (hasWaitingTask || isStreamingRef.current || queuedMessages.length === 0 || queueScope !== `${accountIdRef.current}:${sessionId}`) return;
     const { next, remaining } = takeNextQueuedMessage(queuedMessages);
     if (!next) return;
     setQueuedMessages(remaining);
     if (next.content.trim()) void streamMessage(next.content, next.config);
-  }, [queuedMessages, queueScope, sessionId, streamMessage]);
+  }, [queuedMessages, queueScope, sessionId, streamMessage, hasWaitingTask]);
 
   const editQueuedMessage = useCallback((id: string, content: string) => {
     setQueuedMessages((queue) => editQueueItem(queue, id, content));
@@ -550,7 +565,7 @@ export function useAgent() {
     messages, tasks, queuedMessages, isStreaming, isLoadingHistory, historyError, tokensIn, tokensOut, deployState,
     projects: projectsMgr.projects, currentProjectId: projectsMgr.currentId,
     projectsLoading: projectsMgr.loading, projectsError: projectsMgr.loadError, reloadProjects: projectsMgr.reload,
-    sendMessage, editQueuedMessage, moveQueuedMessage, deleteQueuedMessage,
+    sendMessage, answerTask, editQueuedMessage, moveQueuedMessage, deleteQueuedMessage,
     createProject, switchProject, openApp, retryHistory: loadHistory,
   };
 }

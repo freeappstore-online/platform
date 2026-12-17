@@ -79,3 +79,37 @@ export function taskUsage(task: PromptTask, more: TaskUsage): PromptTask {
   if (more.cacheWrite) total.cacheWrite = (total.cacheWrite ?? 0) + more.cacheWrite;
   return { ...task, usage: total };
 }
+
+const MAX_SUMMARISED_TASKS = 10;
+const MAX_SUMMARY_CHARS = 3000;
+
+/**
+ * The messages a task works from: its own thread, plus messages that belong to
+ * no recorded task (sessions from before task threads keep their chat). Other
+ * tasks' threads are left out; taskSummary stands in for them.
+ */
+export function taskThread<T extends { turnId?: string }>(messages: T[], taskId: string, tasks: PromptTask[]): T[] {
+  const known = new Set(tasks.map((task) => task.id));
+  return messages.filter((message) => !message.turnId || message.turnId === taskId || !known.has(message.turnId));
+}
+
+const oneLine = (text: string, limit: number) => text.replace(/\s+/g, " ").trim().slice(0, limit);
+
+/** A few lines per earlier task: its title, how it ended and which files it changed. */
+export function taskSummary(tasks: PromptTask[], currentId: string): string {
+  const lines: string[] = [];
+  for (const task of tasks.filter((row) => row.id !== currentId && row.status !== "running").slice(-MAX_SUMMARISED_TASKS)) {
+    const outcome =
+      task.status === "completed"
+        ? "done"
+        : task.status === "needs_input"
+          ? `waiting for the user: ${oneLine(task.question ?? "", 160)}`
+          : `${task.status}${task.reason ? `: ${oneLine(task.reason, 160)}` : ""}`;
+    const result = task.status === "completed" && task.result ? ` Outcome: ${oneLine(task.result, 240)}` : "";
+    const files = task.changedFiles.length
+      ? ` Changed: ${task.changedFiles.slice(0, 8).join(", ")}${task.changedFiles.length > 8 ? ", ..." : ""}.`
+      : "";
+    lines.push(`- "${oneLine(task.prompt, 120)}" (${outcome}).${result}${files}`);
+  }
+  return lines.join("\n").slice(-MAX_SUMMARY_CHARS);
+}

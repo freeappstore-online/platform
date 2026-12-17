@@ -1464,3 +1464,99 @@ describe("per-file storage (#1032)", () => {
     expect(files["web/src/big9.ts"]).toBe(big);
   });
 });
+
+describe("task threads and ask_user (#1043)", () => {
+  const asks = (question: string, options: string[] = []): StepOutcome => ({
+    kind: "ask",
+    question,
+    options,
+    appended: [
+      assistant("Need a decision.", [{ id: "ask-1", name: "ask_user", input: { question } }]),
+      { role: "tool_result", content: "", toolResults: [{ id: "ask-1", content: "The question was shown to the user." }] },
+    ],
+  });
+  const taskOf = (store: Map<string, unknown>, id: string) => store.get(`promptTask:${id}`) as any;
+  const reply = (taskId: string, message: string) =>
+    new Request("https://agent/chat", {
+      method: "POST",
+      headers: { Authorization: "Bearer tok", "X-Session-Id": "sess-1", "Content-Type": "application/json" },
+      body: JSON.stringify({ message, taskId, aiConfig: { provider: "anthropic", model: "m", apiKey: API_KEY } }),
+    });
+
+  it("parks the task as needs_input, then the answer resumes the same task with only its own thread", async () => {
+    const { state, store } = fakeState();
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+
+    scriptSteps({ kind: "final", appended: [assistant("Timer added.")] });
+    await (await session.fetch(chatRequest("add a timer"))).body?.cancel();
+    const first = (await pendingOf(store))!.turnId;
+    await drain(session, store);
+    expect(taskOf(store, first)).toMatchObject({ status: "completed" });
+
+    scriptSteps(asks("Which colour?", ["Blue", "Green"]));
+    await (await session.fetch(chatRequest("restyle it"))).body?.cancel();
+    const second = (await pendingOf(store))!.turnId;
+    await drain(session, store);
+    expect(store.has("pendingTurn")).toBe(false);
+    expect(taskOf(store, second)).toMatchObject({ status: "needs_input", question: "Which colour?", options: ["Blue", "Green"] });
+    expect(taskOf(store, second).completedAt).toBeDefined();
+
+    // Answer: same task id, a new run on the same task.
+    let seen: { history: Message[]; system: string } | undefined;
+    stepMock.mockImplementation(async (_cfg, prepared) => {
+      seen = { history: [...prepared.messages], system: prepared.systemPrompt };
+      return { kind: "final", appended: [assistant("Blue it is.")] };
+    });
+    const res = await session.fetch(reply(second, "Blue"));
+    expect(res.status).toBe(200);
+    await res.body?.cancel();
+    expect((await pendingOf(store))!.turnId).toBe(second);
+    expect(taskOf(store, second)).toMatchObject({ status: "running" });
+    expect(taskOf(store, second).question).toBeUndefined();
+    await drain(session, store);
+
+    const texts = seen!.history.map((m) => m.content);
+    expect(texts).toContain("restyle it");
+    expect(texts.at(-1)).toBe("Blue");
+    expect(texts).not.toContain("add a timer");
+    expect(texts).not.toContain("Timer added.");
+    expect(seen!.system).toContain('"add a timer" (done)');
+    expect(taskOf(store, second)).toMatchObject({ status: "completed", result: "Blue it is." });
+    expect(taskOf(store, second).question).toBeUndefined();
+    expect(
+      (
+        (await session
+          .fetch(new Request("https://agent/history", { headers: { Authorization: "Bearer tok" } }))
+          .then((r) => r.json())) as any
+      ).tasks,
+    ).toHaveLength(2);
+  });
+
+  it("refuses an answer for a task that is not waiting", async () => {
+    const { state, store } = fakeState();
+    const session = new AgentSession(state, fakeEnv().env);
+    scriptSteps({ kind: "final", appended: [assistant("ok")] });
+    await (await session.fetch(chatRequest())).body?.cancel();
+    const id = (await pendingOf(store))!.turnId;
+    await drain(session, store);
+    expect((await session.fetch(reply(id, "hello"))).status).toBe(400);
+    expect((await session.fetch(reply("00000000-0000-0000-0000-000000000000", "hello"))).status).toBe(400);
+    expect(store.has("pendingTurn")).toBe(false);
+  });
+
+  it("keeps messages from before task threads in a task's context", async () => {
+    const { state, store } = fakeState();
+    const session = new AgentSession(state, fakeEnv().env);
+    await session.fetch(new Request("https://agent/status", { headers: { Authorization: "Bearer tok", "X-Session-Id": "sess-1" } }));
+    const saved = savedSession(store) as any;
+    saved.messages = [
+      { role: "user", content: "old prompt" },
+      { role: "assistant", content: "old reply" },
+    ];
+    store.set("session", saved);
+    await (await new AgentSession(state, fakeEnv().env).fetch(chatRequest("next"))).body?.cancel();
+    const prepared = (await pendingOf(store))!.prepared!;
+    expect(prepared.messages.map((m) => m.content)).toEqual(["old prompt", "old reply", "next"]);
+  });
+});

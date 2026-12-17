@@ -140,6 +140,9 @@ const FILE_TOOLS: ToolDef[] = [
   },
 ];
 
+/** Handled by the session, not executed: the task pauses until the user answers. */
+export const ASK_USER = "ask_user";
+
 /** Tool definitions parameterized by store config */
 export function getToolDefinitions(config: StoreConfig): ToolDef[] {
   const { noun, Noun, nounPlural, storeName, categories } = config;
@@ -148,6 +151,24 @@ export function getToolDefinitions(config: StoreConfig): ToolDef[] {
 
   return [
     ...FILE_TOOLS,
+    {
+      name: ASK_USER,
+      description:
+        "Ask the user a question and pause this task until they answer. Use it only when you cannot continue without a decision or a fact only the user has (a choice between real alternatives, a missing detail). Do not ask for confirmation of routine steps or to deploy. Ends your turn: put anything else in the same reply before it, and expect the answer as the next message.",
+      parameters: {
+        type: "object",
+        properties: {
+          question: { type: "string", description: "One clear question." },
+          options: {
+            type: "array",
+            items: { type: "string" },
+            maxItems: 6,
+            description: "Optional short suggested answers; the user can still type their own.",
+          },
+        },
+        required: ["question"],
+      },
+    },
 
     // ── Deploy + infra tools (executed server-side by the session) ──
     {

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { boundPromptTask, MAX_TASK_BYTES, readPromptTask, upsertPromptTask } from "../../../packages/cli/src/lib/prompt-tasks";
-import { type PromptTask, taskChanges, taskEvents, taskText, taskUsage } from "./prompt-tasks";
+import { type PromptTask, taskChanges, taskEvents, taskSummary, taskText, taskThread, taskUsage } from "./prompt-tasks";
 
 const task: PromptTask = {
   id: "00000000-0000-0000-0000-000000000001",
@@ -95,4 +95,41 @@ it("sums model-call usage per prompt and keeps it through restore", () => {
   expect(second.usage).toEqual({ input: 1500, output: 150, cacheRead: 300 });
   expect(readPromptTask(second)?.usage).toEqual({ input: 1500, output: 150, cacheRead: 300 });
   expect(readPromptTask({ ...task, usage: "lots" })?.usage).toBeUndefined();
+});
+
+it("keeps a waiting task's question and options bounded and readable (#1043)", () => {
+  const waiting = readPromptTask({
+    ...task,
+    status: "needs_input",
+    question: "q".repeat(2000),
+    options: ["Blue", "", 7, "g".repeat(300), "c", "d", "e", "f", "g"],
+  });
+  expect(waiting?.status).toBe("needs_input");
+  expect(waiting?.question).toHaveLength(1000);
+  expect(waiting?.options).toHaveLength(6);
+  expect(waiting?.options?.[1]).toHaveLength(100);
+});
+
+it("gives a task its own thread plus unrecorded history, and a short summary of the others (#1043)", () => {
+  const other: PromptTask = {
+    ...task,
+    id: "00000000-0000-0000-0000-000000000002",
+    prompt: "Add a timer",
+    status: "completed",
+    result: "Timer added.",
+    changedFiles: ["web/src/Timer.tsx"],
+  };
+  const current: PromptTask = { ...task, id: "00000000-0000-0000-0000-000000000003", status: "needs_input", question: "Which colour?" };
+  const tasks = [other, current];
+  const messages = [
+    { turnId: undefined, content: "legacy" },
+    { turnId: other.id, content: "other thread" },
+    { turnId: "evicted-task", content: "unrecorded" },
+    { turnId: current.id, content: "own thread" },
+  ];
+  expect(taskThread(messages, current.id, tasks).map((m) => m.content)).toEqual(["legacy", "unrecorded", "own thread"]);
+  const summary = taskSummary(tasks, current.id);
+  expect(summary).toContain('"Add a timer" (done). Outcome: Timer added. Changed: web/src/Timer.tsx.');
+  expect(summary).not.toContain("Fix wrapping");
+  expect(taskSummary([task], task.id)).toBe("");
 });

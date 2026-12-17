@@ -36,13 +36,20 @@ export function condenseActivities(activities: ToolActivity[]): string {
   return parts.join(" · ");
 }
 
-/** Split the chat at each prompt. Runs of tool actions are condensed; a search keeps its own details row. */
+/**
+ * Split the chat at each prompt. Runs of tool actions are condensed; a search keeps its own details row.
+ * A message of an earlier prompt's task (the user's answer to its question, and what the agent did next)
+ * joins that prompt's turn, however much came in between (#1043).
+ */
 export function groupTurns(messages: ActivityMessage[]): Turn[] {
   const turns: Turn[] = [{ key: "intro", items: [] }];
+  const byKey = new Map<string, Turn>();
+  let current = turns[0]!;
+  let pendingTurn = current;
   let pending: ToolActivity[] = [];
   const flush = () => {
     if (!pending.length) return;
-    turns.at(-1)!.items.push({
+    pendingTurn.items.push({
       kind: "actions",
       text: condenseActivities(pending),
       activities: pending,
@@ -51,13 +58,24 @@ export function groupTurns(messages: ActivityMessage[]): Turn[] {
     pending = [];
   };
   messages.forEach((message, index) => {
+    const key = message.turnId ?? message.activity?.turnId;
+    const target = (key ? byKey.get(key) : undefined) ?? current;
+    if (target !== pendingTurn) {
+      flush();
+      pendingTurn = target;
+    }
     if (message.role === "tool" && message.activity && message.activity.name !== "search_files") {
       pending.push(message.activity);
       return;
     }
     flush();
-    if (message.role === "user") turns.push({ key: message.turnId ?? `prompt-${index}`, prompt: { ...message, index }, items: [] });
-    else turns.at(-1)!.items.push({ kind: "message", message, index });
+    if (message.role === "user" && !(message.turnId && byKey.has(message.turnId))) {
+      const turn: Turn = { key: message.turnId ?? `prompt-${index}`, prompt: { ...message, index }, items: [] };
+      turns.push(turn);
+      byKey.set(turn.key, turn);
+      current = turn;
+      pendingTurn = turn;
+    } else target.items.push({ kind: "message", message, index });
   });
   flush();
   return turns[0]!.items.length ? turns : turns.slice(1);

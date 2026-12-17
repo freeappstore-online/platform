@@ -135,6 +135,7 @@ export function Create() {
   // worker resolves the key from the platform vault server-side using the
   // user's auth token — so keys never need to be retyped after Profile setup.
   const send = (msg: string) => agent.sendMessage(msg, aiConfig());
+  const waitingTasks = agent.tasks.filter((task) => task.status === "needs_input");
   const publishDraft = () => {
     setMobileTab("chat");
     void agent.sendMessage(PUBLISH_DRAFT_PROMPT, aiConfig());
@@ -157,6 +158,7 @@ export function Create() {
       isStreaming: agent.isStreaming,
       isLoadingHistory: agent.isLoadingHistory,
       queuedCount: agent.queuedMessages.length,
+      waitingTasks: waitingTasks.map(({ id, prompt, question, options }) => ({ id, prompt, question: question ?? "", options: options ?? [] })),
       deployState: agent.deployState,
       previewUrl,
       provider,
@@ -168,6 +170,7 @@ export function Create() {
     newProject: (name) => { const id = agent.createProject(name); navigate(`/app/${id}`); },
     openProject: (id) => navigate(`/app/${id}`),
     send: (msg) => { void send(msg); },
+    answerTask: (taskId, answer) => { void agent.answerTask(taskId, answer, aiConfig()); },
     publishDraft,
   };
   useEffect(() => () => { remoteAi.control.current = null; }, []);
@@ -352,7 +355,7 @@ export function Create() {
                           key={turn.key}
                           turn={turn}
                           task={tasks.get(turn.key)}
-                          open={openTurns[turn.key] ?? latest}
+                          open={openTurns[turn.key] ?? (latest || tasks.get(turn.key)?.status === "needs_input")}
                           onToggle={(open) =>
                             setOpenTurns((prev) => {
                               const { [turn.key]: _, ...rest } = prev;
@@ -360,6 +363,8 @@ export function Create() {
                             })
                           }
                           renderMessage={renderMessage}
+                          onAnswer={(answer) => void agent.answerTask(turn.key, answer, aiConfig())}
+                          answerDisabled={agent.isStreaming}
                         />
                       ) : (
                         turn.items.map((item, j) =>
@@ -374,7 +379,8 @@ export function Create() {
             {agent.queuedMessages.length > 0 && (
               <section className="flex flex-col gap-2" aria-label="Queued prompts">
                 <p className="m-0 text-xs text-muted">
-                  Up next · {agent.queuedMessages.length} queued on this device · runs in this order when the current prompt finishes
+                  Up next · {agent.queuedMessages.length} queued on this device ·{" "}
+                  {waitingTasks.length ? "waiting for your answer above" : "runs in this order when the current prompt finishes"}
                 </p>
                 {agent.queuedMessages.map((message, index) => (
                   <div key={message.id} className="flex items-start gap-2 rounded-control-sm border border-dashed border-line p-2">

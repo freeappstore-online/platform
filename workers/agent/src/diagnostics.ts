@@ -274,14 +274,16 @@ export function sessionDiagnostics(
     },
     steps: diagnosticSteps(session.messages, log),
     turns: tasks.slice(-MAX_TURNS).flatMap((task) =>
-      task.usage
+      task.usage || task.status === "needs_input"
         ? [
             {
               id: task.id,
               status: task.status,
               startedAt: timestamp(task.startedAt),
               completedAt: timestamp(task.completedAt),
-              usage: task.usage,
+              ...(task.usage ? { usage: task.usage } : {}),
+              // The agent's own question, so an assistant can see what the task waits for (#1043).
+              ...(task.status === "needs_input" ? { question: task.question ?? null, options: task.options ?? [] } : {}),
             },
           ]
         : [],
