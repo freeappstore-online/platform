@@ -9,6 +9,7 @@ import {
   appendStallNudge,
   collectUsage,
   emptyNoOutputError,
+  FILE_BODY_STUB,
   modelFacingResult,
   prepareTurn,
   readOnlyStallAction,
@@ -18,7 +19,8 @@ import {
   unfinishedTask,
 } from "./agent";
 import { getConfig } from "./config";
-import type { AIConfig, StreamEvent } from "./providers/types";
+import type { AIConfig, Message, StreamEvent } from "./providers/types";
+import { getSystemPrompt } from "./template";
 
 const storeConfig = getConfig("apps");
 
@@ -341,5 +343,99 @@ describe("modelFacingResult (#1026)", () => {
   });
   it("keeps other tool results short", () => {
     expect(modelFacingResult("write_file", { id: "1", content: "z".repeat(5000) }).content.length).toBeLessThan(1600);
+  });
+});
+
+describe("project map in the session state (#1028)", () => {
+  const ctx = (projectMap: string) => ({ appId: null, appName: null, fileCount: 1, projectMap });
+
+  it("puts the project map in the system prompt after the static part", () => {
+    const map = "web/src/App.tsx (1.2KB): App, useThing";
+    const { systemPrompt } = prepareTurn(aiConfig, [], "Hi", storeConfig, ctx(map));
+    expect(systemPrompt.startsWith(getSystemPrompt())).toBe(true);
+    expect(systemPrompt.slice(getSystemPrompt().length)).toContain(map);
+  });
+});
+
+describe("history trimming stubs old file bodies first (#1029)", () => {
+  const body = "x".repeat(40_000);
+  const history = (): Message[] => [
+    { role: "user", content: "Build it" },
+    { role: "assistant", content: "", toolCalls: [{ id: "r1", name: "read_file", input: { path: "a.ts" } }] },
+    { role: "tool_result", content: "", toolResults: [{ id: "r1", content: body }] },
+    { role: "assistant", content: "", toolCalls: [{ id: "r2", name: "read_file", input: { path: "b.ts" } }] },
+    { role: "tool_result", content: "", toolResults: [{ id: "r2", content: body }] },
+    { role: "assistant", content: "Done reading." },
+  ];
+
+  it("stubs the oldest read_file bodies and keeps every message and pairing", () => {
+    const { messages } = prepareTurn(aiConfig, history(), "Next", storeConfig);
+    const results = messages.filter((m) => m.role === "tool_result").flatMap((m) => m.toolResults ?? []);
+    expect(results.map((r) => r.id)).toEqual(["r1", "r2"]);
+    expect(results[0].content).toBe(FILE_BODY_STUB);
+    expect(results[1].content).toBe(body); // under the limit once the first is stubbed
+    expect(messages.some((m) => m.content === "Build it")).toBe(true);
+  });
+
+  it("does not touch history that fits, or other tools' results", () => {
+    const small = history().slice(0, 3);
+    small[2] = { role: "tool_result", content: "", toolResults: [{ id: "r1", content: "short" }] };
+    expect(prepareTurn(aiConfig, small, "Next", storeConfig).messages[2].toolResults?.[0].content).toBe("short");
+
+    const other = history();
+    other[1] = { role: "assistant", content: "", toolCalls: [{ id: "r1", name: "search_files", input: {} }] };
+    const results = prepareTurn(aiConfig, other, "Next", storeConfig)
+      .messages.filter((m) => m.role === "tool_result")
+      .flatMap((m) => m.toolResults ?? []);
+    expect(results.find((r) => r.id === "r1")?.content.length).toBeGreaterThan(1000);
+  });
+
+  it("does not mutate the stored history", () => {
+    const stored = history();
+    prepareTurn(aiConfig, stored, "Next", storeConfig);
+    expect(stored[2].toolResults?.[0].content).toBe(body);
+  });
+});
+
+describe("unchanged re-read within a turn (#1029)", () => {
+  const read = async (
+    files: Map<string, string>,
+    reads: Map<string, string>,
+    name = "read_file",
+    input: Record<string, unknown> = { path: "a.ts" },
+  ) => {
+    mockFetch(makeReadFileSSE(name, input));
+    const { emit } = makeEmit();
+    const outcome = await runAgentStep(aiConfig, prepareTurn(aiConfig, [], "go", storeConfig), files, storeConfig, emit, {}, false, reads);
+    if (outcome.kind !== "continue") throw new Error(outcome.kind);
+    return outcome.appended[1].toolResults?.[0].content ?? "";
+  };
+
+  it("returns the body once, then a short note while the file is unchanged", async () => {
+    const files = new Map([["a.ts", "export const a = 1;"]]);
+    const reads = new Map<string, string>();
+    expect(await read(files, reads)).toBe("export const a = 1;");
+    const again = await read(files, reads);
+    expect(again).toContain("unchanged since your last read");
+    expect(again).not.toContain("export const a");
+  });
+
+  it("returns the body again after the file is written or changed", async () => {
+    const files = new Map([["a.ts", "one"]]);
+    const reads = new Map<string, string>();
+    await read(files, reads);
+    await read(files, reads, "write_file", { path: "a.ts", content: "two" });
+    expect(reads.has("a.ts")).toBe(false);
+    expect(await read(files, reads)).toBe("two");
+  });
+
+  it("without a reads map, always returns the body", async () => {
+    mockFetch(makeReadFileSSE());
+    const { emit } = makeEmit();
+    const files = new Map([["web/src/App.tsx", "body"]]);
+    for (let i = 0; i < 2; i++) {
+      const outcome = await runAgentStep(aiConfig, prepareTurn(aiConfig, [], "go", storeConfig), files, storeConfig, emit);
+      expect(outcome.kind === "continue" && outcome.appended[1].toolResults?.[0].content).toBe("body");
+    }
   });
 });

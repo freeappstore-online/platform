@@ -30,6 +30,7 @@ import type { DeployEnv, DeployStatus } from "./deploy";
 import { sessionDiagnostics } from "./diagnostics";
 import type { Env } from "./index";
 import { editAccess, executeInfraTool, readAppOwner } from "./infra-exec";
+import { buildProjectMap } from "./project-map";
 import { MAX_PROMPT_TASKS, type PromptTask, TASK_IDS_KEY, taskChanges, taskEvents, taskKey, taskText } from "./prompt-tasks";
 import { AI_SOURCES, type AIConfig, type AiSource, type Message, type TokenUsage, type ToolCall, type ToolResult } from "./providers/types";
 import { type PushSubscription, sendWebPush } from "./push";
@@ -179,6 +180,8 @@ export interface PendingTurn {
   nudged?: boolean;
   /** Persists across alarms and phase changes; never exposes source/search bodies. */
   searchProgress?: SearchProgress;
+  /** path -> content hash of files read in this LLM phase, to skip unchanged re-reads (#1029). */
+  fileReads?: Record<string, string>;
   infraQueue: ToolCall[];
   infraResults: ToolResult[];
   /** Follow-up rounds already started in this turn. */
@@ -625,7 +628,7 @@ export class AgentSession implements DurableObject {
       appId: session.appId,
       appName: session.appName,
       fileCount: names.length,
-      fileList: names.sort().join(", "),
+      projectMap: buildProjectMap(session.files),
       freshTemplate: canPrepareFreshCapabilityPackages(session),
     };
   }
@@ -964,6 +967,7 @@ export class AgentSession implements DurableObject {
 
     const files = new Map(Object.entries(session.files));
     const counted = collectUsage(emit);
+    const reads = new Map(Object.entries(pending.fileReads ?? {}));
     const step = await runAgentStep(
       pending.aiConfig,
       pending.prepared,
@@ -972,7 +976,9 @@ export class AgentSession implements DurableObject {
       counted.emit,
       this.env,
       canPrepareFreshCapabilityPackages(session),
+      reads,
     );
+    pending.fileReads = Object.fromEntries(reads);
     if (this.abandonedTurns.has(pending.turnId)) return "done";
     addUsage(session.tokenUsage, counted.usage);
 
@@ -1209,6 +1215,7 @@ export class AgentSession implements DurableObject {
     pending.loopIndex = 0;
     pending.retries = 0;
     pending.anyToolCalls = false;
+    pending.fileReads = undefined;
     pending.infraQueue = [];
     pending.infraResults = [];
     pending.messagesCursor = session.messages.length;

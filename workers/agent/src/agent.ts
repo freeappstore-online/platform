@@ -44,7 +44,8 @@ export interface SessionContext {
   appId: string | null;
   appName: string | null;
   fileCount: number;
-  fileList: string;
+  /** Bounded project map: path, size and exported names per file (#1028). */
+  projectMap: string;
   freshTemplate?: boolean;
   previewErrors?: string[];
 }
@@ -55,6 +56,27 @@ export interface PreparedTurn {
   systemPrompt: string;
   /** Messages sent to the model: cleaned history + the user message. */
   messages: Message[];
+}
+
+export const FILE_BODY_STUB = "[file body omitted: re-read if needed]";
+
+/** Replace read_file results, oldest first, with a stub until `excess` characters
+ *  are freed. Messages are replaced, not mutated; returns the characters freed. */
+function stubOldFileBodies(history: Message[], excess: number): number {
+  const readIds = new Set<string>();
+  let freed = 0;
+  for (let i = 0; i < history.length && freed < excess; i++) {
+    const m = history[i];
+    for (const call of m.toolCalls ?? []) if (call.name === "read_file") readIds.add(call.id);
+    if (m.role !== "tool_result" || !m.toolResults?.some((r) => readIds.has(r.id))) continue;
+    const toolResults = m.toolResults.map((r) => {
+      if (freed >= excess || !readIds.has(r.id) || r.isError || r.content.length <= FILE_BODY_STUB.length) return r;
+      freed += r.content.length - FILE_BODY_STUB.length;
+      return { ...r, content: FILE_BODY_STUB };
+    });
+    history[i] = { ...m, toolResults };
+  }
+  return freed;
 }
 
 export function prepareTurn(
@@ -70,7 +92,9 @@ export function prepareTurn(
     const noun = storeConfig.noun;
     const Noun = storeConfig.Noun;
     const parts: string[] = [`\n\n## Current Session State`];
-    parts.push(`- Files in project: ${ctx.fileCount} (${ctx.fileList.slice(0, 300)})`);
+    parts.push(
+      `- Files in project: ${ctx.fileCount}. Project map (path, size, exports); read a file before editing it:\n${ctx.projectMap}`,
+    );
     if (ctx.appId) {
       parts.push(`- Deployed ${noun} ID: ${ctx.appId}`);
       parts.push(`- ${Noun} name: ${ctx.appName}`);
@@ -98,6 +122,11 @@ export function prepareTurn(
 
   const trimmedHistory = [...conversationHistory];
   let historyChars = trimmedHistory.reduce((sum, m) => sum + msgSize(m), 0);
+
+  // Old file bodies go first: a stub keeps the conversation and the pairing (#1029).
+  if (historyChars > MAX_HISTORY_CHARS) {
+    historyChars -= stubOldFileBodies(trimmedHistory, historyChars - MAX_HISTORY_CHARS);
+  }
 
   // Drop messages from the front until under limit
   while (historyChars > MAX_HISTORY_CHARS && trimmedHistory.length > 2) {
@@ -224,6 +253,8 @@ export async function runAgentStep(
   emit: Emit,
   gatewayEnv: GatewayEnv = {},
   freshTemplate = false,
+  /** path -> content hash of files the agent has read in this turn (#1029). */
+  reads?: Map<string, string>,
 ): Promise<StepOutcome> {
   const adapter = createAdapter(config, gatewayEnv);
   const toolDefinitions = getToolDefinitions(storeConfig);
@@ -269,7 +300,7 @@ export async function runAgentStep(
   // Execute file tools
   const results: ToolResult[] = [];
   for (const tc of fileToolCalls) {
-    results.push(await runFileTool(tc, files, storeConfig, freshTemplate, emit));
+    results.push(await runFileTool(tc, files, storeConfig, freshTemplate, emit, reads));
   }
 
   if (infraToolCalls.length > 0) {
@@ -290,6 +321,7 @@ async function runFileTool(
   config: StoreConfig,
   freshTemplate: boolean,
   emit: Emit,
+  reads?: Map<string, string>,
 ): Promise<ToolResult> {
   const running = readActivity(tc, "running");
   if (running) await emit({ type: "tool_progress", data: JSON.stringify(activityPayload(running)) });
@@ -301,7 +333,38 @@ async function runFileTool(
     output = { id: tc.id, content: "The tool could not complete. Inspect the current files before retrying.", isError: true };
   }
   await emit({ type: "tool_result", data: JSON.stringify(toolResultEvent(tc, output)) });
+  if (reads) {
+    const unchanged = trackRead(tc, output, files, reads);
+    if (unchanged) return unchanged;
+  }
   return modelFacingResult(tc.name, output);
+}
+
+/** Cheap 32-bit FNV-1a content hash; collisions only cost a repeated read. */
+export function contentHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return `${text.length}:${(h >>> 0).toString(16)}`;
+}
+
+/** Keep `reads` in step with a tool call. A read_file of a file unchanged since the
+ *  agent last read it this turn gets a short note instead of the body (#1029);
+ *  writes, deletes and capability installs invalidate. */
+function trackRead(tc: ToolCall, output: ToolResult, files: Map<string, string>, reads: Map<string, string>): ToolResult | undefined {
+  const path = typeof tc.input.path === "string" ? tc.input.path : "";
+  if (tc.name === "write_file" || tc.name === "delete_file") reads.delete(path);
+  else if (tc.name === "install_capabilities") reads.clear();
+  else if (tc.name === "read_file" && !output.isError) {
+    const hash = contentHash(output.content);
+    if (reads.get(path) === hash) {
+      return {
+        ...output,
+        content: `[unchanged since your last read of ${path} in this turn: ${files.get(path)?.length ?? 0} characters, use the earlier result]`,
+      };
+    }
+    reads.set(path, hash);
+  }
+  return undefined;
 }
 
 // Whole files must reach the model: a 1,500-character cut made it search, re-read
