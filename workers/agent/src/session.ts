@@ -31,7 +31,7 @@ import { sessionDiagnostics } from "./diagnostics";
 import type { Env } from "./index";
 import { editAccess, executeInfraTool, readAppOwner } from "./infra-exec";
 import { buildProjectMap } from "./project-map";
-import { MAX_PROMPT_TASKS, type PromptTask, TASK_IDS_KEY, taskChanges, taskEvents, taskKey, taskText } from "./prompt-tasks";
+import { MAX_PROMPT_TASKS, type PromptTask, TASK_IDS_KEY, taskChanges, taskEvents, taskKey, taskText, taskUsage } from "./prompt-tasks";
 import { AI_SOURCES, type AIConfig, type AiSource, type Message, type TokenUsage, type ToolCall, type ToolResult } from "./providers/types";
 import { type PushSubscription, sendWebPush } from "./push";
 import {
@@ -981,6 +981,8 @@ export class AgentSession implements DurableObject {
     pending.fileReads = Object.fromEntries(reads);
     if (this.abandonedTurns.has(pending.turnId)) return "done";
     addUsage(session.tokenUsage, counted.usage);
+    const usedTask = await this.state.storage.get<PromptTask>(taskKey(pending.turnId));
+    if (usedTask) await this.storeTask(taskUsage(usedTask, counted.usage));
 
     const scrub = scrubber(pending.aiConfig);
     switch (step.kind) {
@@ -1304,7 +1306,7 @@ export class AgentSession implements DurableObject {
     const revision = await workspaceRevision(previewFiles(session.files));
     const log = await this.loadTurnLog();
     const budget = pending?.phase.endsWith("infra") ? INFRA_STALL_THRESHOLD_MS : STALL_THRESHOLD_MS;
-    return sessionDiagnostics(session, pending, log, revision, Date.now(), budget);
+    return sessionDiagnostics(session, pending, log, revision, Date.now(), budget, await this.readTasks());
   }
 
   /** Read stored state only. Do not call activePendingTurn(): that method may

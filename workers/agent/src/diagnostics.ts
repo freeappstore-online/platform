@@ -2,11 +2,13 @@ import { readActivity, safeActivityPath, type ToolActivity } from "../../../pack
 import { failedToolResult } from "./activity";
 import { checksFromReport, explainChecks, readCheckDiagnostic } from "./check-diagnostics";
 import type { DeployStatus } from "./deploy";
+import type { PromptTask } from "./prompt-tasks";
 import type { Message } from "./providers/types";
 import type { PreviewDiagnostics } from "./workspace";
 
 const MAX_STEPS = 30;
 const MAX_ERRORS = 10;
+const MAX_TURNS = 10;
 const timestamp = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
 const isoTime = (value: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value) ? value : null);
 const safeAppId = (value: string | null) => (value && /^[a-z][a-z0-9-]{0,30}$/.test(value) ? value : null);
@@ -239,6 +241,7 @@ export function sessionDiagnostics(
   revision: string,
   now: number,
   stallBudget: number,
+  tasks: PromptTask[] = [],
 ) {
   const heartbeat = timestamp(pending?.heartbeat);
   const startedAt = timestamp(pending?.startedAt ?? log?.startedAt);
@@ -270,6 +273,19 @@ export function sessionDiagnostics(
       heartbeatStale: heartbeat === null ? null : now - heartbeat > stallBudget,
     },
     steps: diagnosticSteps(session.messages, log),
+    turns: tasks.slice(-MAX_TURNS).flatMap((task) =>
+      task.usage
+        ? [
+            {
+              id: task.id,
+              status: task.status,
+              startedAt: timestamp(task.startedAt),
+              completedAt: timestamp(task.completedAt),
+              usage: task.usage,
+            },
+          ]
+        : [],
+    ),
     errors: session.errors.slice(-MAX_ERRORS).map((error) => ({
       timestamp: isoTime(error.timestamp),
       source: ["alarm", "chat", "deploy", "follow-up", "agent-empty", "agent-incomplete", "agent-stream"].includes(error.source)

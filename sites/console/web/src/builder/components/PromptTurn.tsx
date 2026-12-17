@@ -30,9 +30,11 @@ export function PromptTurn({
 }) {
   const status = task ? STATUS[task.status] : null;
   const failedChecks = task?.checks?.filter((check) => check.status === "fail") ?? [];
+  const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n));
   const meta = [
     task && seconds(task),
     task?.changedFiles.length ? `${task.changedFiles.length} ${task.changedFiles.length === 1 ? "file" : "files"}` : null,
+    task?.usage && (task.usage.input || task.usage.output) ? `${tokens(task.usage.input)} in · ${tokens(task.usage.output)} out` : null,
     task?.checks?.length ? (failedChecks.length ? `${failedChecks.length} check${failedChecks.length === 1 ? "" : "s"} failed` : "checks passed") : null,
   ].filter(Boolean);
 

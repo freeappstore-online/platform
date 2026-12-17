@@ -1,5 +1,13 @@
 import { readActivity, safeActivityPath, type ToolActivity } from './agent-activity.js';
 
+/** Model tokens a prompt used, summed over its model calls. Cache counts appear when the provider reports them. */
+export interface TaskUsage {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
 /** A server-recorded prompt execution, independent of an app's deployment badge. */
 export interface PromptTask {
   id: string;
@@ -14,6 +22,7 @@ export interface PromptTask {
   deployment?: string;
   truncated?: boolean;
   checks?: Array<{ name: string; status: 'pass' | 'fail' }>;
+  usage?: TaskUsage;
 }
 
 export const MAX_PROMPT_TASKS = 50;
@@ -48,6 +57,22 @@ export function boundPromptTask(task: PromptTask): PromptTask {
     bounded.truncated = true;
   }
   return bounded;
+}
+
+const count = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+
+function readTaskUsage(value: unknown): { usage: TaskUsage } | Record<string, never> {
+  if (!value || typeof value !== 'object') return {};
+  const usage = value as Record<string, unknown>;
+  return {
+    usage: {
+      input: count(usage.input),
+      output: count(usage.output),
+      ...(count(usage.cacheRead) ? { cacheRead: count(usage.cacheRead) } : {}),
+      ...(count(usage.cacheWrite) ? { cacheWrite: count(usage.cacheWrite) } : {}),
+    },
+  };
 }
 
 export function readPromptTask(value: unknown): PromptTask | null {
@@ -97,6 +122,7 @@ export function readPromptTask(value: unknown): PromptTask | null {
         return safe ? [safe] : [];
       })
       .slice(0, 50),
+    ...readTaskUsage(task.usage),
     ...(typeof task.deployment === 'string' &&
     ['provisioning', 'pushing', 'building', 'verifying', 'deploying', 'live', 'error'].includes(
       task.deployment,

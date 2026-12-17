@@ -1,5 +1,5 @@
 import { readActivity, safeActivityPath, type ToolActivity } from "../../../packages/cli/src/lib/agent-activity";
-import { MAX_TASK_ACTIVITIES, type PromptTask } from "../../../packages/cli/src/lib/prompt-tasks";
+import { MAX_TASK_ACTIVITIES, type PromptTask, type TaskUsage } from "../../../packages/cli/src/lib/prompt-tasks";
 
 export { MAX_PROMPT_TASKS, type PromptTask } from "../../../packages/cli/src/lib/prompt-tasks";
 export const TASK_IDS_KEY = "promptTaskIds";
@@ -68,4 +68,14 @@ export function taskChanges(task: PromptTask, before: Record<string, string>, af
       return safe ? [safe] : [];
     });
   return { ...task, changedFiles: [...new Set([...task.changedFiles, ...changed])].slice(0, 50) };
+}
+
+/** Add one model call's tokens to the prompt's running total. */
+export function taskUsage(task: PromptTask, more: TaskUsage): PromptTask {
+  const total: TaskUsage = { ...(task.usage ?? { input: 0, output: 0 }) };
+  total.input += more.input;
+  total.output += more.output;
+  if (more.cacheRead) total.cacheRead = (total.cacheRead ?? 0) + more.cacheRead;
+  if (more.cacheWrite) total.cacheWrite = (total.cacheWrite ?? 0) + more.cacheWrite;
+  return { ...task, usage: total };
 }

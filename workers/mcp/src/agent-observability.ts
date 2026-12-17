@@ -24,6 +24,7 @@ type AgentStatus = {
         }>;
       }>;
     };
+    turns?: Array<{ id: string; status: string; usage: { input: number; output: number; cacheRead?: number; cacheWrite?: number } }>;
     errors?: Array<{ code: string; explanation: string; httpStatus?: number }>;
     preview?: {
       revision?: string;
@@ -88,6 +89,12 @@ export function formatAgentStatus(sessionId: string, status: AgentStatus): strin
         );
       if (step.phase === "failed" && !failures.length)
         lines.push(`Step failed: ${step.name}; detailed cause unavailable in retained evidence.`);
+    }
+    for (const turn of diagnostics.turns ?? []) {
+      const { input, output, cacheRead, cacheWrite } = turn.usage;
+      lines.push(
+        `Tokens ${turn.id.slice(0, 8)} (${turn.status}): ${input} in, ${output} out${cacheRead ? `, ${cacheRead} cache read` : ""}${cacheWrite ? `, ${cacheWrite} cache write` : ""}`,
+      );
     }
     for (const error of (diagnostics.errors ?? []).slice(-3))
       lines.push(`Recorded error: ${error.code}${error.httpStatus ? ` (HTTP ${error.httpStatus})` : ""} — ${error.explanation}`);

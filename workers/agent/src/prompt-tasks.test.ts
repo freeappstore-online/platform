@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { boundPromptTask, MAX_TASK_BYTES, readPromptTask, upsertPromptTask } from "../../../packages/cli/src/lib/prompt-tasks";
-import { type PromptTask, taskChanges, taskEvents, taskText } from "./prompt-tasks";
+import { type PromptTask, taskChanges, taskEvents, taskText, taskUsage } from "./prompt-tasks";
 
 const task: PromptTask = {
   id: "00000000-0000-0000-0000-000000000001",
@@ -87,4 +87,12 @@ it("bounds worst-case UTF-8 records below the durable storage value limit", () =
   expect(bounded.status).toBe("running");
   expect(bounded.prompt).toBe(huge.prompt);
   expect(huge.activities).toHaveLength(40);
+});
+
+it("sums model-call usage per prompt and keeps it through restore", () => {
+  const first = taskUsage(task, { input: 1000, output: 100 });
+  const second = taskUsage(first, { input: 500, output: 50, cacheRead: 300 });
+  expect(second.usage).toEqual({ input: 1500, output: 150, cacheRead: 300 });
+  expect(readPromptTask(second)?.usage).toEqual({ input: 1500, output: 150, cacheRead: 300 });
+  expect(readPromptTask({ ...task, usage: "lots" })?.usage).toBeUndefined();
 });
