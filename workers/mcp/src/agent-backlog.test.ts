@@ -92,7 +92,13 @@ describe("agent backlog (#1044)", () => {
   it("shows the budget, a task stopped at its budget, and the orchestrator's publish (#1045)", () => {
     const text = formatBacklog(sid, {
       tasks: [
-        { id: id(1), status: "needs_input", title: "Timer", question: "I stopped this task because it used its step budget.", budgetStop: true },
+        {
+          id: id(1),
+          status: "needs_input",
+          title: "Timer",
+          question: "I stopped this task because it used its step budget.",
+          budgetStop: true,
+        },
         { id: id(2), status: "completed", title: "Publish the draft", origin: "publish" },
       ],
       orchestrator: {
@@ -114,7 +120,9 @@ describe("agent backlog (#1044)", () => {
 
   it("publishes and changes the budget through the orchestrator's own routes", async () => {
     const api = vi.fn(async () => Response.json({ session: { id: sid } }));
-    const agent = vi.fn(async (url: string, _init?: RequestInit) => Response.json(url.endsWith("/history") ? history : history.orchestrator));
+    const agent = vi.fn(async (url: string, _init?: RequestInit) =>
+      Response.json(url.endsWith("/history") ? history : history.orchestrator),
+    );
     const withBinding = { ...context, apiService: binding(api), agentService: binding(agent) };
     await editAgentBacklog(withBinding, sid, { action: "publish" });
     const publish = agent.mock.calls.find(([url]) => (url as string).endsWith("/orchestrator/publish"))!;

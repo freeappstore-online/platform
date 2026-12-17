@@ -78,7 +78,9 @@ export function formatBacklog(sessionId: string, history: BacklogHistory): strin
     const { project, settings, task } = budget;
     lines.push(
       `Budget: project ${project.steps}/${settings.projectSteps} steps, ${project.tokens.toLocaleString("en-US")}/${settings.projectTokens.toLocaleString("en-US")} tokens${budget.paused ? " - REACHED, the backlog is paused (raise it with agent_backlog_edit action budget)" : ""}.` +
-        (task ? ` Latest task: ${task.steps}/${task.stepCap} steps, ${task.tokens.toLocaleString("en-US")}/${task.tokenCap.toLocaleString("en-US")} tokens.` : ""),
+        (task
+          ? ` Latest task: ${task.steps}/${task.stepCap} steps, ${task.tokens.toLocaleString("en-US")}/${task.tokenCap.toLocaleString("en-US")} tokens.`
+          : ""),
     );
   }
   const last = (view.messages ?? []).filter((message) => message.role === "assistant").at(-1);
@@ -254,7 +256,12 @@ export function registerBacklogTools(server: McpServer, context: () => BacklogCo
       if (denied) return denied;
       if (action === "reorder" && !order?.length) return fail("reorder needs order: the upcoming task ids in the new order.");
       if (action === "remove" && !task_id) return fail("remove needs task_id.");
-      const budget: BudgetEdit = { taskSteps: task_steps, taskTokens: task_tokens, projectSteps: project_steps, projectTokens: project_tokens };
+      const budget: BudgetEdit = {
+        taskSteps: task_steps,
+        taskTokens: task_tokens,
+        projectSteps: project_steps,
+        projectTokens: project_tokens,
+      };
       if (action === "budget" && Object.values(budget).every((value) => value === undefined))
         return fail("budget needs at least one of task_steps, task_tokens, project_steps, project_tokens.");
       const edit: BacklogEdit =
@@ -263,8 +270,8 @@ export function registerBacklogTools(server: McpServer, context: () => BacklogCo
           : action === "budget"
             ? { action, budget, provider, model }
             : action === "reorder"
-            ? { action, order: order ?? [] }
-            : { action, task_id: task_id ?? "" };
+              ? { action, order: order ?? [] }
+              : { action, task_id: task_id ?? "" };
       return editAgentBacklog(c, session_id, edit);
     },
   );
