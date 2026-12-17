@@ -1,4 +1,4 @@
-import { IMPORT_MAX_FILES, IMPORT_MAX_TOTAL_BYTES } from "./repo-import";
+import { PROJECT_MAX_BYTES, PROJECT_MAX_FILES } from "./project-limits";
 import { type PreviewDiagnostics, previewFiles, workspaceRevision } from "./workspace";
 
 export const PATCH_MAX_FILES = 50;
@@ -116,8 +116,8 @@ export async function patchWorkspace(request: Request, context: PatchContext): P
       return fail(409, "The workspace revision changed. Read its current revision before patching.");
     const { next, changedPaths } = changedSource(session.files, patch.files);
     if (
-      Object.keys(next).length > IMPORT_MAX_FILES ||
-      Object.values(next).reduce((total, content) => total + encoder.encode(content).length, 0) > IMPORT_MAX_TOTAL_BYTES
+      Object.keys(next).length > PROJECT_MAX_FILES ||
+      Object.values(next).reduce((total, content) => total + encoder.encode(content).length, 0) > PROJECT_MAX_BYTES
     )
       return fail(413, "The patched workspace exceeds its source storage limit.");
     const revision = await workspaceRevision(previewFiles(next));

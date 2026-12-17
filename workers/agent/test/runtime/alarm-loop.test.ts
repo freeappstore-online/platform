@@ -8,6 +8,7 @@
 import { runDurableObjectAlarm, runInDurableObject, evictDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { storedSession } from "./session-files";
 
 const ALICE = { Authorization: "Bearer alice-session" };
 
@@ -108,7 +109,7 @@ describe("alarm loop on a real Durable Object (#41)", () => {
     const id = "alarm-premature";
     await startTurnAndLeave(id, "premature dictionary build");
     await waitForTurnEnd(id, { evictBetween: true });
-    const files = await runInDurableObject(stubFor(id), async (_i, state) => (await state.storage.get<{ files: Record<string, string> }>("session"))?.files);
+    const files = await runInDurableObject(stubFor(id), async (_i, state) => (await storedSession<{ files: Record<string, string> }>(state.storage))?.files);
     expect(files?.["web/src/dictionary.ts"]).toContain("hello");
     const messages = (await history(id)).messages;
     expect(messages.at(-1)?.content).toBe("Done — finished the dictionary.");
@@ -140,7 +141,7 @@ describe("alarm loop on a real Durable Object (#41)", () => {
     await waitForTurnEnd("alarm-closed-tab");
 
     expect(await pendingOf("alarm-closed-tab")).toBeUndefined();
-    const files = await runInDurableObject(stubFor("alarm-closed-tab"), async (_i, state) => (await state.storage.get<{ files: Record<string, string> }>("session"))?.files);
+    const files = await runInDurableObject(stubFor("alarm-closed-tab"), async (_i, state) => (await storedSession<{ files: Record<string, string> }>(state.storage))?.files);
     expect(files?.["web/src/App.tsx"]).toContain("Built");
     const messages = (await history("alarm-closed-tab")).messages;
     expect(messages.at(-1)).toMatchObject({ role: "assistant", content: "Done — built it." });
@@ -288,7 +289,7 @@ describe("deploy turn on a real Durable Object (#38)", () => {
     const messages = (await history(id)).messages;
     expect(messages.at(-1)?.content).toBe("Dictionary repaired and live.");
     expect(messages.flatMap((message) => message.toolCalls ?? []).filter((call) => call.name === "get_build_logs")).toHaveLength(3);
-    const saved = await runInDurableObject(stubFor(id), (_instance, state) => state.storage.get<{ deployStatus: { phase: string }; files: Record<string, string> }>("session"));
+    const saved = await runInDurableObject(stubFor(id), (_instance, state) => storedSession<{ deployStatus: { phase: string } }>(state.storage));
     expect(saved?.deployStatus.phase).toBe("live");
     expect(saved?.files["web/src/App.tsx"]).toContain("Updated title");
     const errors = JSON.parse((await sessionRow(id))!.errors ?? "[]");
@@ -347,7 +348,7 @@ describe("deploy turn on a real Durable Object (#38)", () => {
 
       // What was pushed is now the baseline, so the next push sends only newer edits.
       const saved = await runInDurableObject(stubFor(id), (_i, state) =>
-        state.storage.get<{ files: Record<string, string>; baselineFiles: Record<string, string> }>("session"),
+        storedSession(state.storage),
       );
       expect(saved?.files["web/src/App.tsx"]).toContain("Updated title");
       expect(saved?.baselineFiles).toEqual(saved?.files);

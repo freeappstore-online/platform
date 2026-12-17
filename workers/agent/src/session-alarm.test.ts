@@ -8,6 +8,7 @@ import type { StepOutcome } from "./agent";
 import { runAgentStep, STALL_NUDGE, STALL_VISIBLE_ERROR } from "./agent";
 import { getConfig } from "./config";
 import { computeFileDelta } from "./deploy";
+import { fakeKv, savedSession } from "./fake-storage";
 import { executeInfraTool } from "./infra-exec";
 import type { Message } from "./providers/types";
 import { SEARCH_PROGRESS_ERROR } from "./search-progress";
@@ -30,18 +31,14 @@ const API_KEY = "sk-test-secret-123456";
 function fakeState() {
   const store = new Map<string, unknown>();
   let alarmAt: number | null = null;
+  const kv = fakeKv(store);
   const storage = {
-    get: async (k: string) => structuredClone(store.get(k)),
+    ...kv,
     // The write lands a tick later, like real storage I/O, so an un-awaited
     // put is observably not there yet.
-    put: async (k: string, v: unknown) => {
-      const copy = structuredClone(v);
+    put: async (k: string | Record<string, unknown>, v?: unknown) => {
       await new Promise((r) => setTimeout(r, 0));
-      store.set(k, copy);
-    },
-    delete: async (k: string | string[]) => {
-      for (const key of [k].flat()) store.delete(key);
-      return true;
+      await kv.put(k, v);
     },
     setAlarm: async (t: number) => {
       alarmAt = t;
@@ -159,7 +156,7 @@ describe("owner browser workspace", () => {
     expect(snapshot.revision).toMatch(/^[a-f0-9]{64}$/);
     expect(snapshot.appId).toBeNull();
     expect(infraMock).not.toHaveBeenCalled();
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     saved.files["web/src/App.tsx"] = "// saved draft";
     saved.files["web/.env.local"] = "TOKEN=secret";
     store.set("session", saved);
@@ -199,7 +196,7 @@ describe("owner browser workspace", () => {
     expect(pending?.prepared?.systemPrompt).not.toContain("Missing export: Example");
     scriptSteps({ kind: "final", appended: [{ role: "assistant", content: "Fixed" }] });
     await session.alarm();
-    expect((store.get("session") as any).previewDiagnostics).toBeUndefined();
+    expect((savedSession(store) as any).previewDiagnostics).toBeUndefined();
     expect(await (await session.fetch(new Request("https://agent/workspace", { headers }))).json()).toMatchObject({ active: false });
   });
 });
@@ -215,18 +212,18 @@ describe("fresh capability package preparation", () => {
     expect(freshPreview.status).toBe(200);
     expect(((await freshPreview.json()) as { changes: string[] }).changes.join("\n")).toContain("UPDATE package.json");
 
-    const persisted = store.get("session") as { appId: string | null; freshTemplate: boolean; files: Record<string, string> };
+    const persisted = savedSession(store) as { appId: string | null; freshTemplate: boolean; files: Record<string, string> };
     persisted.appId = "generated-app";
     store.set("session", structuredClone(persisted));
     const deployedPreview = await new AgentSession(state, env).fetch(capabilitiesRequest(true));
     const previewBody = (await deployedPreview.json()) as { prerequisites: string[] };
     expect(deployedPreview.status).toBe(200);
     expect(previewBody.prerequisites.join("\n")).toContain("package.json requires @freeappstore/sdk");
-    expect((store.get("session") as typeof persisted).files["package.json"]).not.toContain("@freeappstore/sdk");
+    expect((savedSession(store) as typeof persisted).files["package.json"]).not.toContain("@freeappstore/sdk");
 
     const deployedApply = await new AgentSession(state, env).fetch(capabilitiesRequest(false));
     expect(deployedApply.status).toBe(400);
-    expect((store.get("session") as typeof persisted).files["package.json"]).not.toContain("@freeappstore/sdk");
+    expect((savedSession(store) as typeof persisted).files["package.json"]).not.toContain("@freeappstore/sdk");
   });
 });
 
@@ -322,12 +319,12 @@ describe("alarm()", () => {
     // After one step: progress is persisted and the next step is scheduled.
     const mid = await pendingOf(store);
     expect(mid).toMatchObject({ phase: "main", loopIndex: 1 });
-    expect((store.get("session") as any).files["web/src/App.tsx"]).toBe("export default 1");
+    expect((savedSession(store) as any).files["web/src/App.tsx"]).toBe("export default 1");
     expect(alarmAt()).toBeGreaterThan(Date.now());
 
     await session.alarm();
     expect(store.has("pendingTurn")).toBe(false);
-    const msgs = (store.get("session") as any).messages as Message[];
+    const msgs = (savedSession(store) as any).messages as Message[];
     expect(msgs.map((m) => m.role)).toEqual(["user", "assistant", "tool_result", "assistant"]);
     expect(msgs.at(-1)!.content).toBe("Done — your timer is ready.");
     expect(d1Writes.at(-1)!.messages).toHaveLength(4);
@@ -355,7 +352,7 @@ describe("alarm()", () => {
     const prepared = stepMock.mock.calls[0]![1];
     expect(prepared.messages.map((m) => m.role)).toEqual(["user", "assistant", "tool_result"]);
     expect(store.has("pendingTurn")).toBe(false);
-    expect((store.get("session") as any).messages.at(-1).content).toBe("resumed fine");
+    expect((savedSession(store) as any).messages.at(-1).content).toBe("resumed fine");
   });
 
   it("marks a stale turn stalled: error in session.errors and D1, turn cleared", async () => {
@@ -372,11 +369,11 @@ describe("alarm()", () => {
     await session.alarm();
     expect(stepMock).not.toHaveBeenCalled();
     expect(store.has("pendingTurn")).toBe(false);
-    const errors = (store.get("session") as any).errors;
+    const errors = (savedSession(store) as any).errors;
     expect(errors.at(-1)).toMatchObject({ source: "alarm" });
     expect(errors.at(-1).message).toMatch(/stalled/i);
     expect(d1Writes.at(-1)!.errors.at(-1)!.source).toBe("alarm");
-    expect((store.get("session") as any).messages.at(-1).content).toMatch(/^Error: Build stalled/);
+    expect((savedSession(store) as any).messages.at(-1).content).toMatch(/^Error: Build stalled/);
   });
 
   it("marks a hung upstream stalled within STALL_THRESHOLD_MS", async () => {
@@ -400,7 +397,7 @@ describe("alarm()", () => {
     await running;
 
     expect(store.has("pendingTurn")).toBe(false);
-    expect((store.get("session") as any).errors.at(-1)).toMatchObject({ source: "alarm" });
+    expect((savedSession(store) as any).errors.at(-1)).toMatchObject({ source: "alarm" });
   });
 
   it("clears a turn whose alarm was lost, so it cannot lock the session", async () => {
@@ -415,7 +412,7 @@ describe("alarm()", () => {
     const second = await new AgentSession(state, env).fetch(chatRequest("try again"));
     await second.body?.cancel();
     expect(second.status).toBe(200);
-    expect((store.get("session") as any).errors.some((e: any) => e.source === "alarm")).toBe(true);
+    expect((savedSession(store) as any).errors.some((e: any) => e.source === "alarm")).toBe(true);
     expect((await pendingOf(store))!.message).toBe("try again");
   });
 
@@ -449,7 +446,7 @@ describe("alarm()", () => {
       await ctx.onAppDeployed("timer", "Timer");
       await ctx.onDeployStatus({ phase: "live", appUrl: "https://timer.freeappstore.online" });
       // The awaited put has landed in storage before the tool moves on.
-      sawPersistedStatus = (store.get("session") as any).deployStatus?.phase;
+      sawPersistedStatus = (savedSession(store) as any).deployStatus?.phase;
       return "Deployed timer";
     });
 
@@ -460,12 +457,12 @@ describe("alarm()", () => {
     expect(await pendingOf(store)).toMatchObject({ phase: "followup" });
     await drain(session, store);
 
-    const msgs = (store.get("session") as any).messages as Message[];
+    const msgs = (savedSession(store) as any).messages as Message[];
     expect(msgs.map((m) => m.role)).toEqual(["user", "assistant", "tool_result", "user", "assistant"]);
     expect(msgs[2]!.toolResults).toEqual([{ id: "d1", content: "Deployed timer", isError: false }]);
     expect(msgs[3]!.content).toContain('Original user request: "build me a timer"');
     expect(msgs[3]!.content).toContain("report the confirmed outcome");
-    expect((store.get("session") as any).appId).toBe("timer");
+    expect((savedSession(store) as any).appId).toBe("timer");
     const types = latestTurnLog(store).events.map((e: any) => e.type);
     expect(types).toContain("deploy_status");
     expect(types.at(-1)).toBe("done");
@@ -622,7 +619,7 @@ describe("turn-loop robustness (#599)", () => {
     return { session, store, d1Writes };
   }
   const saved = (store: Map<string, unknown>) =>
-    store.get("session") as { messages: Message[]; errors: Array<{ source: string; message: string }> };
+    savedSession(store) as { messages: Message[]; errors: Array<{ source: string; message: string }> };
 
   it("does not call a long reply stalled while it keeps streaming", async () => {
     const { session, store } = await started();
@@ -705,8 +702,8 @@ describe("turn-loop robustness (#599)", () => {
     });
     release({ kind: "final", appended: [assistant("old provider late reply")] });
     await running;
-    expect((store.get("session") as any).files["web/src/late.ts"]).toBeUndefined();
-    expect(JSON.stringify((store.get("session") as any).messages)).not.toContain("old provider late reply");
+    expect((savedSession(store) as any).files["web/src/late.ts"]).toBeUndefined();
+    expect(JSON.stringify((savedSession(store) as any).messages)).not.toContain("old provider late reply");
     expect(store.get(`promptTask:${oldTurnId}`)).toEqual(stopped);
     expect(store.get(`promptTask:${newTurnId}`)).toMatchObject({ status: "running" });
     expect((await pendingOf(store))!.turnId).toBe(newTurnId);
@@ -810,7 +807,7 @@ describe("turn-loop robustness (#599)", () => {
     });
     await drain(session, store);
     expect(stepMock).toHaveBeenCalledTimes(7);
-    expect((store.get("session") as any).files["web/src/App.tsx"]).toBe("fixed");
+    expect((savedSession(store) as any).files["web/src/App.tsx"]).toBe("fixed");
     expect(saved(store).messages.at(-1)?.content).toBe("Fixed and live");
     expect(sent[4]!.at(-1)?.content).toContain(goal);
     expect(sent[4]!.at(-1)?.content).toContain("still unresolved");
@@ -965,7 +962,7 @@ describe("read-only stall nudge (#37)", () => {
 
     expect(sent).toHaveLength(4);
     expect(sent[2].at(-1)).toMatchObject({ role: "user", content: STALL_NUDGE });
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     expect(saved.files["web/src/App.tsx"]).toBe("<main/>");
     expect(saved.messages).toContainEqual(expect.objectContaining({ role: "user", content: STALL_NUDGE, internal: true }));
     expect(saved.errors.some((e: any) => e.source === "agent-empty")).toBe(false);
@@ -983,7 +980,7 @@ describe("read-only stall nudge (#37)", () => {
     await drain(session, store);
 
     expect(sent).toHaveLength(3); // exactly one nudge, no loop
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     expect(saved.messages.at(-1)).toMatchObject({ role: "assistant", content: STALL_VISIBLE_ERROR });
     expect(saved.errors.at(-1)).toMatchObject({ source: "agent-incomplete" });
     const events = latestTurnLog(store).events;
@@ -998,7 +995,7 @@ describe("repeated project searches stop with an honest unfinished outcome (#997
     const { env, d1Writes } = fakeEnv();
     const seed = new AgentSession(state, env);
     await seed.fetch(new Request("https://agent/workspace", { headers: { Authorization: "Bearer tok", "X-Session-Id": "sess-1" } }));
-    const project = store.get("session") as any;
+    const project = savedSession(store) as any;
     project.appId = "pantry-tracker";
     project.files["web/src/index.css"] = ":root { color: green; }";
     store.set("session", project);
@@ -1021,7 +1018,7 @@ describe("repeated project searches stop with an honest unfinished outcome (#997
     for (let i = 0; i < 8; i++) await new AgentSession(state, env).alarm();
     expect(stepMock).toHaveBeenCalledTimes(8);
     expect(store.has("pendingTurn")).toBe(false);
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     const recovery = saved.messages.filter(
       (m: Message) => m.internal && m.content.includes("Repeated searches have returned no new project evidence"),
     );
@@ -1052,8 +1049,8 @@ describe("repeated project searches stop with an honest unfinished outcome (#997
     );
     await drain(session, store);
     expect(stepMock).toHaveBeenCalledTimes(6);
-    expect((store.get("session") as any).files["web/src/index.css"]).toContain("overflow-wrap");
-    expect((store.get("session") as any).errors.some((error: any) => error.message.includes("Search stopped because"))).toBe(false);
+    expect((savedSession(store) as any).files["web/src/index.css"]).toContain("overflow-wrap");
+    expect((savedSession(store) as any).errors.some((error: any) => error.message.includes("Search stopped because"))).toBe(false);
   });
 
   it("does not block a requested deployment after a batch of empty searches", async () => {
@@ -1075,7 +1072,7 @@ describe("repeated project searches stop with an honest unfinished outcome (#997
     });
     await drain(session, store);
     expect(infraMock).toHaveBeenCalledTimes(1);
-    expect((store.get("session") as any).errors.some((error: any) => error.message.includes("Search stopped because"))).toBe(false);
+    expect((savedSession(store) as any).errors.some((error: any) => error.message.includes("Search stopped because"))).toBe(false);
   });
 });
 
@@ -1097,7 +1094,7 @@ describe("deploy failures are persisted for the session and admin (#11)", () => 
   }
 
   function expectFailureRecorded(store: Map<string, unknown>, d1Writes: ReturnType<typeof fakeEnv>["d1Writes"]) {
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     expect(saved.deployStatus).toEqual({ phase: "error", error: REASON });
     expect(saved.errors).toContainEqual(expect.objectContaining({ source: "deploy", message: REASON }));
     expect(saved.deployLog.at(-1)).toMatchObject({ phase: "error", detail: REASON });
@@ -1130,14 +1127,14 @@ describe("trimming past MAX_FILES never becomes a deletion (#12)", () => {
   const many = Object.fromEntries(Array.from({ length: 205 }, (_, i) => [`src/f${i}.ts`, "x"]));
 
   function seed(store: Map<string, unknown>) {
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     saved.files = { ...many };
     saved.baselineFiles = { ...many };
     store.set("session", saved);
   }
 
   function expectNoDeletions(store: Map<string, unknown>) {
-    const after = store.get("session") as any;
+    const after = savedSession(store) as any;
     expect(Object.keys(after.files)).toHaveLength(200);
     const delta = computeFileDelta(new Map(Object.entries(after.files)), new Map(Object.entries(after.baselineFiles)));
     expect([...delta.entries()].filter(([, v]) => v === null)).toEqual([]);
@@ -1215,7 +1212,7 @@ describe("AI usage persistence (#16)", () => {
 
     await drain(new AgentSession(state, env), store);
 
-    expect((store.get("session") as any).tokenUsage).toEqual({ input: 2300, output: 250 });
+    expect((savedSession(store) as any).tokenUsage).toEqual({ input: 2300, output: 250 });
     expect(usageWrite(stmts)?.binds).toEqual([2300, 250, "anthropic", "claude-sonnet-4-6", "grant", "sess-1"]);
   });
 
@@ -1236,7 +1233,7 @@ describe("AI usage persistence (#16)", () => {
     const res = await new AgentSession(state, env).fetch(req);
 
     expect(res.status).toBe(400);
-    expect((store.get("session") as any).aiSource).toBe("grant_unfunded");
+    expect((savedSession(store) as any).aiSource).toBe("grant_unfunded");
     expect(usageWrite(stmts)?.binds.slice(2, 5)).toEqual(["anthropic", "claude-sonnet-4-6", "grant_unfunded"]);
   });
 
@@ -1265,7 +1262,7 @@ describe("AI usage persistence (#16)", () => {
     await drain(new AgentSession(state, env), store);
 
     expect(store.has("pendingTurn")).toBe(false);
-    expect((store.get("session") as any).messages.at(-1).content).toBe("Done — still fine.");
+    expect((savedSession(store) as any).messages.at(-1).content).toBe("Done — still fine.");
     expect(stmts.some((s) => s.sql.includes("SET messages = ?"))).toBe(true);
   });
 });
@@ -1289,7 +1286,7 @@ describe("connected starter session selection (#368)", () => {
       }),
     );
     await res.body?.cancel();
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     expect(saved.preset).toBe("connected");
     expect(saved.archetype).toBe("tracker");
     expect(saved.files["web/src/App.tsx"]).toContain("<ConnectedDraft app={fas} />");
@@ -1298,7 +1295,7 @@ describe("connected starter session selection (#368)", () => {
     store.set("session", saved);
     const next = await new AgentSession(state, env).fetch(new Request("https://agent/files", { headers }));
     await next.body?.cancel();
-    expect((store.get("session") as any).files["web/src/App.tsx"]).toBe("// customized app");
+    expect((savedSession(store) as any).files["web/src/App.tsx"]).toBe("// customized app");
   });
 });
 
@@ -1336,7 +1333,7 @@ describe("durable per-prompt task history (#996)", () => {
     const session = new AgentSession(state, env);
     const res = await session.fetch(chatRequest("Fix all wrapping"));
     await res.body?.cancel();
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     saved.appId = "existing";
     saved.deployStatus = { phase: "live", appUrl: "https://existing.freeappstore.online" };
     store.set("session", saved);
@@ -1354,5 +1351,116 @@ describe("durable per-prompt task history (#996)", () => {
     expect(body.tasks[0]).toMatchObject({ status: "failed", reason: SEARCH_PROGRESS_ERROR });
     expect(body.tasks[0].deployment).toBeUndefined();
     expect(body.deployStatus.phase).toBe("live");
+  });
+});
+
+describe("per-file storage (#1032)", () => {
+  const headers = { Authorization: "Bearer tok", "X-Session-Id": "sess-1" };
+  const MB = 1024 * 1024;
+
+  /** Records every key put, and refuses any one value over the real 2 MB limit. */
+  function trackPuts(state: DurableObjectState) {
+    const keys: string[] = [];
+    const put = state.storage.put.bind(state.storage) as (k: string | Record<string, unknown>, v?: unknown) => Promise<void>;
+    (state.storage as any).put = async (k: string | Record<string, unknown>, v?: unknown) => {
+      for (const [key, value] of typeof k === "string" ? [[k, v] as const] : Object.entries(k)) {
+        expect(JSON.stringify(value).length).toBeLessThan(2 * MB);
+        keys.push(key);
+      }
+      return put(k, v);
+    };
+    return keys;
+  }
+
+  const open = (session: AgentSession) => session.fetch(new Request("https://agent/workspace", { headers }));
+
+  it("keeps file bodies out of the session record and writes only changed files", async () => {
+    const { state, store } = fakeState();
+    const { env } = fakeEnv();
+    const session = new AgentSession(state, env);
+    await open(session);
+    const record = store.get("session") as any;
+    expect(record.files).toBeUndefined();
+    expect(record.baselineFiles).toBeUndefined();
+    expect(record.fileIndex.files).toContain("web/src/App.tsx");
+    expect(typeof store.get("file:web/src/App.tsx")).toBe("string");
+    expect(store.get("base:web/src/App.tsx")).toBe(store.get("file:web/src/App.tsx"));
+
+    const puts = trackPuts(state);
+    scriptSteps({ kind: "final", appended: [assistant("done")] });
+    stepMock.mockImplementationOnce(async (_c, _p, files) => {
+      files.set("web/src/New.tsx", "export const New = 1;");
+      files.delete("web/src/index.css");
+      return { kind: "final", appended: [assistant("done")] } as StepOutcome;
+    });
+    await (await session.fetch(chatRequest())).body?.cancel();
+    await drain(session, store);
+
+    expect(puts).toContain("file:web/src/New.tsx");
+    expect(puts.filter((k) => k.startsWith("file:") || k.startsWith("base:"))).toEqual(["file:web/src/New.tsx"]);
+    expect(store.has("file:web/src/index.css")).toBe(false);
+    // The deleted file is still in the baseline: a deploy pushes it as a deletion.
+    expect(store.has("base:web/src/index.css")).toBe(true);
+    const reloaded = savedSession(store);
+    const delta = computeFileDelta(new Map(Object.entries(reloaded.files)), new Map(Object.entries(reloaded.baselineFiles)));
+    expect([...delta.keys()]).toEqual(["web/src/New.tsx", "web/src/index.css"]);
+    expect(delta.get("web/src/index.css")).toBeNull();
+  });
+
+  it("splits a session saved with inline files into per-file keys", async () => {
+    const { state, store } = fakeState();
+    const { env } = fakeEnv();
+    store.set("session", {
+      messages: [],
+      files: { "web/src/App.tsx": "// legacy draft", "README.md": "hi" },
+      baselineFiles: { "web/src/App.tsx": "// base", "README.md": "hi" },
+      tokenUsage: { input: 0, output: 0 },
+      deployStatus: null,
+      deployLog: [],
+      appId: "legacy-app",
+      appName: "Legacy",
+      errors: [],
+      ownerId: "u1",
+      ownerLogin: "alice",
+      tokenHash: null,
+      tokenValidatedAt: null,
+      sessionId: "sess-1",
+    });
+    const body = (await (await open(new AgentSession(state, env))).json()) as any;
+    expect(body.files["web/src/App.tsx"]).toBe("// legacy draft");
+
+    const record = store.get("session") as any;
+    expect(record.files).toBeUndefined();
+    expect(record.baselineFiles).toBeUndefined();
+    expect(record.fileIndex).toEqual({ files: ["web/src/App.tsx", "README.md"], baseline: ["web/src/App.tsx", "README.md"] });
+    expect(store.get("file:web/src/App.tsx")).toBe("// legacy draft");
+    expect(store.get("base:web/src/App.tsx")).toBe("// base");
+    expect(record.appId).toBe("legacy-app");
+
+    // A fresh instance reads the split form back to the same files and baseline.
+    const again = savedSession(store);
+    expect(again.files).toEqual({ "web/src/App.tsx": "// legacy draft", "README.md": "hi" });
+    expect(again.baselineFiles["web/src/App.tsx"]).toBe("// base");
+  });
+
+  it("persists a project well past the old 2 MB single-value limit", async () => {
+    const { state, store } = fakeState();
+    const { env } = fakeEnv();
+    trackPuts(state);
+    const session = new AgentSession(state, env);
+    await open(session);
+    const big = "x".repeat(400_000);
+    scriptSteps({ kind: "final", appended: [assistant("done")] });
+    stepMock.mockImplementationOnce(async (_c, _p, files) => {
+      for (let i = 0; i < 10; i++) files.set(`web/src/big${i}.ts`, big);
+      return { kind: "final", appended: [assistant("done")] } as StepOutcome;
+    });
+    await (await session.fetch(chatRequest())).body?.cancel();
+    await drain(session, store);
+
+    const reloaded = await new AgentSession(state, env).fetch(new Request("https://agent/workspace", { headers }));
+    const files = ((await reloaded.json()) as any).files as Record<string, string>;
+    expect(Object.keys(files).filter((p) => p.startsWith("web/src/big"))).toHaveLength(10);
+    expect(files["web/src/big9.ts"]).toBe(big);
   });
 });

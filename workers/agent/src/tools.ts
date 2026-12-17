@@ -3,6 +3,7 @@ import { registry, resolveCapabilities } from "../../../packages/cli/src/lib/cap
 import { checksFromReport } from "./check-diagnostics";
 import { runComplianceCheck } from "./compliance";
 import type { StoreConfig } from "./config";
+import { projectLimitError } from "./project-limits";
 import type { ToolCall, ToolDef, ToolResult } from "./providers/types";
 import { applyCapabilitiesToTemplate } from "./template";
 
@@ -411,6 +412,8 @@ export async function executeTool(
       }
       const bytes = byteLength(content);
       if (bytes > MAX_FILE_BYTES) return { id, content: fileTooLarge(path, bytes), isError: true };
+      const overLimit = projectLimitError(files, path, content);
+      if (overLimit) return { id, content: `Error: ${overLimit}`, isError: true };
       files.set(path, content);
       return { id, content: `Wrote ${path} (${bytes} bytes)` };
     }
@@ -466,6 +469,8 @@ export async function executeTool(
       }
       const bytes = byteLength(text);
       if (bytes > MAX_FILE_BYTES) return { id, content: `${fileTooLarge(path, bytes)} No changes were made.`, isError: true };
+      const overLimit = projectLimitError(files, path, text);
+      if (overLimit) return { id, content: `Error: ${overLimit} No changes were made.`, isError: true };
       files.set(path, text);
       return { id, content: `Edited ${path} (${edits.length} ${edits.length === 1 ? "edit" : "edits"}, ${bytes} bytes)` };
     }

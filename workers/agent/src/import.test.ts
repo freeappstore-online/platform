@@ -2,6 +2,8 @@
 // AgentSession /import route; the platform auth API, D1 and GitHub are faked.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeKv, savedSession } from "./fake-storage";
+
 import { IMPORT_MAX_FILE_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_TOTAL_BYTES } from "./repo-import";
 import { AgentSession } from "./session";
 
@@ -20,12 +22,7 @@ type Repo = Record<string, string>;
 function fakeState() {
   const store = new Map<string, unknown>();
   const storage = {
-    get: async (k: string) => structuredClone(store.get(k)),
-    put: async (k: string, v: unknown) => void store.set(k, structuredClone(v)),
-    delete: async (k: string | string[]) => {
-      for (const key of [k].flat()) store.delete(key);
-      return true;
-    },
+    ...fakeKv(store),
     setAlarm: async () => {},
     getAlarm: async () => null,
     deleteAlarm: async () => {},
@@ -108,7 +105,7 @@ describe("POST /import — who may open an app (#12)", () => {
 
     expect(status).toBe(200);
     expect(body).toEqual({ ok: true, appId: "dict", appUrl: "https://dict.freeappstore.online", appName: "Dictionary", fileCount: 3 });
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     // The repo's files, not the scaffold; no workflows, lockfiles, vendor or binaries.
     expect(Object.keys(saved.files).sort()).toEqual(["package.json", "web/src/App.tsx", "web/src/index.css"]);
     expect(saved.files["web/src/App.tsx"]).toContain("Dictionary");
@@ -132,7 +129,7 @@ describe("POST /import — who may open an app (#12)", () => {
     const session = new AgentSession(state, fakeEnv(ADMIN, { dict: ["alice", null] }));
 
     expect((await importApp(session, "dict")).status).toBe(200);
-    expect((store.get("session") as any).appId).toBe("dict");
+    expect((savedSession(store) as any).appId).toBe("dict");
   });
 
   it("anyone else is refused, and the session is left untouched", async () => {
@@ -143,7 +140,7 @@ describe("POST /import — who may open an app (#12)", () => {
 
     expect(status).toBe(403);
     expect(body.error).toMatch(/do not own "dict"/);
-    const saved = store.get("session") as any;
+    const saved = savedSession(store) as any;
     expect(saved.appId).toBeNull();
     expect(saved.files["web/src/App.tsx"]).not.toContain("Dictionary");
   });
@@ -188,7 +185,7 @@ describe("POST /import — who may open an app (#12)", () => {
 
     expect(status).toBe(409);
     expect(body.error).toMatch(/different app/);
-    expect((store.get("session") as any).appId).toBe("dict");
+    expect((savedSession(store) as any).appId).toBe("dict");
   });
 });
 
@@ -203,7 +200,7 @@ describe("POST /import — only a console session (#495)", () => {
     const { status } = await importApp(session, "dict");
 
     expect(status).toBe(401);
-    expect((store.get("session") as any)?.ownerId ?? null).toBeNull();
+    expect((savedSession(store) as any)?.ownerId ?? null).toBeNull();
   });
 
   it("re-validates a token cached before #495 instead of trusting the cache", async () => {
@@ -228,7 +225,7 @@ describe("POST /import — limits (#12)", () => {
     const { state, store } = fakeState();
     const session = new AgentSession(state, fakeEnv(ALICE, { dict: ["alice", null] }));
     const result = await importApp(session, "dict");
-    return { ...result, saved: store.get("session") as any };
+    return { ...result, saved: savedSession(store) as any };
   }
 
   it("refuses a file over the per-file cap, naming it", async () => {
@@ -239,11 +236,14 @@ describe("POST /import — limits (#12)", () => {
   });
 
   it("refuses a repo over the total size cap", async () => {
-    const repo: Repo = { "a.ts": "a", "b.ts": "b" };
-    const half = Math.ceil(IMPORT_MAX_TOTAL_BYTES / 2) + 1;
-    const { status, body } = await importWith(repo, { "a.ts": half, "b.ts": half });
+    const count = Math.ceil(IMPORT_MAX_TOTAL_BYTES / IMPORT_MAX_FILE_BYTES) + 1;
+    const names = Array.from({ length: count }, (_, i) => `f${i}.ts`);
+    const { status, body } = await importWith(
+      Object.fromEntries(names.map((n) => [n, "x"])),
+      Object.fromEntries(names.map((n) => [n, IMPORT_MAX_FILE_BYTES])),
+    );
     expect(status).toBe(400);
-    expect(body.error).toMatch(/KB of source; at most 750 KB can be imported/);
+    expect(body.error).toMatch(/KB of source; at most 5120 KB can be imported/);
   });
 
   it("refuses a repo with too many source files", async () => {

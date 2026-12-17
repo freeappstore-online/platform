@@ -30,6 +30,7 @@ import type { DeployEnv, DeployStatus } from "./deploy";
 import { sessionDiagnostics } from "./diagnostics";
 import type { Env } from "./index";
 import { editAccess, executeInfraTool, readAppOwner } from "./infra-exec";
+import { PROJECT_MAX_FILES } from "./project-limits";
 import { buildProjectMap } from "./project-map";
 import { MAX_PROMPT_TASKS, type PromptTask, TASK_IDS_KEY, taskChanges, taskEvents, taskKey, taskText, taskUsage } from "./prompt-tasks";
 import { AI_SOURCES, type AIConfig, type AiSource, type Message, type TokenUsage, type ToolCall, type ToolResult } from "./providers/types";
@@ -58,9 +59,10 @@ interface ErrorEntry {
 }
 
 const MAX_MESSAGES = 200;
-/** Stored transcript size. The whole session is one storage value (2 MB limit)
- *  that also holds up to 2 x 750 KB of files, and a write_file call carries the
- *  file body. The model is sent at most 80k characters of history anyway (#599). */
+/** Stored transcript size. The session record (this transcript plus small
+ *  metadata) is one storage value with a 2 MB limit; files live under their own
+ *  keys (#1032). A write_file call carries the file body. The model is sent at
+ *  most 80k characters of history anyway (#599). */
 const MAX_MESSAGE_CHARS = 400_000;
 const EMPTY_REPLY_ERROR = "The model stopped without a reply. Send a message to continue.";
 
@@ -83,9 +85,12 @@ function capMessages(session: { messages: Message[] }): number {
   if (drop > 0) session.messages = session.messages.slice(drop);
   return drop;
 }
-/** Files a session tracks. Matches the import cap (IMPORT_MAX_FILES); storage
- *  is bounded by the import byte cap, not by this count. */
-const MAX_FILES = 200;
+const MAX_FILES = PROJECT_MAX_FILES;
+/** Each working and baseline file is its own storage value (#1032). */
+const FILE_PREFIX = "file:";
+const BASELINE_PREFIX = "base:";
+/** storage.put / delete take at most 128 keys per call. */
+const STORAGE_BATCH = 128;
 const MAX_ERRORS = 50;
 
 interface DeployLogEntry {
@@ -93,6 +98,15 @@ interface DeployLogEntry {
   phase: string;
   detail: string;
 }
+
+/** The "session" value: SessionState without file bodies, plus the paths they
+ *  are stored under. Sessions saved before #1032 carry `files` and
+ *  `baselineFiles` inline and no `fileIndex`. */
+type StoredSession = Omit<SessionState, "files" | "baselineFiles"> & {
+  files?: Record<string, string>;
+  baselineFiles?: Record<string, string>;
+  fileIndex?: { files: string[]; baseline: string[] };
+};
 
 interface SessionState {
   messages: Message[];
@@ -270,6 +284,10 @@ export class AgentSession implements DurableObject {
   private env: Env;
   private config: StoreConfig;
   private session: SessionState | null = null;
+  private loading?: Promise<SessionState>;
+  /** What is stored under the per-file keys right now, so a save writes only the difference (#1032). */
+  private persistedFiles = new Map<string, string>();
+  private persistedBaseline = new Map<string, string>();
   /** Alarm path: events emitted since the last flush to storage. */
   private eventBuffer: { turnId: string; events: TurnEvent[]; lastFlush: number } | null = null;
   /** Date.now() at the running step's last emitted event. */
@@ -327,11 +345,20 @@ export class AgentSession implements DurableObject {
 
   private async load(): Promise<SessionState> {
     if (this.session) return this.session;
-    const stored = await this.state.storage.get<SessionState>("session");
+    this.loading ??= this.readSession().finally(() => {
+      this.loading = undefined;
+    });
+    return this.loading;
+  }
+
+  private async readSession(): Promise<SessionState> {
+    const stored = await this.state.storage.get<StoredSession>("session");
     // A fresh session stays in memory until something saves it (binding its
     // owner does). Persisting it here let any unauthenticated request create a
     // stored session for any id (#741).
-    this.session = stored ?? this.freshSession();
+    const legacy = !!stored && !stored.fileIndex;
+    const session = stored ? await this.withFiles(stored) : this.freshSession();
+    this.session = session;
     // Migrate old sessions
     if (!this.session.errors) this.session.errors = [];
     if (!this.session.deployLog) this.session.deployLog = [];
@@ -345,12 +372,64 @@ export class AgentSession implements DurableObject {
     this.session.preset = this.session.preset === "connected" ? "connected" : "standalone";
     if (!this.session.baselineFiles)
       this.session.baselineFiles = { ...getTemplateFiles(this.config, this.session.archetype, this.session.preset) };
+    // A session saved with its files inline is split into per-file keys now.
+    if (legacy) await this.save();
     return this.session;
   }
 
+  /** Read the per-file keys back into `files` / `baselineFiles`. Keys the
+   *  record does not list (a save that died midway) are ignored and cleaned up
+   *  by the next save. */
+  private async withFiles(stored: StoredSession): Promise<SessionState> {
+    const { fileIndex, ...rest } = stored;
+    this.persistedFiles = new Map();
+    this.persistedBaseline = new Map();
+    if (!fileIndex) return { ...rest, files: stored.files ?? {}, baselineFiles: stored.baselineFiles as Record<string, string> };
+    const read = async (prefix: string, into: Map<string, string>): Promise<void> => {
+      for (const [key, content] of await this.state.storage.list<string>({ prefix })) into.set(key.slice(prefix.length), content);
+    };
+    await Promise.all([read(FILE_PREFIX, this.persistedFiles), read(BASELINE_PREFIX, this.persistedBaseline)]);
+    const pick = (stored: Map<string, string>, paths: string[]): Record<string, string> =>
+      Object.fromEntries(paths.filter((path) => stored.has(path)).map((path) => [path, stored.get(path) as string]));
+    return { ...rest, files: pick(this.persistedFiles, fileIndex.files), baselineFiles: pick(this.persistedBaseline, fileIndex.baseline) };
+  }
+
+  /** Persist the session: only the files that changed since the last save get
+   *  written, removed ones are deleted, and the small record goes last so it
+   *  never lists a file that was not stored. */
   private async save(): Promise<void> {
-    if (this.session) {
-      await this.state.storage.put("session", this.session);
+    const session = this.session;
+    if (!session) return;
+    const puts: Record<string, string> = {};
+    const deletes: string[] = [];
+    const diff = (prefix: string, current: Record<string, string>, persisted: Map<string, string>): void => {
+      for (const [path, content] of Object.entries(current)) {
+        if (persisted.get(path) === content) continue;
+        puts[prefix + path] = content;
+        persisted.set(path, content);
+      }
+      for (const path of [...persisted.keys()]) {
+        if (path in current) continue;
+        deletes.push(prefix + path);
+        persisted.delete(path);
+      }
+    };
+    // Settled before the first await so a concurrent save diffs against this one.
+    diff(FILE_PREFIX, session.files, this.persistedFiles);
+    diff(BASELINE_PREFIX, session.baselineFiles, this.persistedBaseline);
+    const { files, baselineFiles, ...record } = session;
+    const stored: StoredSession = { ...record, fileIndex: { files: Object.keys(files), baseline: Object.keys(baselineFiles) } };
+    try {
+      const entries = Object.entries(puts);
+      for (let i = 0; i < entries.length; i += STORAGE_BATCH)
+        await this.state.storage.put(Object.fromEntries(entries.slice(i, i + STORAGE_BATCH)));
+      await this.state.storage.put("session", stored);
+      for (let i = 0; i < deletes.length; i += STORAGE_BATCH) await this.state.storage.delete(deletes.slice(i, i + STORAGE_BATCH));
+    } catch (error) {
+      // Unknown what landed: rewrite every file on the next save.
+      this.persistedFiles.clear();
+      this.persistedBaseline.clear();
+      throw error;
     }
   }
 
@@ -1167,7 +1246,7 @@ export class AgentSession implements DurableObject {
             session.deployStatus = status;
             this.logDeploy(status.phase, deployStatusDetail(status));
             if (status.phase === "error") this.logError("deploy", status.error);
-            await this.state.storage.put("session", session);
+            await this.save();
             await emit({ type: "deploy_status", data: JSON.stringify(status) });
             if (status.phase === "live" || status.phase === "error") {
               await this.sendPush(status.phase === "live" ? "Your build is live!" : "Build failed");
@@ -1180,7 +1259,7 @@ export class AgentSession implements DurableObject {
             session.appName = name;
             session.deployStatus = { phase: "provisioning", steps: [] };
             this.logDeploy("provisioning", `Starting deploy for ${name} (${id})`);
-            await this.state.storage.put("session", session);
+            await this.save();
           },
         });
       } catch (err) {

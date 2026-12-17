@@ -1,12 +1,10 @@
 /** Read an existing app's repo into a VibeCode session (#12). */
+import { PROJECT_MAX_BYTES, PROJECT_MAX_FILE_BYTES, PROJECT_MAX_FILES } from "./project-limits";
 
-/** A session tracks at most this many files (session.ts MAX_FILES matches). */
-export const IMPORT_MAX_FILES = 200;
-export const IMPORT_MAX_FILE_BYTES = 512 * 1024;
-/** The session is stored as one Durable Object value (2 MB including key),
- *  holding the files, a baseline copy of them and the chat. Past ~750 KB of
- *  source the save itself would fail. */
-export const IMPORT_MAX_TOTAL_BYTES = 750 * 1024;
+/** An import may fill the project exactly: the limits are the session's (project-limits.ts). */
+export const IMPORT_MAX_FILES = PROJECT_MAX_FILES;
+export const IMPORT_MAX_FILE_BYTES = PROJECT_MAX_FILE_BYTES;
+export const IMPORT_MAX_TOTAL_BYTES = PROJECT_MAX_BYTES;
 
 const IMPORTABLE_EXTS = new Set(["ts", "tsx", "js", "jsx", "json", "html", "css", "md", "yaml", "yml", "toml", "txt", "svg", "sh"]);
 const SKIP_PATHS = ["node_modules/", "dist/"];

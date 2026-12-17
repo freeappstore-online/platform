@@ -1,6 +1,7 @@
 // #475: GET /status needs the owner's bearer like every other session route.
 
 import { describe, expect, it } from "vitest";
+import { fakeKv } from "./fake-storage";
 import { AgentSession } from "./session";
 
 type User = { id: string; login: string; githubLogin: string; roles: string[]; aud: string };
@@ -9,9 +10,7 @@ const MALLORY: User = { id: "gh:2", login: "mallory", githubLogin: "mallory", ro
 
 function session(user: User, store = new Map<string, unknown>()) {
   const storage = {
-    get: async (k: string) => structuredClone(store.get(k)),
-    put: async (k: string, v: unknown) => void store.set(k, structuredClone(v)),
-    delete: async () => true,
+    ...fakeKv(store),
     setAlarm: async () => {},
     getAlarm: async () => null,
     deleteAlarm: async () => {},

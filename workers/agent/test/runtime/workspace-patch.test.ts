@@ -1,6 +1,7 @@
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { storedSession } from "./session-files";
 
 const ALICE = { Authorization: "Bearer alice-session" };
 const BOB = { Authorization: "Bearer bob-session" };
@@ -42,11 +43,11 @@ describe("owner-only source patches on real Durable Object storage (#983)", () =
   it("does not clear or modify a pending saved turn, including one with an expired heartbeat", async () => {
     const id = `patch-pending-${crypto.randomUUID().slice(0, 8)}`;
     const before = await source(id);
-    const filesBefore = await runInDurableObject(stub(id), async (_instance, state) => (await state.storage.get<{ files: Record<string, string> }>("session"))?.files);
+    const filesBefore = await runInDurableObject(stub(id), async (_instance, state) => (await storedSession(state.storage))?.files);
     await runInDurableObject(stub(id), (_instance, state) => state.storage.put("pendingTurn", { turnId: "saved-turn", heartbeat: 0 }));
     expect((await patch(id, before.revision, { "web/src/App.tsx": "wrong" })).status).toBe(409);
     expect(await runInDurableObject(stub(id), (_instance, state) => state.storage.get("pendingTurn"))).toEqual({ turnId: "saved-turn", heartbeat: 0 });
-    const files = await runInDurableObject(stub(id), async (_instance, state) => (await state.storage.get<{ files: Record<string, string> }>("session"))?.files);
+    const files = await runInDurableObject(stub(id), async (_instance, state) => (await storedSession(state.storage))?.files);
     expect(files).toEqual(filesBefore);
     await runInDurableObject(stub(id), (_instance, state) => state.storage.delete("pendingTurn"));
   });
