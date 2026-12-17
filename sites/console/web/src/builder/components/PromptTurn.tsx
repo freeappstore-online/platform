@@ -2,12 +2,12 @@ import type { ReactNode } from "react";
 import type { PromptTask } from "../../../../../../packages/cli/src/lib/prompt-tasks";
 import type { Turn } from "../lib/conversation";
 
-// Label, label colour and the tile's left edge, so a run's state reads at a glance.
+// Label (screen readers and tooltip), dot colour and the tile's left edge: colour carries the state, not words.
 const STATUS: Record<PromptTask["status"], [string, string, string]> = {
-  running: ["Running", "text-warning", "border-l-warning"],
-  completed: ["Done", "text-success", "border-l-success"],
-  failed: ["Unfinished", "text-danger", "border-l-danger"],
-  interrupted: ["Interrupted", "text-danger", "border-l-danger"],
+  running: ["Running", "bg-warning animate-pulse", "border-l-warning"],
+  completed: ["Done", "bg-success", "border-l-success"],
+  failed: ["Unfinished", "bg-danger", "border-l-danger"],
+  interrupted: ["Interrupted", "bg-danger", "border-l-danger"],
 };
 
 function seconds(task: PromptTask): string | null {
@@ -44,9 +44,9 @@ export function PromptTurn({
     >
       <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 px-2 py-1 text-[0.82rem] hover:bg-panel-hover [&::-webkit-details-marker]:hidden">
         <span aria-hidden className="shrink-0 text-[0.7rem] text-muted transition-transform group-open:rotate-90">▶</span>
-        {status && <span className={`shrink-0 text-xs font-semibold ${status[1]}`}>{status[0]}</span>}
-        <span className={`min-w-0 flex-1 break-words ${open ? "" : "line-clamp-1"}`}>{turn.prompt?.content}</span>
-        {meta.length > 0 && <span className="shrink-0 text-xs text-muted">{meta.join(" · ")}</span>}
+        {status && <span title={status[0]} className={`h-2 w-2 shrink-0 rounded-full ${status[1]}`}><span className="sr-only">{status[0]}</span></span>}
+        <span title={open ? undefined : [status?.[0], ...meta].filter(Boolean).join(" · ")} className={`min-w-0 flex-1 break-words font-display font-semibold text-ink-strong ${open ? "" : "line-clamp-1"}`}>{turn.prompt?.content}</span>
+        {open && meta.length > 0 && <span className="shrink-0 text-xs text-muted">{meta.join(" · ")}</span>}
       </summary>
       <div className="flex flex-col gap-1.5 border-t border-line bg-panel px-1.5 py-1.5">
         {turn.items.map((item, i) =>

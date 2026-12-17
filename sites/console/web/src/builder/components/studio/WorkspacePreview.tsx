@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { AGENT_URL, authHeaders } from '../../lib/api';
 import { emptyPreview, previewSchedule } from '../../lib/preview-schedule';
@@ -12,9 +12,14 @@ interface Props {
   liveUrl: string | null;
   onRepair: () => void;
   onActivityChange?: (active: boolean) => void;
+  /** Icon buttons from the page (deploy dot, open, publish), placed in this one bar. */
+  actions?: ReactNode;
+  /** Build info for the ⓘ popup; `alert` badges the ⓘ when it needs attention. */
+  info?: ReactNode;
+  alert?: boolean;
 }
 
-export function WorkspacePreview({ accountId, sessionId, isStreaming, updateSignal, liveUrl, onRepair, onActivityChange }: Props) {
+export function WorkspacePreview({ accountId, sessionId, isStreaming, updateSignal, liveUrl, onRepair, onActivityChange, actions, info, alert }: Props) {
   const workspace = useWorkspace(accountId, sessionId, isStreaming, updateSignal);
   const [mode, setMode] = useState<'draft' | 'live'>('draft');
   const [restart, setRestart] = useState(0);
@@ -72,19 +77,27 @@ export function WorkspacePreview({ accountId, sessionId, isStreaming, updateSign
     : displayed ? 'Draft preview' : workspace.cached ? 'Recovered draft' : 'Loading workspace…';
 
   return <div className="flex flex-1 min-h-0 flex-col bg-(--paper-deep)">
-    <div className="flex shrink-0 items-center gap-2 px-3 py-2 border-b border-line text-xs bg-panel">
-      <button type="button" onClick={() => setMode('draft')} aria-pressed={mode === 'draft'} className={`px-2 py-1 rounded-control-sm border border-line ${mode === 'draft' ? 'bg-accent text-white' : 'bg-transparent text-ink'}`}>Draft</button>
-      {liveUrl && <button type="button" onClick={() => setMode('live')} aria-pressed={mode === 'live'} className={`px-2 py-1 rounded-control-sm border border-line ${mode === 'live' ? 'bg-accent text-white' : 'bg-transparent text-ink'}`}>Published</button>}
-      <span role="status" className="min-w-0 flex-1 truncate text-muted">{status}</span>
-      {mode === 'draft' && <details className="relative shrink-0">
-        <summary aria-label="About the draft preview" title="About the draft preview" className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-full border border-line bg-transparent font-semibold text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden"><span aria-hidden="true">i</span></summary>
-        <p className="absolute right-0 top-full z-20 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-control-sm border border-line bg-popover p-3 text-xs text-ink shadow-lg">Draft changes appear before publishing. Preview data stays separate. Test sign-in and installation in the published app.</p>
-      </details>}
-      <button type="button" onClick={() => {
+    {/* One bar, icons only: what is shown · status · page actions · reload · build info (#1025). */}
+    <div className="flex shrink-0 items-center gap-1 px-1.5 py-1 border-b border-line text-xs bg-panel">
+      <button type="button" onClick={() => setMode('draft')} aria-pressed={mode === 'draft'} aria-label="Show draft" title="Draft" className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-control-sm border border-line text-sm ${mode === 'draft' ? 'bg-accent text-white' : 'bg-transparent text-ink'}`}>✎</button>
+      {liveUrl && <button type="button" onClick={() => setMode('live')} aria-pressed={mode === 'live'} aria-label="Show published app" title="Published" className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-control-sm border border-line text-sm ${mode === 'live' ? 'bg-accent text-white' : 'bg-transparent text-ink'}`}>◉</button>}
+      <span role="status" className="min-w-0 flex-1 truncate px-1 text-muted">{status}</span>
+      {actions}
+      <button type="button" aria-label="Retry" title="Reload the preview" onClick={() => {
         workspace.refresh();
         setRestart((n) => n + 1);
         if (mode === 'draft' && snapshot && workspace.origin) dispatch({ type: 'retry', scope, snapshot });
-      }} className="px-2 py-1 border border-line rounded-control-sm bg-transparent text-ink">Retry</button>
+      }} className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-control-sm border border-line text-sm bg-transparent text-ink">↻</button>
+      <details className="relative shrink-0">
+        <summary aria-label="Build info" title="Build info" className="relative flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-full border border-line bg-transparent font-semibold text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+          <span aria-hidden="true">i</span>
+          {alert && <span aria-hidden className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-paper bg-danger" />}
+        </summary>
+        <div className="absolute right-0 top-full z-20 mt-2 flex w-80 max-w-[calc(100vw-1rem)] flex-col gap-3 rounded-control-sm border border-line bg-popover p-3 text-xs text-ink shadow-lg">
+          {info}
+          <p className="m-0 text-muted">Draft changes appear before publishing. Preview data stays separate. Test sign-in and installation in the published app.</p>
+        </div>
+      </details>
     </div>
     {mode === 'draft' && workspace.storageProblem && <p role="status" className="px-3 py-2 text-xs text-warning">{workspace.storageProblem}</p>}
     {mode === 'draft' && workspace.error && <p role="alert" className="px-3 py-2 text-sm text-danger">{workspace.error}{workspace.cached ? ' Showing the last draft saved on this device.' : ''}</p>}

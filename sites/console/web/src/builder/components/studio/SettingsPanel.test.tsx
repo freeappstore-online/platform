@@ -51,15 +51,17 @@ describe("SettingsPanel", () => {
 });
 
 describe("Toolbar", () => {
-  it.each([false, true])("reflects settings open=%s and the key status", (settingsOpen) => {
+  it("keeps only the project, remote AI and the ⋯ conversation menu", () => {
     const agent = { projects: [], tokensIn: 10, tokensOut: 20 } as unknown as Agent;
     const html = renderToStaticMarkup(<MemoryRouter><Toolbar agent={agent} settings={settings}
-      settingsOpen={settingsOpen} setSettingsOpen={noop} onBackToConsole={noop}
-      onPickProject={noop} onCreateProject={noop} onOpenApp={noop} /></MemoryRouter>);
-    expect(html).toContain('aria-expanded="' + settingsOpen + '"');
-    expect(html).toContain(settingsOpen ? "bg-(--accent-soft) border-accent" : "bg-transparent border-line");
+      onBackToConsole={noop} onPickProject={noop} onCreateProject={noop} onOpenApp={noop} /></MemoryRouter>);
     expect(html).toContain("Select project");
-    expect(html).toContain("text-warning");
-    expect(html.includes("Temp 0.3")).toBe(settingsOpen);
+    expect(html).toContain('aria-label="Conversation menu"');
+    expect(html).toContain('aria-expanded="false"');
+    // Back, tokens, copy, settings and keys moved into the menu or the one Settings page.
+    expect(html).not.toContain("Back to projects");
+    expect(html).not.toContain("Manage API keys in Profile");
+    expect(html).not.toContain('aria-label="Settings"');
+    expect(html).not.toContain("Temp 0.3");
   });
 });

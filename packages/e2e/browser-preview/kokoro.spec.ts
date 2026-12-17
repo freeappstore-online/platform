@@ -319,7 +319,7 @@ for (const width of [1280, 390]) {
 
     await page.goto(`${origin}/build/app/${projectId}`);
     await expect(page.getByText(messages[0].content, { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
     const settings = page.locator('fieldset[aria-label="Voice settings"]:visible');
     const mode = settings.getByRole('combobox', { name: 'Voice mode', exact: true });
     await expect(mode).toHaveValue('browser');
@@ -364,11 +364,11 @@ for (const width of [1280, 390]) {
     await expect.poll(async () => (await state()).terminated).toBe(1);
     await expect(settings.getByText('Local voice ready · CPU', { exact: true })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('kokoro-settings.png'), fullPage: true });
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
     await page.getByRole('button', { name: 'Speak this message', exact: true }).last().click();
     await expect.poll(async () => (await state()).started).toBe(2);
     await page.getByRole('button', { name: 'Stop speaking', exact: true }).click();
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
     await page.evaluate(() => {
       (
         window as unknown as { kokoroFixture: { holdSynthesis: boolean } }
@@ -391,7 +391,7 @@ for (const width of [1280, 390]) {
       localStorage.setItem('fas_voice_autospeak', '1');
     });
     await page.reload();
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
     await expect(page.getByRole('combobox', { name: 'Voice mode', exact: true })).toHaveValue(
       'kokoro',
     );

@@ -1,7 +1,14 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+
+/** Stop speaking from the ⋯ menu when it is open (it covers the status strip), else from the strip. */
+async function stopVoice(page: Page) {
+  const menu = page.getByRole('dialog', { name: 'Conversation', exact: true });
+  const scope = (await menu.isVisible()) ? menu : page;
+  await scope.getByRole('button', { name: 'Stop voice', exact: true }).first().click();
+}
 
 const origin = 'https://console.freeappstore.online';
 const api = 'https://api.freeappstore.online';
@@ -229,7 +236,7 @@ for (const browserSpeech of [true, false]) {
       await expect(
         page.getByText('The voice smoke fixture is ready.', { exact: true }),
       ).toBeVisible();
-      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
       const voiceSettings = page.locator('fieldset[aria-label="Voice settings"]:visible');
       const mode = voiceSettings.getByRole('combobox', { name: 'Voice mode', exact: true });
       await expect(mode).toHaveValue('browser');
@@ -245,7 +252,7 @@ for (const browserSpeech of [true, false]) {
           )
           .toBe(1);
         expect(requests).toHaveLength(0);
-        await page.getByRole('button', { name: 'Stop voice', exact: true }).click();
+        await stopVoice(page);
       } else {
         await expect(
           voiceSettings.getByText('Browser speech is unavailable here.', { exact: false }),
@@ -274,7 +281,7 @@ for (const browserSpeech of [true, false]) {
           ),
         )
         .toBe(1);
-      await page.getByRole('button', { name: 'Stop voice', exact: true }).click();
+      await stopVoice(page);
       await expect
         .poll(() =>
           page.evaluate(
@@ -282,7 +289,7 @@ for (const browserSpeech of [true, false]) {
           ),
         )
         .toBe(1);
-      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
       await page.getByRole('button', { name: 'Speak this message', exact: true }).last().click();
       await expect.poll(() => requests.length).toBe(2);
       await expect
@@ -302,11 +309,11 @@ for (const browserSpeech of [true, false]) {
         .toBe(2);
       expect(requests[1].text).toBe('The voice smoke fixture is ready.');
       expect(cancellations).toEqual([]); // Completed generation needs no backend cancellation.
-      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
       holdNext = true;
       await page.getByRole('button', { name: 'Preview voice', exact: true }).click();
       await expect.poll(() => requests.length).toBe(3);
-      await page.getByRole('button', { name: 'Stop voice', exact: true }).click();
+      await stopVoice(page);
       await expect.poll(() => cancellations.length).toBe(1);
       expect(cancellations).toEqual([requests[2].requestId]);
       expect(new Set(requests.map((request) => request.requestId)).size).toBe(3);

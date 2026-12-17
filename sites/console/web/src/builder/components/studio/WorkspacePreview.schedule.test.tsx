@@ -50,7 +50,7 @@ it('lets a slow compile finish, skips intermediate writes and preserves the work
     expect(container.textContent).toContain('Your previous preview is still available');
     expect(container.textContent).toContain('Latest incomplete source');
 
-    const retry = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!;
+    const retry = [...container.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'Retry')!;
     await act(async () => retry.click());
     const retryAttempt = [...frames.values()].at(-1)!;
     expect(retryAttempt.attempt.id).not.toBe(latest.attempt.id);
@@ -61,7 +61,7 @@ it('lets a slow compile finish, skips intermediate writes and preserves the work
     expect(container.contains(first)).toBe(false);
     expect(container.querySelector('iframe')!.dataset.attempt).toBe(retryAttempt.attempt.id);
 
-    const published = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Published')!;
+    const published = [...container.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'Show published app')!;
     await act(async () => published.click());
     expect(container.querySelector('iframe')!.title).toBe('Published app');
     await act(async () => retryAttempt.onError(retryAttempt.attempt.id, 'Disposed frame error'));

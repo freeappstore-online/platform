@@ -219,15 +219,19 @@ for (const width of [1280, 390]) {
       const finished = turn(finishedPrompt);
       const unfinished = turn(unfinishedPrompt);
       await expect(finished.locator(':scope > summary')).toContainText('Done');
-      await expect(finished.locator(':scope > summary')).toContainText('12s · 1 file');
+      // Collapsed tiles keep the line for the prompt; time and files show once opened.
+      await expect(finished.locator(':scope > summary')).not.toContainText('12s');
       await expect(unfinished.locator(':scope > summary')).toContainText('Unfinished');
       await expect(legacy.locator(':scope > summary')).not.toContainText(/Done|Unfinished|Running/);
       // The app is globally published; that must not mark the later title prompt complete.
-      await expect(page.locator(`a[href="${appUrl}"]`)).toHaveCount(1);
+      await expect(
+        page.locator(`a[href="${appUrl}"][aria-label="Open the app in a new tab"]`),
+      ).toHaveCount(1);
       // The latest prompt is open; older ones are folded until opened.
       await expect(unfinished).toHaveAttribute('open', '');
       await expect(finished).not.toHaveAttribute('open', '');
       await finished.locator(':scope > summary').click();
+      await expect(finished.locator(':scope > summary')).toContainText('12s · 1 file');
       await expect(finished).toContainText('Publishing: live');
       await expect(finished).toContainText('Changed: web/src/App.tsx');
       await expect(unfinished).toContainText('Repeated searches made no progress');
@@ -256,6 +260,16 @@ for (const width of [1280, 390]) {
           () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
         ),
       ).toBe(true);
+      // Everything about this conversation sits behind one ⋯ menu (#1025).
+      await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
+      const menu = page.getByRole('dialog', { name: 'Conversation', exact: true });
+      await expect(menu).toContainText('Tokens since this page opened');
+      await expect(menu.getByTitle('Copy conversation as JSON')).toBeVisible();
+      await expect(menu.locator('select').first()).toBeVisible();
+      await expect(menu.getByRole('button', { name: '← All projects', exact: true })).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath('conversation-menu.png') });
+      await menu.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(menu).toHaveCount(0);
       await page.screenshot({
         path: test.info().outputPath('restored-prompt-search-history.png'),
         fullPage: true,

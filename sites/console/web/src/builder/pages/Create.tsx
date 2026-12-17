@@ -7,10 +7,9 @@ import { ChatMessage } from "../components/ChatMessage";
 import { WorkspacePreview } from "../components/studio/WorkspacePreview";
 import { MyAppsConsole } from "../components/MyAppsConsole";
 import { Segmented } from "../components/studio/Segmented";
-import { SettingsPanel } from "../components/studio/SettingsPanel";
+import { ConversationMenu } from "../components/studio/ConversationMenu";
 import { Toolbar } from "../components/studio/Toolbar";
-import { CopyLogButton } from "../components/studio/CopyLogButton";
-import { DeployStatusBar } from "../components/studio/DeployStatusBar";
+import { DeployDetails, DeployDot, deployStatus } from "../components/studio/DeployStatusBar";
 import { RemoteAiButton } from "../components/RemoteAiButton";
 import { useRemoteAi } from "../hooks/useRemoteAi";
 import type { StudioSettings } from "../components/studio/types";
@@ -50,7 +49,6 @@ export function Create() {
     return valid ? stored! : MODEL_OPTIONS[p]?.[0]?.value || "claude-sonnet-4-6";
   });
   const [temperature, setTemperature] = useState(0.7);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [vaultKeys, setVaultKeys] = useState<VaultKeyStatus[]>([]);
   const [inputValue, setInputValue] = useBuilderDraftInput(user?.id ?? null, agent.currentProjectId);
   const [visibleCount, setVisibleCount] = useState(10);
@@ -145,6 +143,8 @@ export function Create() {
   const appId = currentProject?.appId;
   const previewUrl = currentProject?.appUrl
     || (appId ? `https://${appId}.freeappstore.online` : null);
+  const deploy = deployStatus(agent.isStreaming, agent.deployState);
+  const iconBtn = "inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-control-sm border border-line text-sm text-ink no-underline";
 
   // A connected assistant drives this page through the same actions as its buttons (#1015).
   remoteAi.control.current = {
@@ -266,26 +266,18 @@ export function Create() {
       {/* Desktop nav */}
       <div className="hidden md:block shrink-0"><Nav /></div>
 
-      {/* Mobile studio bar — single bar: back to apps · Code/Preview switch · settings */}
+      {/* Mobile studio bar — single bar: Code/Preview switch · remote AI · ⋯ conversation menu */}
       <div className="flex md:hidden shrink-0 items-center gap-2 p-[0.4rem_0.5rem] border-b border-line bg-panel">
-        <button onClick={() => navigate("/")} title="Back to projects" aria-label="Back to projects" className="w-[40px] h-[40px] shrink-0 bg-transparent border border-line rounded-control-sm cursor-pointer text-ink text-[1.1rem] inline-flex items-center justify-center">
-          &#8592;
-        </button>
         <Segmented
           value={mobileTab}
           onChange={setMobileTab}
           options={[{ value: "chat", label: "Code" }, { value: "preview", label: previewUrl ? "Preview ●" : "Preview" }]}
         />
-        <div className="shrink-0"><CopyLogButton agent={agent} provider={provider} model={model} /></div>
         <RemoteAiButton compact />
-        <button onClick={() => setSettingsOpen(!settingsOpen)} title="Settings" aria-label="Settings" aria-expanded={settingsOpen} className={`w-10 h-10 shrink-0 border rounded-control-sm cursor-pointer text-[1.05rem] inline-flex items-center justify-center ${settingsOpen ? "bg-(--accent-soft) border-accent text-accent" : "bg-transparent border-line text-ink"}`}>
-          &#9881;
-        </button>
+        <ConversationMenu agent={agent} settings={settings} onAllProjects={() => navigate("/")} />
       </div>
-      {/* Mobile settings (shared panel) */}
-      <div className="md:hidden shrink-0">{settingsOpen && <SettingsPanel {...settings} />}</div>
 
-      {!settingsOpen && (speech.error || speech.speakingId || speech.kokoro.status === "loading") && (
+      {(speech.error || speech.speakingId || speech.kokoro.status === "loading") && (
         <div className="flex shrink-0 items-center gap-2 border-b border-line bg-panel px-3 py-2 text-xs">
           <p role={speech.error ? "alert" : "status"} className={`m-0 flex-1 ${speech.error ? "text-danger" : "text-muted"}`}>
             {speech.error || (speech.kokoro.status === "loading" ? `Loading local voice…${speech.kokoro.progress === null ? "" : ` ${Math.round(speech.kokoro.progress * 100)}%`}` : speech.loading ? "Preparing voice…" : "Reading message…")}
@@ -302,7 +294,6 @@ export function Create() {
             <Toolbar
               agent={agent}
               settings={settings}
-              settingsOpen={settingsOpen} setSettingsOpen={setSettingsOpen}
               onBackToConsole={() => navigate("/")}
               onPickProject={(id: string) => navigate(`/app/${id}`)}
               onCreateProject={(name: string) => { const id = agent.createProject(name); navigate(`/app/${id}`); }}
@@ -449,30 +440,6 @@ export function Create() {
         </div>
         {/* Preview */}
         <div className={`flex flex-col overflow-hidden ${mobileTab !== "preview" ? "hidden md:flex" : ""}`}>
-          <div className="flex items-center gap-2 shrink-0 p-[0.35rem_0.75rem] border-b border-line bg-panel text-[0.78rem]">
-            {previewUrl ? (
-              <>
-                {/* The URL is the open affordance — opens in a new tab. No separate "Open" button. */}
-                <a href={previewUrl} target="_blank" rel="noopener" className="text-xs truncate text-accent font-[monospace] min-w-0 flex-1">
-                  {previewUrl.replace("https://", "")} ↗
-                </a>
-                {appId && (
-                  <button onClick={() => navigate(`/app/${appId}/keys`)} title="Manage this app's API keys" className="text-xs font-semibold shrink-0 text-muted bg-transparent border-0 cursor-pointer">APIs</button>
-                )}
-              </>
-            ) : (
-              <span className="text-xs text-muted flex-1">Draft workspace</span>
-            )}
-            <button type="button" disabled={agent.isStreaming || workspaceActive || !keyReady} onClick={publishDraft} className="text-xs px-3 py-1 rounded-control-sm font-semibold shrink-0 bg-accent text-white border-0 cursor-pointer disabled:opacity-50">Publish draft</button>
-          </div>
-          <DeployStatusBar
-            isStreaming={agent.isStreaming}
-            deployState={agent.deployState}
-            appId={appId}
-            onRetry={(msg, cfg) => agent.sendMessage(msg, cfg)}
-            retryConfig={{ provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig}
-            onSwitchToChat={() => setMobileTab("chat")}
-          />
           <WorkspacePreview
             accountId={String(user.id)}
             sessionId={agent.currentProjectId}
@@ -480,6 +447,20 @@ export function Create() {
             updateSignal={agent.messages.length}
             liveUrl={previewUrl}
             onActivityChange={setWorkspaceActive}
+            alert={deploy?.error}
+            actions={<>
+              {deploy && <DeployDot status={deploy} />}
+              {previewUrl && <a href={previewUrl} target="_blank" rel="noopener" aria-label="Open the app in a new tab" title={previewUrl.replace("https://", "")} className={iconBtn}>↗</a>}
+              <button type="button" disabled={agent.isStreaming || workspaceActive || !keyReady} onClick={publishDraft} aria-label="Publish draft" title="Publish draft" className={`${iconBtn} bg-accent text-white border-accent disabled:opacity-50`}>⇪</button>
+            </>}
+            info={<>
+              {previewUrl && <p className="m-0 flex items-center gap-2"><a href={previewUrl} target="_blank" rel="noopener" className="min-w-0 flex-1 truncate font-[monospace] text-accent">{previewUrl.replace("https://", "")} ↗</a>
+                {appId && <button type="button" onClick={() => navigate(`/app/${appId}/keys`)} className="shrink-0 cursor-pointer border-0 bg-transparent font-semibold text-muted">APIs</button>}</p>}
+              {deploy && <DeployDetails status={deploy} deployState={agent.deployState} appId={appId}
+                onRetry={(msg, cfg) => agent.sendMessage(msg, cfg)}
+                retryConfig={{ provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig}
+                onSwitchToChat={() => setMobileTab("chat")} />}
+            </>}
             onRepair={() => {
               setMobileTab("chat");
               void agent.sendMessage("Fix the current browser preview errors and update the draft. Keep it as a draft; do not deploy.", { provider, model, apiKey: getKey(provider), temperature, maxTokens: 16384 } as AIConfig);
