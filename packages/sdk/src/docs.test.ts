@@ -120,6 +120,7 @@ const DEVELOPER_DOCS = [
   'docs/versioning.md',
   'docs/roadmap.md',
   'docs/community-generation.md',
+  'docs/public-translations.md',
   'docs/capabilities.md',
   'docs/permissions.md',
   'docs/architecture.md',
