@@ -3904,9 +3904,10 @@
       "hostedOn": "r2",
       "type": "standalone",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-16T23:14:43.114Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "discoveryDeliveryPending": "7c88dd84-72c0-4a31-af03-4b080722da48"
     },
     {
       "id": "voice-compare",
