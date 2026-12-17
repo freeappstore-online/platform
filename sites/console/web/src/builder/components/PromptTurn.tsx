@@ -45,7 +45,7 @@ export function PromptTurn({
       <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 px-2 py-1 text-[0.82rem] hover:bg-panel-hover [&::-webkit-details-marker]:hidden">
         <span aria-hidden className="shrink-0 text-[0.7rem] text-muted transition-transform group-open:rotate-90">▶</span>
         {status && <span title={status[0]} className={`h-2 w-2 shrink-0 rounded-full ${status[1]}`}><span className="sr-only">{status[0]}</span></span>}
-        <span title={open ? undefined : [status?.[0], ...meta].filter(Boolean).join(" · ")} className={`min-w-0 flex-1 break-words font-display font-semibold text-ink-strong ${open ? "" : "line-clamp-1"}`}>{turn.prompt?.content}</span>
+        <span title={open ? undefined : [status?.[0], ...meta].filter(Boolean).join(" · ")} className={`min-w-0 flex-1 break-words text-[0.86rem] font-semibold tracking-[-0.005em] text-ink-strong ${open ? "" : "line-clamp-1"}`}>{turn.prompt?.content}</span>
         {open && meta.length > 0 && <span className="shrink-0 text-xs text-muted">{meta.join(" · ")}</span>}
       </summary>
       <div className="flex flex-col gap-1.5 border-t border-line bg-panel px-1.5 py-1.5">
