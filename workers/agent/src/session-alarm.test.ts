@@ -749,6 +749,79 @@ describe("turn-loop robustness (#599)", () => {
     expect(saved(store).messages.at(-1)).toMatchObject(assistant("Fixed and live"));
   });
 
+  describe("deploy typecheck (#1019)", () => {
+    const owner = { Authorization: "Bearer tok", "X-Session-Id": "sess-1" };
+    const typeError = "web/src/App.tsx(5,8) TS2305: no exported member 'SettingSpec'.";
+    /** A turn that asks to push_update once; `ask` receives the infra context and returns the tool result. */
+    async function pushing(ask: (ctx: any) => Promise<string>) {
+      const { session, store } = await started();
+      const push = { id: "p1", name: "push_update", input: {} };
+      scriptSteps(
+        { kind: "infra", appended: [assistant("Pushing", [push])], infraRequests: [{ toolCall: push }] },
+        { kind: "final", appended: [assistant("done")] },
+      );
+      infraMock.mockImplementation(async (_call, ctx) => ask(ctx));
+      const workspace = () => session.fetch(new Request("https://agent/workspace", { headers: owner }));
+      const report = async (body: Record<string, unknown>) => {
+        const revision = ((await (await workspace()).json()) as any).revision;
+        return session.fetch(
+          new Request("https://agent/workspace", {
+            method: "POST",
+            headers: owner,
+            body: JSON.stringify({ revision, errors: [], ...body }),
+          }),
+        );
+      };
+      return { session, store, workspace, report };
+    }
+
+    it("hands deploy the type errors the page reported for the current source, and keeps them after a refusal", async () => {
+      let asked: string[] | null | undefined;
+      const { session, store, report } = await pushing(async (ctx) => {
+        asked = await ctx.typeErrors();
+        return asked ? `Deploy BLOCKED: ${asked.join("; ")}` : "Pushed.";
+      });
+      expect((await report({ typeErrors: [typeError] })).status).toBe(200);
+      await drain(session, store);
+      expect(asked).toEqual([typeError]);
+      // The refusal changes no source, so the known errors still hold for a second attempt.
+      expect((savedSession(store) as any).previewDiagnostics?.typeErrors).toEqual([typeError]);
+    });
+
+    it("a clean typecheck, or one that never ran with the page closed, does not hold deploy up", async () => {
+      const answers: Array<string[] | null> = [];
+      const { session, store, report } = await pushing(async (ctx) => {
+        answers.push(await ctx.typeErrors());
+        return "Pushed.";
+      });
+      await report({ typeErrors: [] });
+      await drain(session, store);
+      expect(answers).toEqual([null]);
+
+      // No report for this revision and the page has not been seen: answers at once, CI is the check.
+      const closed = await pushing(async (ctx) => {
+        answers.push(await ctx.typeErrors());
+        return "Pushed.";
+      });
+      const started = Date.now();
+      await drain(closed.session, closed.store);
+      expect(answers).toEqual([null, null]);
+      expect(Date.now() - started).toBeLessThan(1000);
+    });
+
+    it("waits for an open page's typecheck of the current revision, then refuses with its errors", async () => {
+      let asked: string[] | null | undefined;
+      const { session, store, workspace, report } = await pushing(async (ctx) => {
+        asked = await ctx.typeErrors();
+        return "done";
+      });
+      await workspace(); // the page is open
+      setTimeout(() => void report({ typeErrors: [typeError] }), 300);
+      await drain(session, store);
+      expect(asked).toEqual([typeError]);
+    });
+  });
+
   it("stops with a notice after the follow-up limit when the build still fails", async () => {
     const { session, store } = await started();
     let n = 0;

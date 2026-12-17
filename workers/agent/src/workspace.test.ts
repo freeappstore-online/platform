@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePreviewDiagnostics, previewFiles, workspaceRevision } from "./workspace";
+import { MAX_TYPE_ERRORS, parsePreviewDiagnostics, previewFiles, workspaceRevision } from "./workspace";
 
 describe("browser workspace source and diagnostics", () => {
   it("preserves real application source without sending credentials or build configuration", () => {
@@ -37,6 +37,18 @@ describe("browser workspace source and diagnostics", () => {
       errors: ["Missing export", "Bearer [redacted] [redacted]"],
     });
     expect(parsePreviewDiagnostics({ revision, errors: [] })).toEqual({ revision, errors: [] });
+    // Type errors (#1019): absent means not checked, empty means checked and clean.
+    expect(parsePreviewDiagnostics({ revision, errors: [], typeErrors: [] })).toEqual({ revision, errors: [], typeErrors: [] });
+    expect(
+      parsePreviewDiagnostics({ revision, errors: [], typeErrors: ["a(1,2) TS1: x", "a(1,2) TS1: x", "Bearer private-token"] }),
+    ).toEqual({
+      revision,
+      errors: [],
+      typeErrors: ["a(1,2) TS1: x", "Bearer [redacted]"],
+    });
+    expect(parsePreviewDiagnostics({ revision, errors: [], typeErrors: Array(MAX_TYPE_ERRORS + 1).fill("x") })).toBeNull();
+    expect(parsePreviewDiagnostics({ revision, errors: [], typeErrors: ["x".repeat(401)] })).toBeNull();
+    expect(parsePreviewDiagnostics({ revision, errors: [], typeErrors: "bad" })).toBeNull();
     for (const value of [
       null,
       {},

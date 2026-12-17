@@ -56,6 +56,30 @@ describe("getBuildLogs", () => {
     expect(mock.mock.calls.find(([url]) => String(url).endsWith("/logs"))?.[1]?.redirect).toBe("manual");
   });
 
+  it("returns the compact error TS lines of a failed typecheck, not the log around them (#1019)", async () => {
+    const stamp = "2026-12-16T23:16:29.4873228Z ";
+    const log = [
+      `${stamp}Runner Image Provisioner noise`.repeat(1),
+      `${stamp}##[error]src/App.tsx(5,8): error TS2305: Module '"@freeappstore/sdk/ui"' has no exported member 'SettingSpec'.`,
+      ...Array.from({ length: 30 }, (_, i) => `${stamp}  Type continuation ${i} that tsc prints under an error`),
+      `${stamp}##[error]src/App.tsx(152,13): error TS2322: Type 'string[] | undefined' is not assignable to type 'string[]'.`,
+      `${stamp}##[error]Process completed with exit code 2.`,
+    ].join("\n");
+    globalThis.fetch = vi.fn().mockImplementation(async (input: string) => {
+      if (input.includes("/actions/runs?"))
+        return Response.json({ workflow_runs: [{ id: 123, status: "completed", conclusion: "failure", name: "Deploy" }] });
+      if (input.endsWith("/jobs"))
+        return Response.json({ jobs: [{ id: 456, name: "build", status: "completed", conclusion: "failure", steps: [] }] });
+      return new Response(log);
+    });
+    const result = await getBuildLogs("timer", env, config);
+    expect(result).toContain("TypeScript errors (2):");
+    expect(result).toContain("src/App.tsx(5,8) TS2305: Module '\"@freeappstore/sdk/ui\"' has no exported member 'SettingSpec'.");
+    expect(result).toContain("src/App.tsx(152,13) TS2322");
+    expect(result).not.toContain("continuation");
+    expect(result).not.toContain("Provisioner");
+  });
+
   it("does not follow an unexpected signed-log host or expose its URL", async () => {
     globalThis.fetch = vi
       .fn()

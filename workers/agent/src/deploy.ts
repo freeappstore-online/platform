@@ -2,7 +2,7 @@
 
 import type { StoreConfig } from "./config";
 import { makeGhApi } from "./github";
-import { failedJobLog } from "./github-logs";
+import { failedJobLog, hasTypeErrorSummary } from "./github-logs";
 
 export interface DeployConfig {
   id: string;
@@ -366,8 +366,13 @@ async function fetchCIFailureDetails(ghApi: ReturnType<typeof makeGhApi>, repo: 
     // The same bounded failure evidence get_build_logs returns to the model.
     const logTail = failedJobId ? await failedJobLog(repo, failedJobId, token, "VibeCode") : "";
 
-    const keyLines = keyErrorLines(logTail);
     const lines = [`Build failed${failedAt ? ` at ${failedAt}` : ""} (run ${runId})`];
+    if (hasTypeErrorSummary(logTail)) {
+      // The compact error list is the whole reason; the step list follows it.
+      lines.push(logTail, `Run: ${runUrl}`, "", ...stepLines);
+      return lines.join("\n").slice(0, 4000);
+    }
+    const keyLines = keyErrorLines(logTail);
     if (keyLines.length) lines.push(...keyLines);
     lines.push(`Run: ${runUrl}`, "", ...stepLines);
     if (logTail) lines.push("", "--- Failed job log ---", logTail);

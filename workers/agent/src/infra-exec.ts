@@ -38,6 +38,8 @@ interface ExecContext {
   /** The session's current deploy status, so check_deploy_status only reports a change. */
   deployStatus?: DeployStatus | null;
   onAppDeployed: (id: string, name: string) => void | Promise<void>;
+  /** TypeScript errors the builder's typecheck found in the current source; null when none are known (#1019). */
+  typeErrors?: () => Promise<string[] | null>;
 }
 
 /** What the model should do after a terminal build failure (#11). */
@@ -53,6 +55,14 @@ function formatRuleBlock(fails: CheckResult[], config: StoreConfig): string {
   return (
     `Deploy BLOCKED: ${config.storeName} ${config.noun}s are free: they take no payments and show no ads. ` +
     `Remove these, then deploy again:\n\n${lines.join("\n")}`
+  );
+}
+
+/** The model-facing refusal while the draft has TypeScript errors (#1019). */
+export function formatTypeErrorBlock(errors: string[]): string {
+  return (
+    `Deploy BLOCKED: the draft has TypeScript errors. The app's CI runs the same typecheck and would fail, ` +
+    `leaving the old version live. Fix these in the source, then deploy again:\n\n${errors.map((error) => `  - ${error}`).join("\n")}`
   );
 }
 
@@ -155,6 +165,12 @@ export async function executeInfraTool(tc: ToolCall, ctx: ExecContext): Promise<
       });
       return formatRuleBlock(ruleFails, config);
     }
+  }
+
+  if ((tc.name === "deploy" || tc.name === "push_update") && ctx.typeErrors) {
+    const typeErrors = await ctx.typeErrors();
+    // A refusal, not a failed build: the live version and its status stay as they are.
+    if (typeErrors) return formatTypeErrorBlock(typeErrors);
   }
 
   switch (tc.name) {

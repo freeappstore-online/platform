@@ -762,8 +762,45 @@ describe("deploy run polling (#11)", () => {
     expect(status?.phase).toBe("error");
     const head = status?.phase === "error" ? status.error.slice(0, 500) : "";
     expect(head).toMatch(/^Build failed at build › Build web \(run 7\)/);
-    expect(head).toContain("src/App.tsx(3,7): error TS2322");
+    expect(head).toContain("src/App.tsx(3,7) TS2322: Type 'string' is not assignable to type 'number'.");
     expect(head).toContain("https://github.com/freeappstore-online/dict/actions/runs/7");
+  });
+
+  it("a failed typecheck keeps every distinct error TS line, compactly, ahead of the step list (#1019)", async () => {
+    // Shaped like freeappstore-online/lingualisten run 49929697022: 28 errors, most of them one mistake,
+    // each followed by tsc's indented continuation lines.
+    const stamp = "2026-12-16T23:16:29.4873228Z ";
+    const log = [
+      `${stamp}Current runner version: '2.338.2'`,
+      `${stamp}##[error]src/App.tsx(5,8): error TS2305: Module '"@freeappstore/sdk/ui"' has no exported member 'SettingSpec'.`,
+      `${stamp}##[error]src/App.tsx(152,13): error TS2322: Type 'string[] | undefined' is not assignable to type 'string[]'.`,
+      `${stamp}  Type 'undefined' is not assignable to type 'string[]'.`,
+      ...Array.from({ length: 12 }, (_, i) => [
+        `${stamp}##[error]src/screens/Library${i}.tsx(${30 + i},24): error TS2538: Type '[string, (value: string) => void]' cannot be used as an index type.`,
+        `${stamp}    Type '(value: string) => void' is not assignable to type 'ReactNode'.`,
+      ]).flat(),
+      `${stamp}##[error]Process completed with exit code 2.`,
+    ].join("\n");
+    mockGitHub({ status: "completed", conclusion: "failure" });
+    const base = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) =>
+      url.endsWith("/actions/jobs/70/logs") ? new Response(log) : base(url, init),
+    ) as typeof fetch;
+
+    const status = await readDeployRun("dict", mockEnv, appsConfig, SHA);
+
+    const error = status?.phase === "error" ? status.error : "";
+    expect(error).toMatch(/^Build failed at build › Build web \(run 7\)\nTypeScript errors \(14\):\n/);
+    expect(error).toContain("src/App.tsx(5,8) TS2305: Module '\"@freeappstore/sdk/ui\"' has no exported member 'SettingSpec'.");
+    expect(error).toContain("src/App.tsx(152,13) TS2322: Type 'string[] | undefined' is not assignable to type 'string[]'.");
+    // The repeated mistake is one entry naming its first places, not twelve.
+    expect(error.match(/TS2538/g)).toHaveLength(1);
+    expect(error).toContain("src/screens/Library0.tsx(30,24) TS2538");
+    expect(error).toContain("+8 more");
+    expect(error).not.toContain("Current runner version");
+    expect(error).not.toContain("is not assignable to type 'ReactNode'");
+    expect(error.indexOf("TypeScript errors")).toBeLessThan(error.indexOf("Run: https://github.com"));
+    expect(error.slice(0, 500)).toContain("SettingSpec");
   });
 
   it("a successful run is live", async () => {

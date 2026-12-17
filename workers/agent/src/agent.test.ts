@@ -24,6 +24,20 @@ import { getSystemPrompt } from "./template";
 
 const storeConfig = getConfig("apps");
 
+describe("prepareTurn type errors (#1019)", () => {
+  const context = { appId: null, appName: null, fileCount: 1, projectMap: "" };
+  it("puts the draft's TypeScript errors with the user's message, as data, not in the system prompt", () => {
+    const error = "web/src/App.tsx(5,8) TS2305: no exported member 'SettingSpec'.";
+    const prepared = prepareTurn(aiConfig, [], "Fix it", storeConfig, { ...context, typeErrors: [error] });
+    const prompt = prepared.messages.at(-1)!.content;
+    expect(prompt).toContain("Fix it");
+    expect(prompt).toContain(error);
+    expect(prompt).toContain("deploy is refused until they are fixed");
+    expect(prepared.systemPrompt).not.toContain(error);
+    expect(prepareTurn(aiConfig, [], "Fix it", storeConfig, { ...context, typeErrors: [] }).messages.at(-1)!.content).toBe("Fix it");
+  });
+});
+
 describe("prepareTurn tool history recovery", () => {
   it("drops an empty assistant message stored by an earlier build (#599)", () => {
     const prepared = prepareTurn(

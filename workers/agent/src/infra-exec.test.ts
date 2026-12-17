@@ -136,6 +136,47 @@ function makeCtx(
   };
 }
 
+describe("deploy refused while the draft has type errors (#1019)", () => {
+  const errors = [
+    "web/src/App.tsx(5,8) TS2305: Module '\"@freeappstore/sdk/ui\"' has no exported member 'SettingSpec'.",
+    "web/src/App.tsx(9,3) TS2322: bad",
+  ];
+
+  it.each(["deploy", "push_update"])("%s lists the errors in a clear refusal and pushes nothing", async (name) => {
+    const originalFetch = globalThis.fetch;
+    const fetchSpy = vi.fn() as unknown as typeof fetch;
+    globalThis.fetch = fetchSpy;
+    try {
+      const ctx = {
+        ...makeCtx({ appId: "my-app", ownerLogin: "alice", apps: new Map([["my-app", "alice"]]) }),
+        typeErrors: async () => errors,
+      };
+      const result = await executeInfraTool(
+        { id: "1", name, input: { id: "my-app", name: "My App", category: "utilities", icon: "x", iconBg: "#fff", description: "d" } },
+        ctx,
+      );
+      expect(result).toContain("Deploy BLOCKED: the draft has TypeScript errors");
+      for (const error of errors) expect(result).toContain(error);
+      // A refusal is not a failed build: nothing is provisioned, pushed or reported as an error status.
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(ctx.onAppDeployed).not.toHaveBeenCalled();
+      expect(ctx.onDeployStatus).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("goes ahead when no type errors are known, so a missing typecheck never blocks (CI is the fallback)", async () => {
+    const ctx = {
+      ...makeCtx({ appId: "my-app", ownerLogin: "alice", apps: new Map([["my-app", "alice"]]) }),
+      typeErrors: vi.fn(async () => null),
+    };
+    const result = await executeInfraTool({ id: "1", name: "push_update", input: { id: "my-app", message: "update" } }, ctx);
+    expect(ctx.typeErrors).toHaveBeenCalledOnce();
+    expect(result).not.toContain("TypeScript errors");
+  });
+});
+
 describe("executeInfraTool — revoked session (#518)", () => {
   it.each(["deploy", "push_update"])("refuses %s when the backend no longer accepts the bearer", async (name) => {
     const fetchMe = vi.fn(async () => new Response("{}", { status: 401 }));

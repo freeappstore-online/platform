@@ -23,27 +23,37 @@ export async function workspaceRevision(files: Record<string, string>): Promise<
 export interface PreviewDiagnostics {
   revision: string;
   errors: string[];
+  /**
+   * TypeScript errors the browser found in this revision, with the app's own
+   * tsconfig (#1019). Absent: no typecheck ran, so nothing is known and deploy
+   * is not held up. Empty: it ran and the source type-checks.
+   */
+  typeErrors?: string[];
 }
+
+const redact = (text: string) =>
+  text
+    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [redacted]")
+    .replace(/sk-[\w-]{12,}/g, "[redacted]")
+    .trim();
 
 /** Bounded diagnostic messages only: no console arguments, network payloads or automatic AI calls. */
 export function parsePreviewDiagnostics(value: unknown): PreviewDiagnostics | null {
   if (!value || typeof value !== "object") return null;
-  const { revision, errors } = value as Record<string, unknown>;
+  const { revision, errors, typeErrors } = value as Record<string, unknown>;
   if (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision)) return null;
   if (!Array.isArray(errors) || errors.length > 5 || errors.some((error) => typeof error !== "string" || error.length > 2000)) return null;
-  return {
-    revision,
-    errors: [
-      ...new Set(
-        errors
-          .map((error: string) =>
-            error
-              .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [redacted]")
-              .replace(/sk-[\w-]{12,}/g, "[redacted]")
-              .trim(),
-          )
-          .filter(Boolean),
-      ),
-    ],
-  };
+  if (
+    typeErrors !== undefined &&
+    (!Array.isArray(typeErrors) ||
+      typeErrors.length > MAX_TYPE_ERRORS ||
+      typeErrors.some((error) => typeof error !== "string" || error.length > 400))
+  )
+    return null;
+  const parsed: PreviewDiagnostics = { revision, errors: [...new Set((errors as string[]).map(redact).filter(Boolean))] };
+  if (typeErrors) parsed.typeErrors = [...new Set((typeErrors as string[]).map(redact).filter(Boolean))];
+  return parsed;
 }
+
+/** The most TypeScript errors one report carries; the report's last line says how many more there are. */
+export const MAX_TYPE_ERRORS = 26;

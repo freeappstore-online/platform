@@ -169,6 +169,10 @@ const TOKEN_REVALIDATE_MS = 30 * 60 * 1000; // Re-verify token every 30 min
 // relays, so a connected client still sees the build live.
 
 /** An LLM step with no progress for this long is a stall (hung upstream). */
+/** How long a deploy waits for the open builder page to typecheck the draft (#1019). */
+const TYPECHECK_WAIT_MS = 45_000;
+/** A builder page that fetched the workspace this recently is open and will report. */
+const PAGE_OPEN_MS = 15_000;
 export const STALL_THRESHOLD_MS = 180_000;
 /** Infra steps poll a GitHub Actions deploy for up to ~2.5 min on their own,
  *  so they get a longer budget before being called stalled. */
@@ -316,6 +320,10 @@ export class AgentSession implements DurableObject {
   /** Turns ended (stall, /reset) while a step was still in flight. That step
    *  cannot be cancelled, so it must not write anything when it returns (#599). */
   private abandonedTurns = new Set<string>();
+  /** When the builder page last fetched the workspace: it is open, so it will typecheck the draft (#1019). */
+  private workspaceSeenAt = 0;
+  /** The revision a deploy already waited for a typecheck of: it waits once, then CI is the check. */
+  private typecheckWaitedFor = "";
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -753,6 +761,7 @@ export class AgentSession implements DurableObject {
   private async startAlarmTurn(request: Request, body: { message: string; aiConfig: AIConfig; taskId?: string }): Promise<Response> {
     const session = await this.load();
     const previewErrors = session.previewDiagnostics?.errors;
+    const typeErrors = session.previewDiagnostics?.typeErrors;
     // An answer resumes its task under the same id; a prompt starts a new task.
     const turnId = body.taskId ?? crypto.randomUUID();
     const { history, ctx } = await this.taskContext(session, turnId);
@@ -770,7 +779,7 @@ export class AgentSession implements DurableObject {
       loopIndex: 0,
       retries: 0,
       messagesCursor: session.messages.length - 1,
-      prepared: prepareTurn(body.aiConfig, history, body.message, this.config, { ...ctx, previewErrors }),
+      prepared: prepareTurn(body.aiConfig, history, body.message, this.config, { ...ctx, previewErrors, typeErrors }),
       newMessages: [{ role: "user", content: body.message, turnId }],
       anyToolCalls: false,
       infraQueue: [],
@@ -1161,7 +1170,12 @@ export class AgentSession implements DurableObject {
       Object.entries(session.files).some(([path, content]) => files.get(path) !== content);
     await this.recordTaskChanges(pending, session.files, files);
     session.files = Object.fromEntries(files);
-    delete session.previewDiagnostics;
+    // The turn has had the preview's errors. What the typecheck found describes the source, so it stays until the source changes.
+    const typeErrors = session.previewDiagnostics?.typeErrors;
+    session.previewDiagnostics =
+      !filesChanged && session.previewDiagnostics && typeErrors
+        ? { revision: session.previewDiagnostics.revision, errors: [], typeErrors }
+        : undefined;
     if (step.kind === "final") return this.finishFinalStep(session, pending, pending.prepared, step.appended.length === 0);
     if (step.kind === "ask") {
       pending.question = { text: scrub(step.question), options: step.options.map(scrub) };
@@ -1296,6 +1310,7 @@ export class AgentSession implements DurableObject {
           config: this.config,
           isAdmin: session.ownerIsAdmin ?? false,
           deployStatus: session.deployStatus,
+          typeErrors: () => this.currentTypeErrors(session),
           onDeployStatus: async (status) => {
             if (this.abandonedTurns.has(pending.turnId)) return;
             reportedPhase = status.phase;
@@ -1323,8 +1338,12 @@ export class AgentSession implements DurableObject {
       }
       if (this.abandonedTurns.has(pending.turnId)) return "done";
       await this.recordTaskChanges(pending, session.files, files);
+      // A refused or read-only tool leaves the source, and so what the browser found in it, as it was.
+      const sourceChanged =
+        files.size !== Object.keys(session.files).length ||
+        Object.entries(session.files).some(([path, content]) => files.get(path) !== content);
       session.files = Object.fromEntries(files);
-      delete session.previewDiagnostics;
+      if (sourceChanged) delete session.previewDiagnostics;
       session.baselineFiles = Object.fromEntries(baselineFiles);
       const result = { id: tc.id, content: boundedToolOutput(toolResult), isError: failedToolResult(tc.name, { content: toolResult }) };
       trackRepair(pending, tc, result, reportedPhase);
@@ -1491,6 +1510,7 @@ export class AgentSession implements DurableObject {
 
   /** Source is owner-authenticated; only the parent builder fetches it, never the preview origin. */
   private async handleWorkspace(request: Request): Promise<Response> {
+    this.workspaceSeenAt = Date.now();
     const active = !!(await this.activePendingTurn());
     const session = await this.load();
     const files = previewFiles(session.files);
@@ -1498,6 +1518,31 @@ export class AgentSession implements DurableObject {
     const response = json({ files, revision, active, appId: session.appId, appName: session.appName }, 200, request, this.config.domain);
     response.headers.set("Cache-Control", "no-store");
     return response;
+  }
+
+  /**
+   * The TypeScript errors the open builder page found in the current source, or
+   * null when none are known. Deploy asks this (#1019). A page that is open and
+   * has not reported yet is given a bounded time, once per revision; a closed
+   * page, a typecheck that cannot run, or a timeout all answer null, so the
+   * deploy goes ahead and CI's own typecheck is the check.
+   */
+  private async currentTypeErrors(session: SessionState): Promise<string[] | null> {
+    const revision = await workspaceRevision(previewFiles(session.files));
+    const known = () => {
+      const found = session.previewDiagnostics;
+      return found?.revision === revision ? found.typeErrors : undefined;
+    };
+    let errors = known();
+    if (errors === undefined && this.typecheckWaitedFor !== revision) {
+      this.typecheckWaitedFor = revision;
+      const deadline = Date.now() + TYPECHECK_WAIT_MS;
+      while (errors === undefined && Date.now() < deadline && Date.now() - this.workspaceSeenAt < PAGE_OPEN_MS) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        errors = known();
+      }
+    }
+    return errors?.length ? errors : null;
   }
 
   private async handleWorkspaceErrors(request: Request): Promise<Response> {
