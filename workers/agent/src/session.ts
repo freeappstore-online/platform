@@ -2715,7 +2715,8 @@ export class AgentSession implements DurableObject {
     this.persistedFiles.clear();
     this.persistedBaseline.clear();
     this.eventBuffer = null;
-    if (sessionId) await this.env.DB.prepare("DELETE FROM agent_sessions WHERE session_id = ? AND user_id = ?").bind(sessionId, session.ownerId).run();
+    if (sessionId)
+      await this.env.DB.prepare("DELETE FROM agent_sessions WHERE session_id = ? AND user_id = ?").bind(sessionId, session.ownerId).run();
     return reply({ ok: true }, 200);
   }
 
