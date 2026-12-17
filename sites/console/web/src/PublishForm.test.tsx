@@ -42,7 +42,7 @@ it('ProjectPicker says the published apps could not be loaded when the fetch fai
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline') }))
   await act(async () =>
     root.render(
-      <ProjectPicker projects={[]} currentId={null} onSelect={() => {}} onCreate={() => {}} onOpenApp={() => {}} onClose={() => {}} />,
+      <ProjectPicker projects={[]} currentId={null} onSelect={() => {}} onCreate={() => {}} onOpenApp={() => {}} onDelete={async () => {}} onClose={() => {}} />,
     ),
   )
   await flush()

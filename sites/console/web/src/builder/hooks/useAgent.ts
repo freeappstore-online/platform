@@ -670,6 +670,6 @@ export function useAgent() {
     projects: projectsMgr.projects, currentProjectId: projectsMgr.currentId,
     projectsLoading: projectsMgr.loading, projectsError: projectsMgr.loadError, reloadProjects: projectsMgr.reload,
     sendMessage, addTask, answerTask, approveBacklog, reorderBacklog, updateBacklogItem, removeBacklogItem, setOrchestratorModel, publishDraft, setBudget, pauseBacklog, resumeBacklog,
-    createProject, switchProject, openApp, retryHistory: loadHistory,
+    createProject, switchProject, openApp, retryHistory: loadHistory, deleteProject: projectsMgr.remove,
   };
 }

@@ -37,6 +37,11 @@ export function Toolbar({ agent, settings, onBackToConsole, onPickProject, onCre
           onSelect={(id) => onPickProject(id)}
           onCreate={onCreateProject}
           onOpenApp={onOpenApp}
+          onDelete={async (id) => {
+            const wasCurrent = id === agent.currentProjectId;
+            await agent.deleteProject(id);
+            if (wasCurrent) onBackToConsole();
+          }}
           onClose={() => setPickerOpen(false)}
         />
       )}

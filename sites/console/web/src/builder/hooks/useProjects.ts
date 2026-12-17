@@ -9,7 +9,7 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { useAuth } from "./useAuth";
-import { API_URL, authHeaders } from "../lib/api";
+import { AGENT_URL, API_URL, authHeaders } from "../lib/api";
 
 export interface Project {
   id: string;           // agent session UUID
@@ -188,6 +188,21 @@ export function useProjects() {
     });
   }, []);
 
+  /** Delete a draft project (#1055): its stored session and chat, never a published app. Throws the server's
+   *  reason when refused (a task is running, or the project is bound to a published app). */
+  const remove = useCallback(async (id: string) => {
+    const init = { method: "POST", headers: authHeaders() };
+    let res = await fetch(`${AGENT_URL}/session/${id}/delete`, init);
+    // Never opened in the builder, so no session object exists; only the saved row.
+    if (res.status === 404) res = await fetch(`${API_URL}/v1/agent/sessions/${id}`, { ...init, method: "DELETE" });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `Could not delete the project (HTTP ${res.status})`);
+    }
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+    if (localStorage.getItem(CURRENT_KEY) === id) setCurrentId(null);
+  }, [setCurrentId]);
+
   const markDeployed = useCallback((sessionId: string, appId: string, appUrl: string) => {
     setProjects((prev) => {
       const existing = prev.find((p) => p.id === sessionId);
@@ -205,5 +220,5 @@ export function useProjects() {
     });
   }, []);
 
-  return { projects, currentId, loading, loadError, reload, create, addImported, switchTo, rename, markDeployed } as const;
+  return { projects, currentId, loading, loadError, reload, create, addImported, switchTo, rename, remove, markDeployed } as const;
 }

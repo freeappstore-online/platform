@@ -297,6 +297,7 @@ export function Create() {
           currentId={agent.currentProjectId}
           onSelect={(id) => navigate(`/app/${id}`)}
           onNewChat={() => { const id = agent.createProject("New App"); navigate(`/app/${id}`); }}
+          onDelete={agent.deleteProject}
         />
       </div>
     );

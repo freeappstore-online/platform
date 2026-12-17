@@ -91,7 +91,7 @@ export default {
 
     // Routes: /session/:id/chat, /session/:id/capabilities, /session/:id/live, ...
     const match = path.match(
-      /^\/session\/([a-zA-Z0-9_-]{1,64})\/(chat|capabilities|live|status|files|workspace|workspace\/files|history|errors|diagnostics|import|reset|push-subscribe|orchestrator|orchestrator\/(?:message|approve|add|reorder|update|remove|settings|publish|pause|resume|answer))$/,
+      /^\/session\/([a-zA-Z0-9_-]{1,64})\/(chat|capabilities|live|status|files|workspace|workspace\/files|history|errors|diagnostics|import|reset|delete|push-subscribe|orchestrator|orchestrator\/(?:message|approve|add|reorder|update|remove|settings|publish|pause|resume|answer))$/,
     );
     if (!match) {
       return new Response(JSON.stringify({ error: "not found", hint: "Use /session/:id/chat" }), {

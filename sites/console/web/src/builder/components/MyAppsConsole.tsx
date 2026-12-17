@@ -3,8 +3,12 @@ import type { Project, ProjectsLoadError } from "../hooks/useProjects";
 import { useAuth } from "../hooks/useAuth";
 import { useAppStatuses, type DevStatus } from "../hooks/useAppStatuses";
 import { RemoteAiButton } from "./RemoteAiButton";
+import { DeleteProject, isPublished } from "./DeleteProject";
 
-export function MyAppsConsole({ projects, loading, error, onRetry, currentId, onSelect, onNewChat }: {
+/** A draft not opened for this long is offered for cleanup (#1055). */
+export const STALE_DRAFT_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function MyAppsConsole({ projects, loading, error, onRetry, currentId, onSelect, onNewChat, onDelete }: {
   projects: Project[];
   loading: boolean;
   error: ProjectsLoadError;
@@ -12,6 +16,8 @@ export function MyAppsConsole({ projects, loading, error, onRetry, currentId, on
   currentId: string | null;
   onSelect: (id: string) => void;
   onNewChat: () => void;
+  /** Delete a draft project; throws the reason when refused. */
+  onDelete: (id: string) => Promise<void>;
 }) {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<"edited" | "name">(() => (localStorage.getItem("fas_apps_sort") as "edited" | "name") || "edited");
@@ -25,6 +31,8 @@ export function MyAppsConsole({ projects, loading, error, onRetry, currentId, on
     .filter((p) => !q || p.name.toLowerCase().includes(q) || p.appId?.toLowerCase().includes(q))
     .slice()
     .sort(sorter);
+
+  const stale = projects.filter((p) => !isPublished(p) && p.id !== currentId && Date.now() - (p.updatedAt ?? 0) > STALE_DRAFT_MS);
 
   const deployed = filtered.filter((p) => p.deployed);
   const drafts = filtered.filter((p) => !p.deployed);
@@ -112,10 +120,16 @@ export function MyAppsConsole({ projects, loading, error, onRetry, currentId, on
         {/* Drafts first — work-in-progress is what you usually came back for */}
         {drafts.length > 0 && (
           <div className="mb-6">
-            <h2 className="text-xs font-bold uppercase mb-3 tracking-wide text-muted">Drafts ({drafts.length})</h2>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="text-xs font-bold uppercase m-0 tracking-wide text-muted">Drafts ({drafts.length})</h2>
+              {stale.length > 0 && <StaleDrafts drafts={stale} onDelete={onDelete} />}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {drafts.map((p) => (
-                <AppCard key={p.id} project={p} status={statuses.get(p.id)} isCurrent={p.id === currentId} onSelect={onSelect} />
+                <div key={p.id} className="min-w-0">
+                  <AppCard project={p} status={statuses.get(p.id)} isCurrent={p.id === currentId} onSelect={onSelect} />
+                  <div className="px-4 pt-1.5"><DeleteProject project={p} onDelete={onDelete} /></div>
+                </div>
               ))}
             </div>
           </div>
@@ -126,7 +140,10 @@ export function MyAppsConsole({ projects, loading, error, onRetry, currentId, on
             <h2 className="text-xs font-bold uppercase mb-3 tracking-wide text-muted">Live ({deployed.length})</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {deployed.map((p) => (
-                <AppCard key={p.id} project={p} status={statuses.get(p.id)} isCurrent={p.id === currentId} onSelect={onSelect} />
+                <div key={p.id} className="min-w-0">
+                  <AppCard project={p} status={statuses.get(p.id)} isCurrent={p.id === currentId} onSelect={onSelect} />
+                  <div className="px-4 pt-1.5"><DeleteProject project={p} onDelete={onDelete} /></div>
+                </div>
               ))}
             </div>
           </div>
@@ -136,6 +153,45 @@ export function MyAppsConsole({ projects, loading, error, onRetry, currentId, on
           <p className="text-center py-8 text-sm text-muted">No apps matching "{search}"</p>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Clear drafts nobody opened for 30 days: preview the list, confirm in the page, then delete one by one (a refused one stays). */
+function StaleDrafts({ drafts, onDelete }: { drafts: Project[]; onDelete: (id: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+
+  async function run() {
+    setBusy(true);
+    let kept = 0;
+    for (const p of drafts) await onDelete(p.id).catch(() => { kept++; });
+    setBusy(false);
+    setOpen(false);
+    setResult(kept ? `${kept} could not be deleted (a task may be running).` : null);
+  }
+
+  return (
+    <div className="text-xs text-right">
+      {!open && (
+        <button onClick={() => setOpen(true)} className="bg-transparent border-0 p-0 cursor-pointer text-xs underline text-muted">
+          Clean up {drafts.length} old draft{drafts.length === 1 ? "" : "s"}…
+        </button>
+      )}
+      {result && <p role="status" className="m-0 mt-1 text-muted">{result}</p>}
+      {open && (
+        <div role="alertdialog" aria-label="Delete old drafts" className="text-left p-3 border rounded-control border-line bg-panel">
+          <p className="m-0 mb-2 text-ink">These drafts were not opened for 30 days. Delete them and their chats? This cannot be undone.</p>
+          <ul className="m-0 mb-2 pl-4 text-muted">
+            {drafts.map((p) => <li key={p.id}>{p.name}</li>)}
+          </ul>
+          <button onClick={run} disabled={busy} className="mr-3 bg-transparent border-0 p-0 cursor-pointer text-xs font-semibold text-danger disabled:opacity-50">
+            {busy ? "Deleting…" : `Delete ${drafts.length}`}
+          </button>
+          <button onClick={() => setOpen(false)} disabled={busy} className="bg-transparent border-0 p-0 cursor-pointer text-xs text-muted">Cancel</button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import type { Project } from "../hooks/useProjects";
 import { API_URL, authHeaders } from "../lib/api";
+import { DeleteProject } from "./DeleteProject";
 
 interface ProjectPickerProps {
   projects: Project[];
@@ -9,6 +10,8 @@ interface ProjectPickerProps {
   onCreate: (name: string) => void;
   /** Open a published app that has no project yet, importing its repo. */
   onOpenApp: (appId: string) => void;
+  /** Delete a draft project; throws the reason when refused. */
+  onDelete: (id: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -18,7 +21,7 @@ interface OrgRepo {
   description: string;
 }
 
-export function ProjectPicker({ projects, currentId, onSelect, onCreate, onOpenApp, onClose }: ProjectPickerProps) {
+export function ProjectPicker({ projects, currentId, onSelect, onCreate, onOpenApp, onDelete, onClose }: ProjectPickerProps) {
   const [orgRepos, setOrgRepos] = useState<OrgRepo[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -126,14 +129,17 @@ export function ProjectPicker({ projects, currentId, onSelect, onCreate, onOpenA
                 <div className="mb-3">
                   <div className="text-xs font-semibold uppercase mb-1 px-1 text-muted tracking-[0.05em]">VibeCode projects</div>
                   {filteredLocal.map((p) => (
-                    <button key={p.id} onClick={() => handleSelectLocal(p)} className={`w-full flex items-center gap-3 p-2.5 rounded-lg text-left mb-1 border-0 cursor-pointer text-ink ${p.id === currentId ? "bg-[color-mix(in_srgb,var(--accent)_10%,var(--paper))]" : "bg-transparent"}`}>
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${p.deployed ? "bg-success" : "bg-(--line-strong)"}`} />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-semibold truncate">{p.name}</div>
-                        {p.appId && <div className="text-xs truncate text-muted">{p.appId}</div>}
-                      </div>
-                      {p.id === currentId && <span className="text-xs text-accent">current</span>}
-                    </button>
+                    <div key={p.id} className="mb-1">
+                      <button onClick={() => handleSelectLocal(p)} className={`w-full flex items-center gap-3 p-2.5 rounded-lg text-left border-0 cursor-pointer text-ink ${p.id === currentId ? "bg-[color-mix(in_srgb,var(--accent)_10%,var(--paper))]" : "bg-transparent"}`}>
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${p.deployed ? "bg-success" : "bg-(--line-strong)"}`} />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-semibold truncate">{p.name}</div>
+                          {p.appId && <div className="text-xs truncate text-muted">{p.appId}</div>}
+                        </div>
+                        {p.id === currentId && <span className="text-xs text-accent">current</span>}
+                      </button>
+                      <div className="px-2.5 pb-1 pl-7"><DeleteProject project={p} onDelete={onDelete} /></div>
+                    </div>
                   ))}
                 </div>
               )}

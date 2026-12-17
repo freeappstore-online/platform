@@ -696,7 +696,7 @@ export class AgentSession implements DurableObject {
   private async routeRequest(request: Request, path: string, url: URL): Promise<Response> {
     // Authenticate before revealing whether an existing-only target exists,
     // and never bind or scaffold an unknown session during that check.
-    const existingOnly = path === "/workspace/files" || path === "/diagnostics";
+    const existingOnly = path === "/workspace/files" || path === "/diagnostics" || path === "/delete";
     const auth = await this.validateAuth(request, true, !existingOnly);
     if (auth.error) return auth.error;
     if (existingOnly) {
@@ -706,7 +706,7 @@ export class AgentSession implements DurableObject {
         return json({ error: "Session owner verification required" }, 403, request, this.config.domain);
     }
     // Only an authenticated owner may choose the starter (#741).
-    if (path !== "/diagnostics" && path !== "/workspace/files") await this.captureSessionMetadata(request, url);
+    if (!existingOnly) await this.captureSessionMetadata(request, url);
 
     const route = `${request.method} ${path}`;
     switch (route) {
@@ -740,6 +740,8 @@ export class AgentSession implements DurableObject {
         return this.handleCapabilities(request);
       case "POST /reset":
         return this.handleReset(request);
+      case "POST /delete":
+        return this.handleDelete(request);
       case "POST /push-subscribe":
         return this.handlePushSubscribe(request);
       case "GET /orchestrator":
@@ -2690,6 +2692,31 @@ export class AgentSession implements DurableObject {
     });
     await this.save();
     return json({ ok: true }, 200, request, this.config.domain);
+  }
+
+  /** POST /delete — remove the whole project: this object's storage and the session row (#1055). Owner only (checked by
+   *  the caller). Refused while a task runs, and for a project bound to a published app, which it never touches. */
+  private async handleDelete(request: Request): Promise<Response> {
+    const reply = (body: unknown, status: number) => json(body, status, request, this.config.domain);
+    const session = await this.load();
+    if (await this.activePendingTurn()) return reply({ error: "A task is running. Wait for it to finish, then delete the project." }, 409);
+    const sessionId = request.headers.get("X-Session-Id") ?? session.sessionId;
+    const row = sessionId
+      ? await this.env.DB.prepare("SELECT app_id, deployed FROM agent_sessions WHERE session_id = ? AND user_id = ?")
+          .bind(sessionId, session.ownerId)
+          .first<{ app_id: string | null; deployed: number }>()
+          .catch(() => null)
+      : null;
+    if (session.appId || session.deployStatus?.phase === "live" || row?.app_id || row?.deployed)
+      return reply({ error: "This project is bound to a published app. Deleting it would not remove the app, so it is kept." }, 409);
+    await this.state.storage.deleteAll();
+    await this.state.storage.deleteAlarm();
+    this.session = null;
+    this.persistedFiles.clear();
+    this.persistedBaseline.clear();
+    this.eventBuffer = null;
+    if (sessionId) await this.env.DB.prepare("DELETE FROM agent_sessions WHERE session_id = ? AND user_id = ?").bind(sessionId, session.ownerId).run();
+    return reply({ ok: true }, 200);
   }
 
   /** POST /push-subscribe — store push subscription for notifications */

@@ -11,6 +11,7 @@ export function fakeKv(store: Map<string, unknown>) {
       for (const key of [k].flat()) store.delete(key);
       return true;
     },
+    deleteAll: async () => store.clear(),
     list: async ({ prefix = "" }: { prefix?: string } = {}) =>
       new Map([...store].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key, structuredClone(value)])),
   };

@@ -252,6 +252,27 @@ describe('agent-sessions', () => {
   });
 });
 
+describe('DELETE /v1/agent/sessions/:id (#1055)', () => {
+  const user = { id: 'user-1', github_login: 'testuser', avatar_url: null, date_of_birth: null };
+  const del = async (db: D1Database) =>
+    app.request(
+      '/v1/agent/sessions/s1',
+      { method: 'DELETE', headers: { Authorization: await authHeader() } },
+      env(db),
+    );
+
+  it('refuses a session bound to a published app', async () => {
+    expect((await del(fakeDB({ user, session: { app_id: 'timer', deployed: 1 } }))).status).toBe(
+      409,
+    );
+    expect((await del(fakeDB({ user, session: { app_id: null, deployed: 1 } }))).status).toBe(409);
+  });
+
+  it('deletes a draft', async () => {
+    expect((await del(fakeDB({ user, session: { app_id: null, deployed: 0 } }))).status).toBe(200);
+  });
+});
+
 describe.skipIf(!hasSqlite)('PUT /v1/agent/sessions/:id validation (#491)', () => {
   function setup() {
     const { db, d1 } = sqliteD1();

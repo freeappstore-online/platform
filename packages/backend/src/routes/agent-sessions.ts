@@ -6,7 +6,7 @@
  * GET    /v1/agent/sessions/:id          — get session with messages
  * PUT    /v1/agent/sessions/:id          — create or update session
  * PUT    /v1/agent/sessions/:id/messages — update messages only
- * DELETE /v1/agent/sessions/:id          — delete session
+ * DELETE /v1/agent/sessions/:id          — delete a draft session (409 if bound to a published app)
  */
 
 import { Hono } from 'hono';
@@ -286,6 +286,16 @@ agentSessionRoutes.put('/agent/sessions/:id/messages', async (c) => {
 agentSessionRoutes.delete('/agent/sessions/:id', async (c) => {
   const user = await requireConsoleUser(c);
   const sessionId = c.req.param('id')!;
+
+  // A project bound to a published app stays: deleting the builder project must
+  // not look like unpublishing the app, and never touches the app (#1055).
+  const row = await c.env.DB.prepare(
+    'SELECT app_id, deployed FROM agent_sessions WHERE session_id = ? AND user_id = ?',
+  )
+    .bind(sessionId, user.id)
+    .first<{ app_id: string | null; deployed: number }>();
+  if (row?.app_id || row?.deployed)
+    return c.json({ error: 'this project is bound to a published app and cannot be deleted' }, 409);
 
   await c.env.DB.prepare('DELETE FROM agent_sessions WHERE session_id = ? AND user_id = ?')
     .bind(sessionId, user.id)
