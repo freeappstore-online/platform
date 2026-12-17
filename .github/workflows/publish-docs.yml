@@ -85,6 +85,7 @@ jobs:
             - Getting Started: getting-started.md
             - SDK: sdk.md
             - Live device exchange: live.md
+            - Local AI tasks: local-tasks.md
             - UI Components: ui.md
             - UI rules: ui-rules.md
             - Composable starter: composable-starter-contract.md

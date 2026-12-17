@@ -20,6 +20,12 @@ A self-contained pnpm project outside the root workspace, like `workers/*`.
 installers and their installation steps. Mac downloads require Developer ID signing and notarization; Windows
 Store distribution is being prepared. Local development packages are not public release installers.
 
+## Local AI tasks
+
+**Local AI** in Home connects an already installed Ollama or llama.cpp-compatible local server
+and grants selected apps permission to queue private sentence translation tasks. Work survives
+closing the app window and resumes after restarting Desktop. See the [setup and SDK guide](../docs/local-tasks.md).
+
 ## Run
 
 ```bash

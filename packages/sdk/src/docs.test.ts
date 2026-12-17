@@ -108,6 +108,7 @@ const DEVELOPER_DOCS = [
   'docs/app-verification.md',
   'docs/pwa-lifecycle.md',
   'docs/live.md',
+  'docs/local-tasks.md',
   'docs/cli.md',
   'docs/publishing.md',
   'docs/builder.md',

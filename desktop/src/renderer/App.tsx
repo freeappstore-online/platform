@@ -25,12 +25,14 @@ import type {
   PublishState,
   RegistryApp,
 } from './desktop.js';
+import { LocalTasks } from './LocalTasks.js';
 
-type Page = 'home' | 'publish' | 'contribute' | 'activity' | 'account' | 'whats-new';
+type Page = 'home' | 'publish' | 'contribute' | 'local-ai' | 'activity' | 'account' | 'whats-new';
 const PAGES: { id: Page; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'publish', label: 'Publish' },
   { id: 'contribute', label: 'Contribute' },
+  { id: 'local-ai', label: 'Local AI' },
   { id: 'activity', label: 'Activity' },
 ];
 
@@ -127,6 +129,8 @@ export function App() {
           <Publish state={state.publish} />
         ) : page === 'whats-new' ? (
           <WhatsNew state={state} />
+        ) : page === 'local-ai' ? (
+          <LocalTasks />
         ) : page === 'contribute' ? (
           <Contribute
             state={state.contribute}

@@ -21,6 +21,12 @@ contextBridge.exposeInMainWorld('fasDesktop', {
   setAutoUpdate: (on: boolean) => ipcRenderer.invoke('home:set-auto-update', on),
   releaseNotes: (version: string) => ipcRenderer.invoke('home:release-notes', version),
   pairCode: () => ipcRenderer.invoke('home:pair-code'),
+  localTasks: {
+    state: () => ipcRenderer.invoke('home:local-tasks-state'),
+    configure: (config: unknown) => ipcRenderer.invoke('home:local-tasks-configure', config),
+    action: (appId: string, id: string, action: string) =>
+      ipcRenderer.invoke('home:local-tasks-action', appId, id, action),
+  },
   publish: {
     refresh: () => ipcRenderer.invoke('home:publish-refresh'),
     signIn: () => ipcRenderer.invoke('home:publish-sign-in'),

@@ -5,6 +5,7 @@ import type { PairCode, Profile } from '../main/device.js';
 import type { HistoryItem } from '../main/history.js';
 import type { LogEntry, OpenApp } from '../main/hub.js';
 import type { ClientId, ClientStatus } from '../main/integrations.js';
+import type { LocalTaskAction, LocalTaskConfig, LocalTaskState } from '../main/local-tasks.js';
 import type { CheckResult, MyApp, Project, PublishState } from '../main/publish.js';
 import type { UpdateState } from '../main/updates.js';
 
@@ -108,6 +109,11 @@ declare global {
       ): Promise<{ version: string; body: string; published: string | null } | null>;
       /** A 5-minute, single-use code for a phone to scan and join this account (#845). */
       pairCode(): Promise<PairCode | null>;
+      localTasks: {
+        state(): Promise<LocalTaskState>;
+        configure(config: LocalTaskConfig): Promise<LocalTaskState>;
+        action(appId: string, id: string, action: LocalTaskAction): Promise<LocalTaskState>;
+      };
       /** Publish (#800), each a run of the bundled `fas` CLI or git; `path` is a project's. */
       publish: {
         refresh(): Promise<void>;

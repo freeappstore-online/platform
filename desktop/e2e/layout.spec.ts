@@ -180,6 +180,18 @@ async function prepare(page: Page) {
         expiresAt: Date.now() + 300000,
       }),
       publish: { refresh: noop },
+      localTasks: {
+        state: async () => ({
+          config: {
+            enabled: false,
+            provider: 'ollama',
+            endpoint: 'http://127.0.0.1:11434',
+            model: '',
+            apps: [],
+          },
+          tasks: [],
+        }),
+      },
       contribute: {
         history: async () => [],
         refresh: noop,
@@ -234,13 +246,15 @@ for (const width of [420, 800, 1100]) {
   }) => {
     await page.setViewportSize({ width, height: 1000 });
     await prepare(page);
-    for (const name of ['Home', 'Publish', 'Contribute', 'Activity']) {
+    for (const name of ['Home', 'Publish', 'Contribute', 'Local AI', 'Activity']) {
       await page
         .getByRole('navigation', { name: 'Main' })
         .getByRole('button', { name, exact: true })
         .click();
       if (name === 'Contribute')
         await expect(page.getByText('Showing 100 of more than 100 matching jobs.')).toBeVisible();
+      if (name === 'Local AI')
+        await expect(page.getByRole('heading', { name: 'Model connection' })).toBeVisible();
       if (name === 'Home')
         await expect(
           page.getByRole('button', { name: 'Unfavourite An app with a long name' }),

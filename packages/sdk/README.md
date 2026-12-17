@@ -29,6 +29,13 @@ must be active together. No background connection, offline delivery or server
 content storage is introduced. See [live device exchange](https://github.com/freeappstore-online/platform/blob/main/docs/live.md)
 for activation, shutdown, schema/merge rules and bounded usage.
 
+## Local desktop AI tasks
+
+`@freeappstore/sdk/local-tasks` provides an explicitly permitted, durable desktop queue for
+sentence-aligned translation through a user-installed local model. Task content stays in
+the desktop profile; closing the app window does not cancel work. Desktop-only initially;
+see [local AI tasks](https://github.com/freeappstore-online/platform/blob/main/docs/local-tasks.md).
+
 ## Installation
 
 ```bash

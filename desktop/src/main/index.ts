@@ -53,6 +53,7 @@ import {
 import { Hub, type Peer } from './hub.js';
 import { type ClientId, Integrations, type StdioEntry } from './integrations.js';
 import { NativeRunner } from './kokoro.js';
+import { type LocalTaskAction, LocalTasks } from './local-tasks.js';
 import { modelInstalled } from './model.js';
 import { installPermissions } from './permissions.js';
 import { Publisher } from './publish.js';
@@ -110,6 +111,7 @@ const showWhenPainted = (win: BrowserWindow) => {
 const preload = (name: string) => fileURLToPath(new URL(`../preload/${name}.cjs`, import.meta.url));
 const asset = (name: string) => fileURLToPath(new URL(`../../assets/${name}`, import.meta.url));
 const hub = new Hub();
+let localTasks: LocalTasks;
 let token = '';
 let serverError: string | null = null;
 let activityError: string | null = null;
@@ -267,6 +269,29 @@ ipcMain.on('bridge:send', (event: IpcMainEvent, text: unknown) => {
   hub.receive(windowPeer(event.sender, appId), text);
 });
 
+// The host derives the app identity from its own window and verifies the top frame.
+ipcMain.handle('local-tasks:request', (event, method: unknown, payload: unknown) => {
+  const entry = [...appWindows].find(
+    ([, win]) => !win.isDestroyed() && win.webContents === event.sender,
+  );
+  if (
+    !entry ||
+    !event.senderFrame ||
+    event.senderFrame !== event.sender.mainFrame ||
+    originOf(event.senderFrame.url) !== appOrigin(entry[0], devOrigin)
+  )
+    throw new Error('Local tasks require a trusted app window');
+  const appId = entry[0];
+  if (!localTasks) throw new Error('Local tasks are starting');
+  const args = payload as { id?: string; action?: LocalTaskAction } | undefined;
+  if (method === 'translate') return localTasks.submit(appId, payload);
+  if (method === 'list') return localTasks.list(appId);
+  if (method === 'get' && typeof args?.id === 'string') return localTasks.get(appId, args.id);
+  if (method === 'action' && typeof args?.id === 'string' && typeof args?.action === 'string')
+    return localTasks.action(appId, args.id, args.action);
+  throw new Error('Unknown local task request');
+});
+
 // ── Home window ─────────────────────────────────────────────────
 
 function createHome(): void {
@@ -392,6 +417,19 @@ const fromHome = (event: IpcMainInvokeEvent) =>
   home !== null &&
   event.sender === home.webContents &&
   event.senderFrame === home.webContents.mainFrame;
+
+ipcMain.handle('home:local-tasks-state', (event) => (fromHome(event) ? localTasks.state() : null));
+ipcMain.handle('home:local-tasks-configure', (event, config: unknown) =>
+  fromHome(event) ? localTasks.configure(config) : null,
+);
+ipcMain.handle(
+  'home:local-tasks-action',
+  (event, appId: string, id: string, action: LocalTaskAction) => {
+    if (!fromHome(event)) return null;
+    localTasks.action(appId, id, action);
+    return localTasks.state();
+  },
+);
 
 ipcMain.handle('home:clear-activity', (event) => {
   if (!fromHome(event)) return;
@@ -1041,6 +1079,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('before-quit', () => {
     quitting = true;
+    localTasks?.stop();
     contribute.stop();
     publisher.cancel();
   });
@@ -1076,6 +1115,7 @@ if (!app.requestSingleInstanceLock()) {
       },
     });
     const userData = app.getPath('userData');
+    localTasks = new LocalTasks(userData);
     const activity = loadActivity(userData);
     hub.restoreLog(activity.entries);
     activityError = activity.error;

@@ -221,6 +221,13 @@ the connected identity is captured when the room opens. Rooms are ephemeral
 broadcast (private rooms gate who joins, nothing more), not file transport. See the optional realtime
 capability recipe from `fas add realtime` for an abort-bound adapter.
 
+## Local AI tasks (`@freeappstore/sdk/local-tasks`)
+
+`createLocalTasks()` connects an app inside FreeAppStore Desktop to an explicitly permitted,
+device-local translation queue. Submit exact source sentences, retrieve index-aligned progress,
+and pause, cancel, resume or retry long-running local-model work. No private task content is
+stored on the platform. See [local AI tasks](local-tasks.md) for setup and lifecycle limits.
+
 ## Live devices (`fas.live`)
 
 Available in SDK 0.22.0+. Private, opt-in exchange between browsers/devices signed into the same account
