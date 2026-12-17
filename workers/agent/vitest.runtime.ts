@@ -103,11 +103,14 @@ async function anthropic(req: Request): Promise<Response> {
   const body = (await req.json()) as { messages: Array<{ role: string; content: unknown }> };
   // The script is named by the latest message the user typed (a string), not by
   // tool results or the platform's follow-up prompt, so each turn picks its own.
+  // The last message carries a cache breakpoint (#1027), so a typed prompt can arrive as one text block.
+  const typedText = (content: unknown) =>
+    typeof content === "string" ? content : Array.isArray(content) && content.length === 1 && content[0]?.type === "text" ? String(content[0].text) : null;
   const typed = body.messages
-    .map((m, i) => ({ m, i }))
-    .filter(({ m }) => m.role === "user" && typeof m.content === "string" && !/^(?:The (?:action completed|tool action above)|Continue the unfinished requested work|Original user request:)/.test(m.content));
+    .map((m, i) => ({ m, i, text: m.role === "user" ? typedText(m.content) : null }))
+    .filter(({ text }) => text !== null && !/^(?:The (?:action completed|tool action above)|Continue the unfinished requested work|Original user request:)/.test(text));
   const latest = typed.at(-1);
-  const script = JSON.stringify(latest?.m.content ?? "");
+  const script = JSON.stringify(latest?.text ?? "");
   if (script.includes("truncated")) return new Response('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Now let me build"}}\n\n');
   if (script.includes("overloaded")) return Response.json({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, { status: 529 });
   const sawToolResult = JSON.stringify(body.messages.slice((latest?.i ?? -1) + 1)).includes("tool_result");
