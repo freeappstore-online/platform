@@ -94,6 +94,9 @@ Each user project gets its own DO instance (keyed by session UUID). The DO store
 - `deployStatus` — current deploy pipeline state
 - `errors[]` — server-side error log
 
+### The draft follows the repo (#1048)
+The session records `repoHead`, the repo commit its `files` and `baselineFiles` match (set by an import, a deploy and every push). Commits pushed from elsewhere (the owner, the app's CI bot) move main past it, and a push of the session's delta would then replace those files with the session's stale copy. So `src/repo-sync.ts` compares the head before every task starts and before every publish: a moved repo is synced into working and baseline (only the files the compare lists, an importable-paths filter, whole-tree fallback), the agent gets a context note and the user an orchestrator message. A file the repo changed that the draft also has unpublished edits to is a conflict: the task or publish waits in `needs_input` (`repoHold:<taskId>`) until the user keeps the repo's version or overwrites it. `push_update` itself refuses any head other than `repoHead`, and the Git Data push passes the expected parent, so a repo that moves mid-publish is retried against the new head rather than overwritten.
+
 ### File tools vs infra tools
 - **File tools** (write_file, read_file, etc.) execute locally in the agent loop — fast, no network
 - **Infra tools** (deploy, push_update, etc.) execute in the session with access to env secrets

@@ -76,6 +76,7 @@ function makeCtx(overrides: { appId?: string | null; deployStatus?: DeployStatus
     env: { GITHUB_TOKEN: "gh", DB: db as never, PLATFORM: PLATFORM as never },
     config: getConfig("apps"),
     deployStatus: overrides.deployStatus ?? null,
+    repoHead: "head-1",
     onDeployStatus: vi.fn(async (s: DeployStatus) => {
       statuses.push(s);
     }),
@@ -102,7 +103,9 @@ const originalFetch = globalThis.fetch;
 beforeEach(() => {
   vi.resetAllMocks();
   // repoExists: the id is free.
-  globalThis.fetch = vi.fn(async () => new Response("{}", { status: 404 })) as typeof fetch;
+  globalThis.fetch = vi.fn(async (url: RequestInfo | URL) =>
+    String(url).endsWith("/git/ref/heads/main") ? Response.json({ object: { sha: "head-1" } }) : new Response("{}", { status: 404 }),
+  ) as typeof fetch;
 });
 afterEach(() => {
   globalThis.fetch = originalFetch;

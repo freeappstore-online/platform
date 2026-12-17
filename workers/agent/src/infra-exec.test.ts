@@ -123,6 +123,8 @@ function makeCtx(
     ownerLogin: overrides.ownerLogin ?? null,
     ownerId: overrides.ownerId ?? null,
     files: new Map<string, string>(),
+    repoHead: "parent-sha",
+    onRepoHead: vi.fn() as (sha: string) => void,
     authHeader: "Bearer test",
     env: {
       GITHUB_TOKEN: "test-token",
@@ -256,6 +258,36 @@ describe("executeInfraTool — ID validation", () => {
     expect(result).toContain("you can only push_update on your own app");
   });
 
+  it("push_update is refused untouched when the repo head is not the one the draft matches (#1048)", async () => {
+    const originalFetch = globalThis.fetch;
+    const writes: string[] = [];
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") !== "GET") writes.push(String(url));
+      if (String(url).endsWith("/git/ref/heads/main")) return Response.json({ object: { sha: "owner-pushed-sha" } });
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    try {
+      const ctx = makeCtx({ appId: "my-app", ownerLogin: "alice", apps: new Map([["my-app", "alice"]]) });
+      ctx.files.set("web/src/App.tsx", "stale edit");
+      const result = await executeInfraTool({ id: "1", name: "push_update", input: { id: "my-app", message: "update" } }, ctx);
+      expect(result).toContain("Not pushed: the repo moved");
+      expect(writes).toEqual([]);
+      // Not a failed build: the status is untouched.
+      expect(ctx.onDeployStatus).not.toHaveBeenCalled();
+
+      // A session that never recorded a commit has nothing to compare, so it does not push either.
+      const unverified = makeCtx({ appId: "my-app", ownerLogin: "alice", apps: new Map([["my-app", "alice"]]) });
+      unverified.repoHead = undefined as never;
+      unverified.files.set("web/src/App.tsx", "edit");
+      expect(await executeInfraTool({ id: "1", name: "push_update", input: { id: "my-app", message: "update" } }, unverified)).toContain(
+        "Not pushed: the repo moved",
+      );
+      expect(writes).toEqual([]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("waits for push_update deploy status and marks the app live", async () => {
     vi.useFakeTimers();
     const originalFetch = globalThis.fetch;
@@ -297,6 +329,7 @@ describe("executeInfraTool — ID validation", () => {
       const result = await resultPromise;
 
       expect(result).toContain("Pushed update");
+      expect(ctx.onRepoHead).toHaveBeenCalledWith(commitSha);
       expect(ctx.onDeployStatus).toHaveBeenCalledWith({ phase: "pushing", progress: "Pushing update..." });
       expect(ctx.onDeployStatus).toHaveBeenCalledWith({ phase: "building", deployUrl: "https://my-app.freeappstore.online" });
       expect(ctx.onDeployStatus).toHaveBeenCalledWith({ phase: "live", appUrl: "https://my-app.freeappstore.online" });

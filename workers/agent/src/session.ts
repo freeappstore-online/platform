@@ -103,6 +103,7 @@ import {
   trackRepair,
 } from "./repair";
 import { fetchRepoFiles } from "./repo-import";
+import { type ConflictPolicy, fetchRepoHead, REPO_MOVED_PREFIX, type RepoSyncResult, syncFromRepo } from "./repo-sync";
 import { SEARCH_PROGRESS_ERROR, type SearchProgress, searchProgress, searchProgressPrompt } from "./search-progress";
 import { APP_ARCHETYPES, type AppArchetype, type AppPreset, applyCapabilitiesToTemplate, getTemplateFiles } from "./template";
 import { boundedToolOutput } from "./tool-output";
@@ -197,6 +198,8 @@ interface SessionState {
   freshTemplate?: boolean;
   preset?: AppPreset;
   archetype?: AppArchetype;
+  /** The repo commit `files` and `baselineFiles` match: the one imported or last pushed (#1048). */
+  repoHead?: string;
 }
 
 function canPrepareFreshCapabilityPackages(session: Pick<SessionState, "freshTemplate" | "appId">): boolean {
@@ -234,6 +237,30 @@ const BACKLOG_KEY = "backlog";
 const ORCH_MESSAGES_KEY = "orchMessages";
 const ORCH_SETTINGS_KEY = "orchSettings";
 const BUDGET_KEY = "budget";
+/** A task or publish held because the draft and the repo both changed the same files (#1048). */
+const repoHoldKey = (taskId: string) => `repoHold:${taskId}`;
+const KEEP_REPO = "Keep the repo's version (I will redo my change)";
+const KEEP_MINE = "Overwrite the repo with my version";
+
+type PublishRequest2 = { message?: string; listing?: Record<string, unknown>; byUser?: boolean };
+
+interface RepoHold {
+  taskId: string;
+  conflicts: string[];
+  /** What starts once the user has chosen. */
+  start:
+    | { kind: "turn"; message: string; resume: boolean; item?: BacklogItem; chained?: boolean }
+    | { kind: "publish"; request: PublishRequest2 };
+}
+
+/** Which side the user's answer picks, or null when it picks neither. */
+function conflictChoice(answer: string): ConflictPolicy | null {
+  if (/overwrite|my version|keep (?:my|mine)/i.test(answer)) return "keep_mine";
+  if (/repo/i.test(answer) || /keep/i.test(answer)) return "keep_repo";
+  return null;
+}
+
+const pathList = (paths: string[]) => `${paths.slice(0, 8).join(", ")}${paths.length > 8 ? `, +${paths.length - 8} more` : ""}`;
 /** What starts a task: the model, and the caller's token for infra tools. */
 interface RunCreds {
   aiConfig: AIConfig;
@@ -298,6 +325,8 @@ export interface PendingTurn {
   budgetStop?: boolean;
   /** An orchestrator publish: infraQueue holds the deploy call and no model runs (#1045). */
   publish?: boolean;
+  /** The publish was refused because the repo moved under it: nothing was pushed, and it runs again after a sync (#1048). */
+  repoMoved?: boolean;
   /** The latest deploy error of this turn, cleared by a later live deploy. The orchestrator turns it into a fix task (#1044). */
   deployError?: string;
 }
@@ -321,6 +350,27 @@ function parseAppArchetype(value: unknown): AppArchetype | undefined {
 
 function parseStarterPreset(value: unknown): AppPreset | undefined {
   return value === "standalone" || value === "connected" ? value : undefined;
+}
+
+/** A task record that has not run yet; `item` is the backlog task it came from. */
+function freshTask(id: string, prompt: string, now: number, item?: BacklogItem): PromptTask {
+  return {
+    id,
+    prompt,
+    status: "running",
+    startedAt: now,
+    activities: [],
+    changedFiles: [],
+    ...(item
+      ? {
+          title: item.title,
+          origin: item.origin,
+          attempt: item.attempt,
+          ...(item.fixOf ? { fixOf: item.fixOf } : {}),
+          ...(item.milestone ? { milestone: true } : {}),
+        }
+      : {}),
+  };
 }
 
 function turnEventsKey(turnId: string): string {
@@ -852,10 +902,12 @@ export class AgentSession implements DurableObject {
 
   /** /chat: start the turn, then relay its events. */
   private async startAlarmTurn(request: Request, body: { message: string; aiConfig: AIConfig; taskId?: string }): Promise<Response> {
+    const turnId = body.taskId ?? crypto.randomUUID();
     const pending = await this.beginTurn(
       { aiConfig: body.aiConfig, authHeader: request.headers.get("Authorization") || undefined },
-      { turnId: body.taskId ?? crypto.randomUUID(), message: body.message, resume: !!body.taskId },
+      { turnId, message: body.message, resume: !!body.taskId },
     );
+    if ("held" in pending) return json({ error: pending.held, taskId: turnId }, 409, request, this.config.domain);
     const { readable, writable } = new TransformStream<Uint8Array>();
     // Not awaited: the relay lives as long as the client reads. If the client
     // goes away the write fails and the relay stops; the alarm carries on.
@@ -874,13 +926,26 @@ export class AgentSession implements DurableObject {
   /** Persist a turn, arm the alarm and record its task. `resume` continues a waiting task under its id; `item` is the backlog task starting. */
   private async beginTurn(
     creds: RunCreds,
-    turn: { turnId: string; message: string; resume: boolean; item?: BacklogItem; chained?: boolean; publish?: ToolCall },
-  ): Promise<PendingTurn> {
+    given: { turnId: string; message: string; resume: boolean; item?: BacklogItem; chained?: boolean; publish?: ToolCall },
+  ): Promise<PendingTurn | { held: string }> {
     const { aiConfig, authHeader } = creds;
+    let turn = given;
+    let repoNote: string | undefined;
+    // The draft must match the repo before a task works on it (#1048).
+    if (!turn.publish) {
+      const gate = await this.repoGate(creds, turn);
+      if ("held" in gate) return gate;
+      if ("pending" in gate) return gate.pending;
+      turn = gate.turn;
+      repoNote = gate.note;
+      // The gate waited on GitHub, which let another request start a turn.
+      if (await this.state.storage.get("pendingTurn")) return { held: "A task is already running." };
+    }
     const session = await this.load();
     const previewErrors = session.previewDiagnostics?.errors;
     const turnId = turn.turnId;
     const { history, ctx } = await this.taskContext(session, turnId);
+    if (repoNote) ctx.repoNote = repoNote;
     session.messages.push({ role: "user", content: turn.message, turnId });
     capMessages(session);
     await this.save();
@@ -929,23 +994,7 @@ export class AgentSession implements DurableObject {
       // Answering a budget stop grants one more allowance, whichever answer the user gives.
       await this.storeTask({ ...rest, status: "running", ...(budgetStop ? { extended: (rest.extended ?? 0) + 1 } : {}) });
     } else {
-      await this.storeTask({
-        id: turnId,
-        prompt: taskText(scrubber(aiConfig)(turn.message)),
-        status: "running",
-        startedAt: now,
-        activities: [],
-        changedFiles: [],
-        ...(turn.item
-          ? {
-              title: turn.item.title,
-              origin: turn.item.origin,
-              attempt: turn.item.attempt,
-              ...(turn.item.fixOf ? { fixOf: turn.item.fixOf } : {}),
-              ...(turn.item.milestone ? { milestone: true } : {}),
-            }
-          : {}),
-      });
+      await this.storeTask({ ...freshTask(turnId, taskText(scrubber(aiConfig)(turn.message)), now, turn.item), status: "running" });
     }
     await this.emitter(pending)({ type: "task", data: JSON.stringify(await this.state.storage.get(taskKey(turnId))) });
     await this.flushEvents();
@@ -1432,6 +1481,10 @@ export class AgentSession implements DurableObject {
           authHeader: pending.authHeader,
           files,
           baselineFiles,
+          repoHead: session.repoHead,
+          onRepoHead: (sha) => {
+            session.repoHead = sha;
+          },
           env: deployEnv,
           config: this.config,
           isAdmin: session.ownerIsAdmin ?? false,
@@ -1515,7 +1568,11 @@ export class AgentSession implements DurableObject {
     const result = pending.infraResults[0];
     const content = result?.content ?? "The publish did not run.";
     const summary = taskText(scrubber(pending.aiConfig)(content.split("\n")[0] ?? content), 500);
-    if (result?.isError !== false) {
+    if (content.includes(REPO_MOVED_PREFIX)) {
+      // Not a failed build: nothing was pushed and the live version is unchanged.
+      pending.failureReason = summary;
+      pending.repoMoved = true;
+    } else if (result?.isError !== false) {
       pending.failureReason = summary;
       pending.deployError ??= taskText(scrubber(pending.aiConfig)(content), 3000);
     }
@@ -1689,7 +1746,13 @@ export class AgentSession implements DurableObject {
       items: rest,
       proceed: backlog.proceed.filter((id) => tasks.some((task) => task.id === id && task.status === "needs_input")),
     });
-    await this.beginTurn(creds, { turnId: item.id, message: item.prompt, resume: false, item, chained: true });
+    const started = await this.beginTurn(creds, { turnId: item.id, message: item.prompt, resume: false, item, chained: true });
+    // Held for the user's answer, the task waits as a task. Held for any other reason, it goes back to the front of the backlog.
+    if ("held" in started && !(await this.state.storage.get(repoHoldKey(item.id)))) {
+      const current = await this.readBacklog();
+      await this.writeBacklog({ ...current, items: [item, ...current.items] });
+      return null;
+    }
     return item;
   }
 
@@ -1719,7 +1782,12 @@ export class AgentSession implements DurableObject {
       const task = await this.state.storage.get<PromptTask>(taskKey(pending.turnId));
       if (task && task.status !== "needs_input") {
         const failed = task.status === "failed" || task.status === "interrupted";
-        if (pending.deployError) await this.handleFailure({ task, kind: "deploy", text: pending.deployError });
+        if (pending.repoMoved) {
+          // The publish syncs the draft from the repo first, so a second try pushes against the repo's current head.
+          const refused = await this.startPublish(creds, {});
+          if (!refused) return;
+          await this.pushOrchMessage("assistant", `The repo changed while I was publishing, and I could not publish again: ${refused}.`);
+        } else if (pending.deployError) await this.handleFailure({ task, kind: "deploy", text: pending.deployError });
         else if (failed) await this.handleFailure({ task, kind: "task", text: task.reason ?? "The task stopped without a result." });
         else if (task.status === "completed" && (await this.afterFinished(task, creds))) return;
       }
@@ -1746,13 +1814,16 @@ export class AgentSession implements DurableObject {
   }
 
   /** Publish the draft as the orchestrator's own task. Returns why it could not start, or null. */
-  private async startPublish(
-    creds: RunCreds,
-    request: { message?: string; listing?: Record<string, unknown>; byUser?: boolean },
-  ): Promise<string | null> {
+  private async startPublish(creds: RunCreds, request: PublishRequest2): Promise<string | null> {
     if (await this.state.storage.get("pendingTurn")) return "a task is running; the draft is published when the work is done";
     if (!this.deployEnv()) return "the deploy environment is not available";
     const session = await this.load();
+    // A delta computed against a stale baseline would replace what was pushed to the repo since (#1048).
+    if (session.appId) {
+      const blocked = await this.repoGatePublish(creds, session, request);
+      if (blocked) return blocked;
+      if (await this.state.storage.get("pendingTurn")) return "a task started meanwhile; the draft is published when the work is done";
+    }
     const tasks = await this.readTasks();
     const now = Date.now();
     let call: ToolCall;
@@ -1770,6 +1841,136 @@ export class AgentSession implements DurableObject {
     const item = makeItem({ title: "Publish the draft", prompt: "Publish the draft" }, "publish", now, { fixOf: PUBLISH_ROOT });
     await this.beginTurn(creds, { turnId: item.id, message: item.prompt, resume: false, item, chained: true, publish: call });
     return null;
+  }
+
+  // ── The draft against the repo (#1048) ──
+
+  /** Bring the draft up to date with the repo's head. Null for a session with no app yet. */
+  private async syncRepo(session: SessionState, policy?: ConflictPolicy): Promise<RepoSyncResult | null> {
+    if (!session.appId) return null;
+    const result = await syncFromRepo({
+      repo: `${this.config.org}/${session.appId}`,
+      recorded: session.repoHead,
+      files: session.files,
+      baseline: session.baselineFiles,
+      agentName: this.config.agentName,
+      token: this.env.GITHUB_TOKEN,
+      policy,
+    });
+    if (result.status === "current" || result.status === "synced") {
+      const moved = session.repoHead !== result.head;
+      session.repoHead = result.head;
+      if (result.status === "synced") {
+        delete session.previewDiagnostics;
+        this.trimFiles(session);
+        this.logDeploy("synced", result.note.slice(0, 300));
+      }
+      if (moved || result.status === "synced") await this.save();
+    } else if (result.status === "unknown") {
+      this.logError("repo-sync", result.error);
+    }
+    return result;
+  }
+
+  /** Before a task starts: sync the draft, hold the task when the user must choose, or start it from the user's answer. */
+  private async repoGate(
+    creds: RunCreds,
+    turn: { turnId: string; message: string; resume: boolean; item?: BacklogItem; chained?: boolean },
+  ): Promise<{ turn: typeof turn; note?: string } | { held: string } | { pending: PendingTurn }> {
+    const session = await this.load();
+    if (!session.appId) return { turn };
+    const hold = turn.resume ? await this.state.storage.get<RepoHold>(repoHoldKey(turn.turnId)) : undefined;
+    let policy: ConflictPolicy | undefined;
+    if (hold) {
+      const choice = conflictChoice(turn.message);
+      if (!choice) return { held: `Choose one of the options: "${KEEP_REPO}" or "${KEEP_MINE}".` };
+      policy = choice;
+    }
+    const result = await this.syncRepo(session, policy);
+    if (result?.status === "conflict")
+      return { held: await this.holdForConflict(creds, result.conflicts, turn.turnId, this.turnHold(turn)) };
+    if (result?.status === "unknown") {
+      // A task can still run: publishing checks again and refuses a stale push.
+      if (hold) return { held: `I could not check the repo (${result.error}). Answer again to retry.` };
+      await this.pushOrchMessage(
+        "assistant",
+        `I could not check the app's repo for changes made outside the builder (${result.error}). Publishing will check again.`,
+      );
+      return { turn };
+    }
+    if (hold) await this.state.storage.delete(repoHoldKey(turn.turnId));
+    const synced = result?.status === "synced" ? result : undefined;
+    if (synced) await this.pushOrchMessage("assistant", `${synced.note} I told the agent.`);
+    if (!hold) return { turn, note: synced?.note };
+    if (hold.start.kind === "turn") {
+      const { message, resume, item, chained } = hold.start;
+      return { turn: { turnId: turn.turnId, message, resume, item, chained }, note: synced?.note };
+    }
+    // The held task was a publish: it is settled and a new publish starts from the synced draft.
+    const task = await this.state.storage.get<PromptTask>(taskKey(turn.turnId));
+    if (task) {
+      const { question: _q, options: _o, ...rest } = task;
+      await this.storeTask({
+        ...rest,
+        status: "completed",
+        completedAt: Date.now(),
+        result: "The repo's changes were brought into the draft; publishing again.",
+      });
+    }
+    const refused = await this.startPublish(creds, hold.start.request);
+    if (refused) return { held: `Could not publish: ${refused}.` };
+    const started = await this.state.storage.get<PendingTurn>("pendingTurn");
+    return started ? { pending: started } : { held: "The publish did not start." };
+  }
+
+  private turnHold(turn: { message: string; resume: boolean; item?: BacklogItem; chained?: boolean }): RepoHold["start"] {
+    return { kind: "turn", message: turn.message, resume: turn.resume, item: turn.item, chained: turn.chained };
+  }
+
+  /** Before a push: sync the draft. Returns why the publish may not start, or null. */
+  private async repoGatePublish(creds: RunCreds, session: SessionState, request: PublishRequest2): Promise<string | null> {
+    const result = await this.syncRepo(session);
+    if (result?.status === "conflict") {
+      const taskId = crypto.randomUUID();
+      await this.holdForConflict(creds, result.conflicts, taskId, { kind: "publish", request });
+      return `the draft and the repo both changed ${pathList(result.conflicts)}; I asked which version to keep`;
+    }
+    if (result?.status === "unknown")
+      return `I could not check the app's repo for changes made outside the builder (${result.error}), so nothing was pushed`;
+    if (result?.status === "synced") await this.pushOrchMessage("assistant", result.note);
+    return null;
+  }
+
+  /** The task waits for the user: keep the repo's version of the conflicting files, or overwrite them. Returns what the user is told. */
+  private async holdForConflict(creds: RunCreds, conflicts: string[], taskId: string, start: RepoHold["start"]): Promise<string> {
+    const question = taskText(
+      `The app's repo changed outside the builder, and the draft has unpublished edits to the same ${conflicts.length === 1 ? "file" : "files"}: ${pathList(conflicts)}. Publishing now would overwrite the repo's version. Which one should win?`,
+      1000,
+    );
+    await this.state.storage.put(repoHoldKey(taskId), { taskId, conflicts, start } satisfies RepoHold);
+    const now = Date.now();
+    const existing = await this.state.storage.get<PromptTask>(taskKey(taskId));
+    const base =
+      existing ??
+      (start.kind === "turn"
+        ? freshTask(taskId, taskText(scrubber(creds.aiConfig)(start.message)), now, start.item)
+        : freshTask(
+            taskId,
+            "Publish the draft",
+            now,
+            makeItem({ title: "Publish the draft", prompt: "Publish the draft" }, "publish", now, { fixOf: PUBLISH_ROOT }),
+          ));
+    // Changed files make the waiting task hold the backlog, so no later task works on the stale draft.
+    await this.storeTask({
+      ...taskChanges(base, {}, new Map(conflicts.map((path) => [path, ""]))),
+      status: "needs_input",
+      question,
+      options: [KEEP_REPO, KEEP_MINE],
+      completedAt: now,
+    });
+    await this.pushOrchMessage("assistant", `${question} Answer on the waiting task.`);
+    await this.sendPush("Your task needs an answer");
+    return question;
   }
 
   /** The store listing of a first publish: the planner's proposal from the project's tasks, cleaned, with the project's own words as fallback. */
@@ -1927,7 +2128,8 @@ export class AgentSession implements DurableObject {
         const waiting = await this.state.storage.get<PromptTask>(taskKey(answer.taskId));
         if (waiting?.status === "needs_input") {
           await this.writeBacklog(resetFailures(await this.readBacklog(), waiting.fixOf ?? waiting.id));
-          await this.beginTurn(creds, { turnId: answer.taskId, message: answer.text, resume: true });
+          const started = await this.beginTurn(creds, { turnId: answer.taskId, message: answer.text, resume: true });
+          if ("held" in started) notes.push(started.held);
         }
       }
     }
@@ -2333,6 +2535,9 @@ export class AgentSession implements DurableObject {
     if (access === "unknown_app") return reply({ error: `no ${this.config.noun} "${appId}"` }, 404);
     if (access === "not_owner") return reply({ error: `you do not own "${appId}"` }, 403);
 
+    // The head first: files read after it can only be newer, which the next sync takes as no change.
+    const head = await fetchRepoHead(`${this.config.org}/${appId}`, this.config.agentName, this.env.GITHUB_TOKEN);
+    if (!head) return reply({ error: `Could not read repo ${this.config.org}/${appId}` }, 404);
     const imported = await fetchRepoFiles(`${this.config.org}/${appId}`, this.config.agentName, this.env.GITHUB_TOKEN);
     if (!imported.ok) return reply({ error: imported.error }, imported.status);
 
@@ -2340,6 +2545,7 @@ export class AgentSession implements DurableObject {
     session.files = imported.files;
     delete session.previewDiagnostics;
     session.baselineFiles = { ...imported.files };
+    session.repoHead = head;
     session.freshTemplate = false;
     session.appId = appId;
     session.appName = owner?.display_name || appId;

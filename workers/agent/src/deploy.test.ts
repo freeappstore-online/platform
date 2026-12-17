@@ -321,7 +321,7 @@ describe("baseline/delta deploy protection", () => {
     try {
       const files = baseline();
       files.set("web/src/App.tsx", "changed");
-      const result = await pushUpdate("my-app", files, baseline(), "Update app", mockEnv, appsConfig);
+      const result = await pushUpdate("my-app", files, baseline(), "Update app", mockEnv, appsConfig, "parent-sha");
 
       expect(result.ok).toBe(true);
       expect(treeBodies).toHaveLength(1);
@@ -360,16 +360,24 @@ describe("baseline/delta deploy protection", () => {
       ]);
       const files = new Map([["web/src/App.tsx", "v1"]]);
 
-      const pushed = await pushUpdate("my-app", files, base, "Update app", mockEnv, appsConfig);
+      const pushed = await pushUpdate("my-app", files, base, "Update app", mockEnv, appsConfig, "parent-sha");
       expect(pushed.ok).toBe(true);
       expect(treeBodies[0].tree).toEqual([{ path: "web/src/App.tsx", mode: "100644", type: "blob", sha: "blob-sha" }]);
 
-      const onlyGone = await pushUpdate("my-app", new Map([["web/src/App.tsx", "v0"]]), base, "Update app", mockEnv, appsConfig);
+      const onlyGone = await pushUpdate(
+        "my-app",
+        new Map([["web/src/App.tsx", "v0"]]),
+        base,
+        "Update app",
+        mockEnv,
+        appsConfig,
+        "parent-sha",
+      );
       expect(onlyGone).toMatchObject({ ok: true, skipped: true });
       expect(treeBodies).toHaveLength(1);
 
       treeResponse = { message: "GitRPC::BadObjectState" };
-      const rejected = await pushUpdate("my-app", files, base, "Update app", mockEnv, appsConfig);
+      const rejected = await pushUpdate("my-app", files, base, "Update app", mockEnv, appsConfig, "parent-sha");
       expect(rejected).toEqual({
         ok: false,
         message: "Error: Failed to create tree for freeappstore-online/my-app: GitRPC::BadObjectState",
@@ -536,12 +544,33 @@ describe("baseline/delta deploy protection", () => {
     }
   });
 
+  it("refuses to push a delta when main is not the commit the baseline matches (#1048)", async () => {
+    const originalFetch = globalThis.fetch;
+    const writes: string[] = [];
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method || "GET";
+      if (method !== "GET") writes.push(`${method} ${url}`);
+      if (method === "GET" && url.endsWith("/git/ref/heads/main")) return Response.json({ object: { sha: "owner-pushed-sha" } });
+      return Response.json({ message: `Unexpected request: ${method} ${url}` }, { status: 404 });
+    }) as typeof fetch;
+    try {
+      const files = baseline();
+      files.set("web/src/App.tsx", "changed");
+      const result = await pushUpdate("my-app", files, baseline(), "Update app", mockEnv, appsConfig, "parent-sha");
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("Not pushed: the repo moved");
+      expect(writes).toEqual([]); // no blob, tree, commit or ref update
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("status message: empty push_update is a successful no-op", async () => {
     const originalFetch = globalThis.fetch;
     const fetchSpy = vi.fn() as unknown as typeof fetch;
     globalThis.fetch = fetchSpy;
     try {
-      const result = await pushUpdate("my-app", baseline(), baseline(), "Update app", mockEnv, appsConfig);
+      const result = await pushUpdate("my-app", baseline(), baseline(), "Update app", mockEnv, appsConfig, "parent");
       expect(result).toEqual({
         ok: true,
         skipped: true,

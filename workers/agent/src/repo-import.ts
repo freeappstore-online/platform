@@ -15,12 +15,15 @@ type TreeEntry = { path: string; type: string; size?: number };
 export type RepoImport = { ok: true; files: Record<string, string> } | { ok: false; status: number; error: string };
 
 /** Source text only: no dotfiles (platform-owned workflows), vendor/build output, lockfiles or binaries. */
-function isImportable(e: TreeEntry): boolean {
-  if (e.type !== "blob") return false;
-  if (e.path.startsWith(".") || SKIP_PATHS.some((p) => e.path.includes(p))) return false;
-  if (SKIP_FILES.has(e.path)) return false;
-  const ext = e.path.split(".").pop()?.toLowerCase() ?? "";
+export function isImportablePath(path: string): boolean {
+  if (path.startsWith(".") || SKIP_PATHS.some((p) => path.includes(p))) return false;
+  if (SKIP_FILES.has(path)) return false;
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
   return IMPORTABLE_EXTS.has(ext);
+}
+
+function isImportable(e: TreeEntry): boolean {
+  return e.type === "blob" && isImportablePath(e.path);
 }
 
 const kb = (bytes: number) => `${Math.ceil(bytes / 1024)} KB`;

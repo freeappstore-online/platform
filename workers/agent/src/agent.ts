@@ -54,6 +54,8 @@ export interface SessionContext {
   taskSummary?: string;
   /** TypeScript errors the draft preview found in the current source (#1019). */
   typeErrors?: string[];
+  /** The app's repo changed outside the builder and the draft was brought up to date from it (#1048). */
+  repoNote?: string;
 }
 
 /** Everything a turn needs before its first model call: the system prompt with
@@ -116,6 +118,8 @@ export function prepareTurn(
         `- Earlier tasks in this project (their conversations are not shown; read files to see current code):\n${ctx.taskSummary}`,
       );
     }
+    if (ctx.repoNote)
+      parts.push(`- ${ctx.repoNote} Files you read earlier in the conversation may be out of date: read them again before editing.`);
     systemPrompt += parts.join("\n");
   }
 

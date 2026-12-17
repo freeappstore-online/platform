@@ -11,6 +11,7 @@ import type { DeployEnv, DeployStatus } from "./deploy";
 import { deployApp, pushUpdate, readDeployRun, waitForGitHubDeploy } from "./deploy";
 import { checkDeployStatus, fetchUrl, getAuditResults, getBuildLogs, getCIResults, listDeployed } from "./infra";
 import type { ToolCall } from "./providers/types";
+import { fetchRepoHead, REPO_MOVED_PREFIX } from "./repo-sync";
 import { fetchUrlDenied } from "./ssrf";
 import { substituteAppName } from "./template";
 
@@ -30,6 +31,10 @@ interface ExecContext {
   authHeader?: string;
   files: Map<string, string>;
   baselineFiles?: Map<string, string>;
+  /** The repo commit `baselineFiles` matches; push_update refuses any other head (#1048). */
+  repoHead?: string;
+  /** The repo head after a deploy or push landed. */
+  onRepoHead?: (sha: string) => void;
   env: DeployEnv;
   config: StoreConfig;
   /** Awaited at every call site so the session's storage write settles before
@@ -503,6 +508,8 @@ async function executeDeploy(tc: ToolCall, ctx: ExecContext): Promise<string> {
     return `Deploy FAILED: ${provisioningError}`;
   }
   advanceBaseline(ctx);
+  const head = await fetchRepoHead(`${ctx.config.org}/${appId}`, ctx.config.agentName, ctx.env.GITHUB_TOKEN);
+  if (head) ctx.onRepoHead?.(head);
 
   const renamed = appId !== requestedId ? ` (ID "${requestedId}" was taken — deployed as "${appId}")` : "";
   return deployOutcomeMessage(last, renamed);
@@ -624,6 +631,12 @@ async function executePushUpdate(tc: ToolCall, ctx: ExecContext, id: string): Pr
   // initApp call). Resolve it against the deployed id before pushing.
   if (ctx.appId) repairAppIdPlaceholders(ctx.files, ctx.appId);
   if (ctx.appId && ctx.baselineFiles) repairAppIdPlaceholders(ctx.baselineFiles, ctx.appId);
+  // The baseline is the repo as of `ctx.repoHead`. A delta against it replaces
+  // whatever was pushed since, so any other head is refused untouched (#1048).
+  const head = await fetchRepoHead(`${ctx.config.org}/${id}`, ctx.config.agentName, ctx.env.GITHUB_TOKEN);
+  if (!ctx.repoHead || head !== ctx.repoHead) {
+    return `${REPO_MOVED_PREFIX} (or its state could not be read), so the draft was not pushed over it. The draft is synced from the repo first.`;
+  }
   await ctx.onDeployStatus({ phase: "pushing", progress: "Pushing update..." });
   const result = await pushUpdate(
     id,
@@ -632,12 +645,16 @@ async function executePushUpdate(tc: ToolCall, ctx: ExecContext, id: string): Pr
     (tc.input.message as string) || "Update",
     ctx.env,
     ctx.config,
+    ctx.repoHead,
   );
   if (!result.ok) {
+    // The repo moved between the check and the push: nothing was pushed, and nothing is wrong with the build.
+    if (result.message.includes(REPO_MOVED_PREFIX)) return result.message;
     await ctx.onDeployStatus({ phase: "error", error: result.message });
     return result.message;
   }
   advanceBaseline(ctx);
+  if (result.commitSha) ctx.onRepoHead?.(result.commitSha);
   if (result.skipped) {
     // Nothing was pushed, so this is whatever the last build left: not "live"
     // on top of a failed run (#592).

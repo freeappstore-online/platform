@@ -51,6 +51,8 @@ function fakeEnv(user: User, apps: Record<string, [string, string | null]>) {
 function mockGitHub(repos: Record<string, Repo>, sizes: Record<string, number> = {}) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    const head = url.match(/repos\/freeappstore-online\/([^/]+)\/git\/ref\/heads\/main$/);
+    if (head) return repos[head[1]!] ? Response.json({ object: { sha: "head-1" } }) : new Response("{}", { status: 404 });
     const tree = url.match(/repos\/freeappstore-online\/([^/]+)\/git\/trees\/main/);
     if (tree) {
       const repo = repos[tree[1]!];

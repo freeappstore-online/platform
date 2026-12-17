@@ -3,6 +3,7 @@
 import type { StoreConfig } from "./config";
 import { makeGhApi } from "./github";
 import { failedJobLog, hasTypeErrorSummary } from "./github-logs";
+import { REPO_MOVED_PREFIX } from "./repo-sync";
 
 export interface DeployConfig {
   id: string;
@@ -517,7 +518,7 @@ async function commitPatchToGitHub(
   message: string,
   token: string,
   config: StoreConfig,
-  { requireParent = false } = {},
+  { requireParent = false, expectedParent }: { requireParent?: boolean; expectedParent?: string } = {},
 ): Promise<string> {
   const ghApi = makeGhApi(token, config.agentName);
   const repo = `${config.org}/${repoId}`;
@@ -531,6 +532,9 @@ async function commitPatchToGitHub(
     throw new Error(`GitHub could not read ${repo} main (${refStatus}): ${ref.message || "unknown error"}`);
   }
   if (!parentSha && requireParent) throw new Error(`could not find HEAD for ${repo}. Is the ${config.noun} deployed?`);
+  // The delta was computed against the files at `expectedParent`. On any other
+  // head it would replace what was pushed since (#1048).
+  if (expectedParent && parentSha !== expectedParent) throw new Error(`${REPO_MOVED_PREFIX} since the draft was last synced.`);
   let baseTree: string | undefined;
   if (parentSha) {
     const parentCommit = await ghApi(`/repos/${repo}/git/commits/${parentSha}`);
@@ -575,6 +579,8 @@ export async function pushUpdate(
   commitMessage: string,
   env: DeployEnv,
   config: StoreConfig,
+  /** The commit the baseline matches. The push is refused when main is anywhere else (#1048). */
+  expectedHead: string,
 ): Promise<PushUpdateResult> {
   const repo = `${config.org}/${appId}`;
   const delta = computeFileDelta(files, baselineFiles);
@@ -588,7 +594,10 @@ export async function pushUpdate(
 
   let commitSha: string;
   try {
-    commitSha = await commitPatchToGitHub(appId, delta, commitMessage, env.GITHUB_TOKEN, config, { requireParent: true });
+    commitSha = await commitPatchToGitHub(appId, delta, commitMessage, env.GITHUB_TOKEN, config, {
+      requireParent: true,
+      expectedParent: expectedHead,
+    });
   } catch (e) {
     return { ok: false, message: `Error: ${e instanceof Error ? e.message : String(e)}` };
   }
