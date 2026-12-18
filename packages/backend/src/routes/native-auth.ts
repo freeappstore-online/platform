@@ -1,7 +1,7 @@
 /**
- * Native companion pairing (#616). The phone starts a pairing with a hashed
+ * Native companion pairing (#616). The device starts a pairing with a hashed
  * verifier, the user signs in on these API-origin pages and approves, and the
- * phone redeems the approval with its verifier for an `ndev_` device token.
+ * device redeems the approval with its verifier for an `ndev_` device token.
  *
  * Sign-in reuses the FAS code-mode flow (`response_mode=code` + PKCE) with the
  * first-party return id `native` (lib/origins.ts). The PKCE verifier is derived
@@ -102,10 +102,7 @@ nativeAuthRoutes.get('/native/auth/authorize', async (c) => {
   const id = c.req.query('id') ?? '';
   const pairing = isHex64(id) ? await row(c, id) : null;
   if (!pairing || pairing.approved || pairing.user_id) {
-    throw new HttpError(
-      400,
-      'Connection expired. Start again from the FreeAppStore app on your phone.',
-    );
+    throw new HttpError(400, 'Connection expired. Start again from the device you are connecting.');
   }
   // The first browser to open the link owns this pairing; only it may reopen it (#634).
   const [cookieId, cookieNonce] = (getCookie(c, COOKIE) ?? '').split('.');
@@ -127,7 +124,7 @@ nativeAuthRoutes.get('/native/auth/authorize', async (c) => {
     if (!bound.meta.changes) {
       throw new HttpError(
         403,
-        'This connection was opened in another browser. Start again from the FreeAppStore app on your phone.',
+        'This connection was opened in another browser. Start again from the device you are connecting.',
       );
     }
   }
@@ -157,14 +154,14 @@ nativeAuthRoutes.get('/native/auth/authorize', async (c) => {
     : '';
   return page(
     c,
-    `<h1>Connect your phone</h1><p>Sign in with the account you use in your FreeAppStore apps.</p><p>Device: ${escapeHtml(pairing.label)}</p><small>Check this code matches your phone: ${phoneCode(id)}</small>${appleLink}<a href="${escapeHtml(login('github'))}">Continue with GitHub</a><a href="${escapeHtml(login('google'))}">Continue with Google</a>${reviewLink}<p>This connects your account. Location sharing stays off until you turn on an app on your phone.</p>`,
+    `<h1>Connect your device</h1><p>Sign in with the account you use in your FreeAppStore apps.</p><p>Device: ${escapeHtml(pairing.label)}</p><small>Check this code matches your device: ${phoneCode(id)}</small>${appleLink}<a href="${escapeHtml(login('github'))}">Continue with GitHub</a><a href="${escapeHtml(login('google'))}">Continue with Google</a>${reviewLink}<p>This connects your account. Location sharing stays off until you choose an app on your device.</p>`,
   );
 });
 
 async function browserPairing(c: Ctx): Promise<{ pairing: Pairing; nonce: string }> {
   const [id, nonce] = (getCookie(c, COOKIE) ?? '').split('.');
   if (!isHex64(id) || !isHex64(nonce)) {
-    throw new HttpError(403, 'Start this connection from the FreeAppStore app on your phone.');
+    throw new HttpError(403, 'Start this connection from the device you are connecting.');
   }
   const pairing = await row(c, id);
   if (!pairing || pairing.approved || pairing.browser_hash !== (await nativeHash(nonce))) {
@@ -186,7 +183,7 @@ nativeAuthRoutes.get('/native/auth/callback', async (c) => {
   if (!user || !reviewerAccessAllowed(user.id, c.env)) {
     throw new HttpError(
       401,
-      'Sign-in did not finish. Start again from the FreeAppStore app on your phone.',
+      'Sign-in did not finish. Start again from the device you are connecting.',
     );
   }
   const result = await c.env.DB.prepare(
@@ -197,7 +194,7 @@ nativeAuthRoutes.get('/native/auth/callback', async (c) => {
   if (!result.meta.changes) throw new HttpError(409, 'Connection already used.');
   return page(
     c,
-    `<h1>Connect ${escapeHtml(pairing.label)}?</h1><p>Account: ${escapeHtml(user.display_name || user.github_login)}</p><small>Phone code: ${phoneCode(pairing.id)}</small><p>Only continue if you started this on your phone. No app receives your location yet.</p><form method="post" action="${PREFIX}/approve"><input type="hidden" name="nonce" value="${nonce}"><button>Connect this phone</button></form>`,
+    `<h1>Connect ${escapeHtml(pairing.label)}?</h1><p>Account: ${escapeHtml(user.display_name || user.github_login)}</p><small>Device code: ${phoneCode(pairing.id)}</small><p>Only continue if you started this connection on your device. No app receives your location yet.</p><form method="post" action="${PREFIX}/approve"><input type="hidden" name="nonce" value="${nonce}"><button>Connect this device</button></form>`,
   );
 });
 
@@ -218,7 +215,7 @@ nativeAuthRoutes.post('/native/auth/approve', async (c) => {
   deleteCookie(c, COOKIE, { secure: true, path: '/' });
   return page(
     c,
-    '<h1>Phone connected</h1><p>Return to FreeAppStore to choose which apps may receive your location.</p><a href="freeappstore://native/connected">Return to FreeAppStore</a>',
+    '<h1>Device connected</h1><p>Return to the app or terminal where you started this connection. Location sharing stays off until you choose an app.</p><a href="freeappstore://native/connected">Return to FreeAppStore</a>',
   );
 });
 

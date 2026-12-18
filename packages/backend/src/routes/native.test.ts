@@ -40,11 +40,11 @@ const request = (
   );
 const rows = (sql: string) => db.prepare(sql).all();
 
-async function pairing() {
+async function pairing(label = 'iPhone (iOS 18.0)') {
   const verifier = 'b'.repeat(64);
   const start = await request('/native/auth/start', 'POST', {
     challenge: await nativeHash(verifier),
-    label: 'iPhone (iOS 18.0)',
+    label,
   });
   expect(start.status).toBe(200);
   const { id, authorizationUrl } = (await start.json()) as { id: string; authorizationUrl: string };
@@ -185,6 +185,44 @@ describe.skipIf(!hasSqlite)('FAS native companion', () => {
     expect(isAllowedReturnTo('https://run.freeappstore.online/', 'native')).toBe(false);
     // The PKCE verifier lives only behind the HttpOnly cookie, never in the page.
     expect(p.page).not.toContain(p.cookie.split('.')[1]!);
+  });
+
+  it('uses device-neutral approval copy for a generation computer', async () => {
+    const p = await pairing('Fleet generation computer');
+    expect(p.page).toContain('Connect your device');
+    expect(p.page).toContain('Check this code matches your device:');
+    expect(p.page).toContain('Fleet generation computer');
+    const callback = await request(
+      `/native/auth/callback?code=${await signIn(p)}`,
+      'GET',
+      undefined,
+      undefined,
+      { Cookie: p.cookie },
+    );
+    expect(callback.status).toBe(200);
+    const approval = await callback.text();
+    expect(approval).toContain('Device code:');
+    expect(approval).toContain('started this connection on your device');
+    expect(approval).toContain('Connect this device');
+    expect(approval).not.toContain('Phone code:');
+    const nonce = approval.match(/name="nonce" value="([a-f0-9]+)"/)![1]!;
+    const connected = await app.request(
+      `${API}/v1/native/auth/approve`,
+      {
+        method: 'POST',
+        headers: {
+          Cookie: p.cookie,
+          Origin: API,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: `nonce=${nonce}`,
+      },
+      env,
+    );
+    expect(connected.status).toBe(200);
+    expect(await connected.text()).toContain(
+      'Device connected</h1><p>Return to the app or terminal',
+    );
   });
 
   it('requires browser sign-in AND the initiating device proof; consumes approval once', async () => {
@@ -362,7 +400,7 @@ describe.skipIf(!hasSqlite)('FAS native companion', () => {
       { ...env, DB: expiring },
     );
     expect(approve.status).toBe(409);
-    expect(await approve.text()).not.toContain('Phone connected');
+    expect(await approve.text()).not.toContain('Device connected');
     expect(rows('SELECT approved FROM native_pairings')).toEqual([{ approved: 0 }]);
   });
 
