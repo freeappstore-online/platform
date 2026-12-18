@@ -3939,9 +3939,10 @@
       "hostedOn": "r2",
       "type": "standalone",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-18T06:28:29.259Z",
-      "creatorGithub": "DevilHamster"
+      "creatorGithub": "DevilHamster",
+      "discoveryDeliveryPending": "a5ce9a84-3fb4-4d1e-b1a6-3991acec3a1f"
     }
   ]
 }
