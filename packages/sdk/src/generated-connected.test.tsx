@@ -253,7 +253,7 @@ it.each(APP_ARCHETYPES)(
     await pwa.ready;
     expect(
       document.querySelectorAll('aside[aria-label="App installation and updates"]'),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(serviceWorker.register).toHaveBeenCalledOnce();
     const input = container.querySelector('textarea')!;
     await act(async () => {
@@ -277,6 +277,9 @@ it.each(APP_ARCHETYPES)(
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(container.querySelector('textarea')).toBeNull();
+    expect(
+      document.querySelectorAll('aside[aria-label="App installation and updates"]'),
+    ).toHaveLength(1);
     expect(alias.pwa.activate()).toBe(false);
     expect(alias.pwa.reload()).toBe(false);
     expect(waiting.postMessage).not.toHaveBeenCalled();
