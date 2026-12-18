@@ -18,6 +18,7 @@ import {
   type NodePolicy,
   saveState,
 } from './client.js';
+import { kokoroProblem } from './kokoro.js';
 import { modelInstalled } from './model.js';
 import { checkRuntime, createNodeRunner } from './runtime.js';
 import { packageById } from './voices.js';
@@ -132,6 +133,9 @@ export async function runNode(options: RunNodeOptions): Promise<void> {
         continue;
       }
       let worked = false;
+      let retryReason: string | null = null;
+      let modelFailed = false;
+      let retryMs = 30000;
       for (const appId of desired.apps) {
         if (options.signal.aborted || fatal || (await hold())) break;
         active = new AbortController();
@@ -145,12 +149,40 @@ export async function runNode(options: RunNodeOptions): Promise<void> {
         };
         const generation = new Generation(appId, state.api, auth);
         if (controller.signal.aborted || options.signal.aborted || fatal) continue;
-        const runner = await createNodeRunner(join(options.dir, 'models'), {
-          signal: controller.signal,
-          mode: desired.mode,
-        });
+        let runner: Awaited<ReturnType<typeof createNodeRunner>> | undefined;
+        let claimed = false;
         try {
+          // Discovery is read-only. Never spend a contributor retry on a set this native
+          // frontend cannot speak, even when it uses an otherwise installed model.
+          const sets = await generation.openWork();
+          const set = sets.find(
+            (candidate) =>
+              candidate.open > 0 &&
+              packages.some(
+                (p) => p.model === candidate.model && p.version === candidate.modelVersion,
+              ) &&
+              kokoroProblem(candidate) === null,
+          );
+          if (!set) {
+            active = undefined;
+            continue;
+          }
+          if (
+            controller.signal.aborted ||
+            options.signal.aborted ||
+            fatal ||
+            !desired.apps.includes(appId) ||
+            (await hold())
+          ) {
+            active = undefined;
+            continue;
+          }
+          runner = await createNodeRunner(join(options.dir, 'models'), {
+            signal: controller.signal,
+            mode: desired.mode,
+          });
           const result = await generation.contribute({
+            setId: set.setId,
             models: packages.map((p) => ({ model: p.model, modelVersion: p.version })),
             limit: 1,
             signal: controller.signal,
@@ -160,7 +192,7 @@ export async function runNode(options: RunNodeOptions): Promise<void> {
               reason = 'none';
               await heartbeat();
               if (controller.signal.aborted) throw new Error('Generation paused');
-              return runner.generate(job, {
+              return runner!.generate(job, {
                 signal: controller.signal,
                 onProgress: (progress) => {
                   if (current) {
@@ -172,6 +204,7 @@ export async function runNode(options: RunNodeOptions): Promise<void> {
               });
             },
             onProgress: (progress) => {
+              if (progress.stage === 'generating') claimed = true;
               if (progress.stage === 'submitted') {
                 state.completed++;
                 worked = true;
@@ -179,14 +212,27 @@ export async function runNode(options: RunNodeOptions): Promise<void> {
             },
           });
           if (result.stopped === 'aborted') status = 'paused';
-        } catch {
+        } catch (error) {
           if (!controller.signal.aborted && !options.signal.aborted) {
-            state.failed++;
-            reason = 'model_error';
-            status = 'error';
+            const httpStatus = error instanceof Error && 'status' in error ? error.status : null;
+            if (httpStatus === 429) {
+              // Capacity and daily budgets do not mean a model failed. Leave the
+              // existing account cap intact and back off before asking again.
+              retryReason = 'load';
+              retryMs = 60000;
+              status = 'paused';
+            } else if (!claimed) {
+              retryReason = httpStatus === 403 ? 'local_pause' : 'network';
+              status = 'paused';
+            } else {
+              state.failed++;
+              modelFailed = true;
+              reason = 'model_error';
+              status = 'error';
+            }
           }
         } finally {
-          runner.dispose();
+          runner?.dispose();
           current = null;
           active = undefined;
           await saveState(options.dir, state);
@@ -197,11 +243,13 @@ export async function runNode(options: RunNodeOptions): Promise<void> {
         throw new Error(
           'Node control connection lost or credential revoked. Restart after checking the node account.',
         );
-      status = 'idle';
-      reason = worked ? 'none' : 'no_work';
+      status = modelFailed ? 'error' : retryReason ? 'paused' : 'idle';
+      reason = modelFailed ? 'model_error' : (retryReason ?? (worked ? 'none' : 'no_work'));
       await heartbeat();
       if (options.once) break;
-      await delay(worked ? 2000 : 30000, undefined, { signal: options.signal }).catch(() => {});
+      await delay(retryReason ? retryMs : worked ? 2000 : 30000, undefined, {
+        signal: options.signal,
+      }).catch(() => {});
     }
   } finally {
     clearInterval(timer);
