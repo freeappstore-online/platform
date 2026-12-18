@@ -8,6 +8,12 @@ name: Desktop
 # tests and the real-model Contribute test are left to local runs, desktop/README.md, Test); package on macOS
 # (x64 + arm64 packed, arm64 run), Windows x64 and Linux x64 (the packaged app loads its asar-unpacked native addon).
 on:
+  workflow_dispatch:
+    inputs:
+      render_curated:
+        description: Render public curated English and Mandarin repair fixtures (no publication)
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['desktop/**', 'sites/storefront/quick-access.js', 'sites/storefront/style.css', '.github/workflows/desktop.yml', 'scripts/prepare-english-lexicon.mjs', 'scripts/english-lexicon.test.mjs']
@@ -87,6 +93,41 @@ jobs:
         with:
           name: english-speech-regression
           path: ${{ runner.temp }}/english-speech-regression
+          retention-days: 7
+
+  curated-speech:
+    if: ${{ inputs.render_curated == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [en, zh]
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.30.3
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Render pinned public repair fixture
+        run: |
+          curl --fail --location --retry 3 --max-time 300 -o "$RUNNER_TEMP/kokoro.tar.bz2" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2
+          echo "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4  $RUNNER_TEMP/kokoro.tar.bz2" | sha256sum --check
+          tar -xjf "$RUNNER_TEMP/kokoro.tar.bz2" -C "$RUNNER_TEMP"
+          node scripts/render-curated-speech.mjs "$RUNNER_TEMP/kokoro-multi-lang-v1_0" "${{ matrix.language }}" "$RUNNER_TEMP/curated-speech"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: curated-speech-${{ matrix.language }}
+          path: ${{ runner.temp }}/curated-speech
           retention-days: 7
 
   e2e:
