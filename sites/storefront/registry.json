@@ -3941,7 +3941,10 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-18T06:28:29.259Z",
-      "creatorGithub": "DevilHamster"
+      "creatorGithub": "DevilHamster",
+      "permissions": [
+        "microphone"
+      ]
     }
   ]
 }
