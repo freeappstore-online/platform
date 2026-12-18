@@ -72,5 +72,5 @@ it('keeps persistent archive 404s inside the original shared deadline', () => {
   const result = run('missing');
   expect(result.status).toBe(1);
   expect(result.stdout.match(/ATTEMPT/g)).toHaveLength(60);
-  expect(result.stdout).toContain('shared five-minute deadline');
+  expect(result.stdout).toContain('shared registry deadline');
 });

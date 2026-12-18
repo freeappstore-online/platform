@@ -1,4 +1,8 @@
 /** Opt-in, desktop-held tasks. No network or model connection is opened by this module. */
+
+export type { LocalTaskQueueClient, LocalTaskQueueOptions } from './local-task-queue.js';
+export { exposeLocalTaskQueue } from './local-task-queue.js';
+
 export interface TranslationInput {
   /** Reuse an ID to make submission idempotent. Different input with the same ID is rejected. */
   id?: string;

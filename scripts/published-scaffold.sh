@@ -1,7 +1,7 @@
 # Shared by the real publication workflow and deterministic shell tests.
 wait_for_published_version() {
   local package="$1" version="$2" actual="unavailable" attempt=0
-  local deadline="${PUBLISHED_REGISTRY_DEADLINE:-$(( $(date +%s) + 300 ))}"
+  local deadline="${PUBLISHED_REGISTRY_DEADLINE:-$(( $(date +%s) + 1200 ))}"
   local remaining request_seconds fetch_timeout_ms sleep_seconds
   while true; do
     remaining=$(( deadline - $(date +%s) ))
@@ -12,7 +12,7 @@ wait_for_published_version() {
     if actual=$(timeout "${request_seconds}s" npm view "$package@$version" version \
       --registry=https://registry.npmjs.org --prefer-online \
       --fetch-retries=0 --fetch-timeout="$fetch_timeout_ms" 2>/dev/null) && [ "$actual" = "$version" ]; then
-      echo "Available: $package@$version (attempt $attempt; within five-minute deadline)"
+      echo "Available: $package@$version (attempt $attempt; within the shared registry deadline)"
       return 0
     fi
     remaining=$(( deadline - $(date +%s) ))
@@ -21,7 +21,7 @@ wait_for_published_version() {
     echo "Waiting for $package@$version on https://registry.npmjs.org (check $attempt; ${remaining}s remain)"
     sleep "$sleep_seconds"
   done
-  echo "::error::$package@$version did not become available on https://registry.npmjs.org within five minutes; last response: ${actual:-unavailable}"
+  echo "::error::$package@$version did not become available on https://registry.npmjs.org before the shared registry deadline; last response: ${actual:-unavailable}"
   return 1
 }
 
@@ -30,7 +30,7 @@ wait_for_published_version() {
 # Never replay a partial init or an unrelated download failure.
 initialize_published_scaffold() {
   local target="$1"; shift
-  local deadline="${PUBLISHED_REGISTRY_DEADLINE:-$(( $(date +%s) + 300 ))}"
+  local deadline="${PUBLISHED_REGISTRY_DEADLINE:-$(( $(date +%s) + 1200 ))}"
   local remaining pause status output
   output=$(mktemp)
   while true; do
@@ -60,14 +60,14 @@ initialize_published_scaffold() {
     sleep "$pause"
   done
   rm "$output"
-  echo "::error::Published CLI initialization did not resolve within the shared five-minute deadline."
+  echo "::error::Published CLI initialization did not resolve within the shared registry deadline."
   return 1
 }
 
 # SDK metadata may be visible while its exact archive still returns 404 (#411).
 # Only the selected archive's propagation failure is retryable here.
 install_published_scaffold_dependencies() {
-  local deadline="${PUBLISHED_REGISTRY_DEADLINE:-$(( $(date +%s) + 300 ))}"
+  local deadline="${PUBLISHED_REGISTRY_DEADLINE:-$(( $(date +%s) + 1200 ))}"
   local remaining pause status output
   output=$(mktemp)
   while true; do
@@ -96,6 +96,6 @@ install_published_scaffold_dependencies() {
     sleep "$pause"
   done
   rm "$output"
-  echo "::error::Published scaffold dependency installation exceeded the shared five-minute deadline."
+  echo "::error::Published scaffold dependency installation exceeded the shared registry deadline."
   return 1
 }

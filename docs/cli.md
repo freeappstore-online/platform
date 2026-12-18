@@ -408,3 +408,53 @@ scaffolding." to its last guide link) with the current starter text. Lines you a
 heading, between the heading and the block, or after the block are kept. It prints a diff of what
 changed; add `--dry-run` to print it without writing. If no starter block is found it says so and
 changes nothing.
+
+## Run a local AI worker
+
+The npm CLI can process app-owned translation tasks using the local MCP bridge in
+existing signed FreeAppStore Desktop releases. No new desktop installer is required.
+Install the current CLI (`npm install -g @freeappstore/cli`), start Desktop and an
+already installed local model server, open a supported app, and explicitly connect
+its local-worker queue. Then run:
+
+```sh
+fas local-ai run --app lingualisten --provider ollama --endpoint http://127.0.0.1:11434 --model YOUR_INSTALLED_MODEL
+```
+
+For llama.cpp-compatible servers use `--provider openai` and the numeric loopback
+HTTP origin, commonly `--endpoint http://127.0.0.1:8080`. Do not append `/v1`.
+The selected model must already be installed locally; cloud-tag model names and
+remote endpoints are refused. The trusted model server itself must not forward
+requests to a cloud provider. Model-server CPU/GPU settings remain under your control;
+Ollama receives a single CPU thread preference. One sentence runs at a time.
+
+The worker discovers Desktop's existing local token file without displaying or
+copying the credential. It talks only to the explicitly named app and the fixed
+local-queue tools. There is no `fas login` requirement or FAS server content store.
+For a nonstandard Desktop profile or port, pass `--desktop-user-data PATH` and
+`--desktop-port PORT`. The worker never opens apps automatically.
+
+Leave the terminal running to receive new tasks. Ctrl-C aborts current inference
+and retains already completed sentence checkpoints. After claiming a task the worker
+can finish it while the app is closed, retaining results locally until the app is
+open and connected again. Pausing/cancelling/revoking an open app is checked every
+five seconds while inference runs (plus bridge request latency); when disconnected,
+control changes take effect when the app reconnects. Quitting the worker stops work;
+rerunning the same command resumes it. `--once` processes at most one task and exits
+when done, waiting for delivery, paused, unavailable or idle.
+
+The private checkpoint file defaults to `~/.fas/local-ai/APP_ID.json` with owner-only
+permissions and contains source text, translation progress, worker identity and claim
+token. It is device-local storage, not encrypted account storage. `--state-file PATH`
+chooses another file. An exclusive process lock prevents simultaneous writers. Do not
+remove this file during active work: the same durable worker identity is needed to
+recover an unacknowledged claim. Reset/retry a stuck assignment explicitly in the app.
+App pause and cancel preserve its source; deleting its task also revokes result delivery.
+Use the same OS profile as Desktop; app data still belongs to that local browser/profile.
+
+Model/invalid-output failures are reported to the app with bounded error codes, never
+raw provider diagnostics. If the app is offline, failure delivery waits alongside the
+last successful checkpoints. Requests/responses and payloads are bounded by the local
+bridge: at most 700 KB per task, 800 KB per outgoing progress request, 500 source
+sentences, 4,000 characters per sentence and 200,000 source characters per task.
+See [local AI tasks](local-tasks.md) for the SDK and model limits.

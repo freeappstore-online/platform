@@ -228,6 +228,12 @@ device-local translation queue. Submit exact source sentences, retrieve index-al
 and pause, cancel, resume or retry long-running local-model work. No private task content is
 stored on the platform. See [local AI tasks](local-tasks.md) for setup and lifecycle limits.
 
+`exposeLocalTaskQueue({ appId, enabled: false, onStatus })` offers an app-local IndexedDB
+queue to the npm CLI worker over the existing Desktop bridge. Enable it only after a user
+action. It works with current signed Desktop releases and uses the same task client methods;
+claimed work can finish with the app closed and deliver on reconnection. It is separate from
+the native queue. See the [CLI worker setup](local-tasks.md#use-the-cli-worker-with-the-current-desktop-release).
+
 ## Live devices (`fas.live`)
 
 Available in SDK 0.22.0+. Private, opt-in exchange between browsers/devices signed into the same account

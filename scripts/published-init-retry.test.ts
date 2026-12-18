@@ -82,7 +82,7 @@ it.each(['missing', 'archive'])(
     const result = run(mode);
     expect(result.status).toBe(1);
     expect(result.stdout.match(/SLEEP 5/g)).toHaveLength(60);
-    expect(result.stdout).toContain('shared five-minute deadline');
+    expect(result.stdout).toContain('shared registry deadline');
   },
 );
 

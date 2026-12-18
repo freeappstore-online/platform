@@ -30,6 +30,7 @@ timeout() {
   esac
   case "$MODE" in
     eventual) if [ "$FAKE_NOW" -lt 1010 ]; then return 1; fi; echo 1.2.3 ;;
+    processed) if [ "$FAKE_NOW" -lt 1420 ]; then return 1; fi; echo 1.2.3 ;;
     wrong) echo 9.9.9 ;;
     missing) return 1 ;;
   esac
@@ -44,10 +45,16 @@ echo CONTINUED
 }
 
 describe('published scaffold registry propagation', () => {
+  it('allows npm processing beyond five minutes within the bounded release budget', () => {
+    const result = run('processed');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.match(/SLEEP 5/g)).toHaveLength(84);
+    expect(result.stdout).toContain('CONTINUED');
+  });
   it('waits through transient failures, then accepts the exact version', () => {
     const result = run('eventual');
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain('attempt 3; within five-minute deadline');
+    expect(result.stdout).toContain('attempt 3; within the shared registry deadline');
     expect(result.stdout.match(/SLEEP 5/g)).toHaveLength(2);
     expect(result.stdout).toContain('CONTINUED');
   });
@@ -57,8 +64,8 @@ describe('published scaffold registry propagation', () => {
     (mode) => {
       const result = run(mode);
       expect(result.status, result.stderr).toBe(1);
-      expect(result.stdout.match(/SLEEP 5/g)).toHaveLength(60);
-      expect(result.stdout).toContain('within five minutes');
+      expect(result.stdout.match(/SLEEP 5/g)).toHaveLength(240);
+      expect(result.stdout).toContain('before the shared registry deadline');
       expect(result.stdout).toContain('@freeappstore/cli@1.2.3');
       expect(result.stdout).not.toContain('CONTINUED');
     },

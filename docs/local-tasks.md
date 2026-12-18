@@ -5,6 +5,61 @@ The desktop queues the task, translates one sentence at a time, and saves each c
 The app can retrieve progress and the aligned result later. No FAS server receives private task
 content. This is distinct from public community generation and does not publish translations.
 
+## Use the CLI worker with the current Desktop release
+
+This route works with the existing signed FreeAppStore Desktop local bridge. It does not
+require the newer native Local AI controls or a new desktop installer.
+
+1. Start your installed FreeAppStore Desktop and your local model server.
+2. Update the CLI with `npm install -g @freeappstore/cli`.
+3. In a supported app's translation screen, explicitly connect its CLI worker queue.
+4. Run `fas local-ai run --app lingualisten --model YOUR_INSTALLED_MODEL` in a terminal.
+   For llama.cpp add `--provider openai --endpoint http://127.0.0.1:8080`.
+5. Submit a story. Keep the terminal worker running; Ctrl-C stops it safely.
+
+The CLI discovers the current Desktop profile's local connection token without printing it.
+It calls only the explicitly selected app's fixed translation-queue tools. Model inference and
+task data stay local. No app is opened automatically, and no model is downloaded. See the
+[CLI options](cli.md#run-a-local-ai-worker) for an alternate profile/port, state file and one-task mode.
+
+The app's queue is in its own IndexedDB profile. Once claimed, the CLI saves a private local
+copy before inference and checkpoints each sentence. It can finish while the app is closed;
+it keeps the result until the same app/profile reopens and enables the connection. The worker
+identity and claim token survive restarts. A repeated claim recovers that worker's task; there
+is no automatic lease expiry that could reassign offline work. If a worker state file is lost,
+cancel and retry the task in the app to revoke its old claim. The CLI never delivers an old
+claim after cancellation or reset. Pause/cancel can reach a running worker only while the app
+is connected; while disconnected the worker may continue its already-claimed local copy.
+Removing an app task does not synchronously erase an offline worker's copy; it is discarded
+on reconnection when its claim is rejected. Stop the worker before removing its state file.
+
+App authors can opt in after a user action:
+
+```ts
+import { exposeLocalTaskQueue } from '@freeappstore/sdk/local-tasks';
+const queue = exposeLocalTaskQueue({ appId: 'lingualisten', enabled: false });
+// Offer explicit Connect/Disconnect controls. Do not enable on startup.
+queue.setEnabled(true);
+// queue has the same translate/list/get/action methods as createLocalTasks().
+// Close during teardown; IndexedDB tasks remain saved.
+queue.close();
+```
+
+The bridge exposes only `local_tasks_claim`, `local_tasks_progress`, and
+`local_tasks_complete`. Claims are app-local, durably assigned to a worker, and guarded by a
+fresh token when the user retries. Checkpoints must extend the exact accepted result prefix;
+completion must match the source sentence count. Delivery is idempotent. There is no generic
+code execution or app-controlled model endpoint. Enabling this bridge grants local AI clients
+access to its translation queue; expose it only after the user's explicit activation.
+
+Transport limits also apply: each task record is at most 700 KB, with 100 retained tasks and
+19 MB of content plus reserved error/control space under the 20 MB queue limit. Oversized
+results fail visibly while keeping accepted checkpoints. This queue is distinct from the
+newer native Desktop queue; the two are not merged automatically. Ordinary browser tabs may
+use the existing local bridge subject to the browser's local-network permission controls;
+using an app window in Desktop avoids those browser-specific restrictions. Phones cannot
+reach a desktop loopback bridge.
+
 ## Set up a desktop model
 
 1. Install and run [Ollama](https://docs.ollama.com/) or a local
@@ -97,8 +152,8 @@ per sentence and 200,000 source characters per task; model responses are at most
 translation at most 16,000 characters. Remove old tasks to release storage. Do not poll an inactive
 app; refresh on opening or poll conservatively only while its progress view is visible.
 
-This first version requires the app inside FreeAppStore Desktop on the same computer as the
-model server. Ordinary browser tabs and phones cannot submit to this channel. There is no cloud
+The native channel requires the app inside FreeAppStore Desktop on the same computer as the
+model server. Ordinary browser tabs and phones cannot submit to the native channel. There is no cloud
 mailbox, unattended phone-to-desktop handoff or remote access to the local model. Apps may separately
 use the existing explicitly activated [live device exchange](live.md) or user-held files to move
 finished content, with their usual availability and size limits.

@@ -11,6 +11,7 @@ import { dbCommand } from './commands/db.js';
 import { doctorCommand } from './commands/doctor.js';
 import { initCommand } from './commands/init.js';
 import { listCommand } from './commands/list.js';
+import { localAiCommand } from './commands/local-ai.js';
 import { loginCommand } from './commands/login.js';
 import { logoutCommand } from './commands/logout.js';
 import { logsCommand } from './commands/logs.js';
@@ -42,6 +43,7 @@ program
   .version(pkg.version);
 
 program.addCommand(loginCommand);
+program.addCommand(localAiCommand);
 program.addCommand(logoutCommand);
 program.addCommand(whoamiCommand);
 program.addCommand(initCommand);

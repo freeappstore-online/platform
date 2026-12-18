@@ -33,7 +33,9 @@ for activation, shutdown, schema/merge rules and bounded usage.
 
 `@freeappstore/sdk/local-tasks` provides an explicitly permitted, durable desktop queue for
 sentence-aligned translation through a user-installed local model. Task content stays in
-the desktop profile; closing the app window does not cancel work. Desktop-only initially;
+the desktop profile; closing the app window does not cancel work. `exposeLocalTaskQueue`
+also offers an explicitly activated app-local queue to `fas local-ai run` through the
+existing signed Desktop bridge, without requiring a new installer;
 see [local AI tasks](https://github.com/freeappstore-online/platform/blob/main/docs/local-tasks.md).
 
 ## Installation
