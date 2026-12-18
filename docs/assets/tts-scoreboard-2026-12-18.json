@@ -1,0 +1,164 @@
+{
+  "retrieved_utc": "2026-12-18T12:22:12.457186+00:00",
+  "board": {
+    "version": "1.10.0",
+    "date": "2026-12-17",
+    "results_revision": "9cb7370ac3aac2e83201b62c48ce79923aa9e865",
+    "source": "https://huggingface.co/spaces/hf-audio/open_tts_leaderboard?languages=zh&version=1.10.0"
+  },
+  "request": {
+    "method": "POST",
+    "url": "https://hf-audio-open-tts-leaderboard.hf.space/gradio_api/call/_refresh_leaderboard",
+    "api_name": "_refresh_leaderboard",
+    "payload": {
+      "data": [
+        "17-12-2026",
+        null,
+        35.3,
+        10,
+        [
+          "🇨🇳 Chinese"
+        ],
+        [
+          "Seed-TTS",
+          "CV3-Eval",
+          "MiniMax",
+          "Neyshekar",
+          "ZTTS2-Mini-clean",
+          "Gradium-hard"
+        ],
+        false,
+        [],
+        null,
+        "all"
+      ]
+    },
+    "followup_GET": "https://hf-audio-open-tts-leaderboard.hf.space/gradio_api/call/_refresh_leaderboard/{event_id}",
+    "response_format": "SSE event: complete; JSON after data:",
+    "parameter_order": [
+      "version",
+      "search",
+      "max_size",
+      "top_n",
+      "langs",
+      "datasets",
+      "clone",
+      "highlight",
+      "resample",
+      "category"
+    ]
+  },
+  "filters": {
+    "language": "zh",
+    "voice_cloning": false,
+    "effective_chinese_datasets": [
+      "Seed-TTS",
+      "CV3-Eval",
+      "MiniMax",
+      "ZTTS2-Mini-clean"
+    ]
+  },
+  "headers": [
+    "Rank",
+    "Model",
+    "Average ER ⬇️",
+    "Samples",
+    "Average RTFx ⬆️",
+    "UTMOS (en) ⬆️",
+    "Size (B)",
+    "Checkpoint Size (GB)",
+    "License",
+    "# languages",
+    "Voice cloning",
+    "Batch inference",
+    "Transformers"
+  ],
+  "ranked_row_count": 20,
+  "selected_rows": [
+    {
+      "rank": 1,
+      "model": "k2-fsa/OmniVoice",
+      "macro_CER_percent": 1.08,
+      "RTFx": 44.76
+    },
+    {
+      "rank": 2,
+      "model": "FunAudioLLM/Fun-CosyVoice3-0.5B-2512 (RL)¹",
+      "macro_CER_percent": 1.18,
+      "RTFx": 2.76
+    },
+    {
+      "rank": 3,
+      "model": "OpenMOSS-Team/MOSS-TTS",
+      "macro_CER_percent": 1.43,
+      "RTFx": 24.51
+    },
+    {
+      "rank": 4,
+      "model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+      "macro_CER_percent": 1.46,
+      "RTFx": 12.49
+    },
+    {
+      "rank": 14,
+      "model": "hexgrad/Kokoro-82M",
+      "macro_CER_percent": 2.33,
+      "RTFx": 106.6
+    }
+  ],
+  "aggregation": {
+    "within_dataset": "Pooled normalized character errors / total reference characters; per-utterance errors capped at reference length",
+    "across_datasets": "unweighted macro average of dataset CER for this single selected language",
+    "evaluator": "Qwen3-ASR-1.7B",
+    "metric_direction": "lower CER is better"
+  },
+  "kokoro": {
+    "voice": "zf_xiaobei",
+    "model_revision": "f3ff3571791e39611d31c381e3a41a3af07b4987",
+    "voice_source": "https://github.com/huggingface/open-tts-leaderboard/blob/main/kokoro/submit_jobs.sh",
+    "revision_source": "https://github.com/huggingface/open-tts-leaderboard/blob/main/model_revisions.json"
+  },
+  "per_dataset_kokoro": [
+    {
+      "dataset": "Seed-TTS",
+      "rank": 7,
+      "CER_percent": 0.71
+    },
+    {
+      "dataset": "CV3-Eval",
+      "rank": 11,
+      "CER_percent": 1.58
+    },
+    {
+      "dataset": "MiniMax",
+      "rank": 9,
+      "CER_percent": 0.31
+    },
+    {
+      "dataset": "ZTTS2-Mini-clean",
+      "rank": 18,
+      "CER_percent": 6.7
+    }
+  ],
+  "arena": {
+    "source": "https://tts-agi-tts-arena-v2.hf.space/api/models",
+    "chinese": {
+      "id": "zh",
+      "label": "Chinese",
+      "votes": 155,
+      "needed": 1000,
+      "ready": false
+    },
+    "thresholds": {
+      "langMinVotes": 1000,
+      "perfMinSamples": 20
+    },
+    "kokoro_zh": null
+  },
+  "raw_response_sha256": "9e2a0967cff53d50b4e32273fe9a632b11b89b9dcf26a31aeb4454fc18da9520",
+  "notes": [
+    "Dated external research snapshot, not FAS audio-quality verification or a current universal ranking.",
+    "CosyVoice3 RL uses a fixed reference voice per language from gradium/phonon-voices.",
+    "Selected rows only; lack of a row is not evidence that a model is worse."
+  ]
+}

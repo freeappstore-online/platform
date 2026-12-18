@@ -48,6 +48,24 @@ Different scoreboards answer different questions. Record the retrieval date, lan
 | [TTS Arena ranking rules](https://docs.ttsarena.org/ranking) | Blind human preferences, confidence intervals and language-specific evidence | The main board uses English. A separate language board opens after 1,000 counted votes; verify that a Chinese board has sufficient data. Models need 100 votes to appear and remain preliminary below 300. Ranking uses the confidence interval's lower bound. Short-prompt preference need not predict a complete audiobook. |
 | [CN-NewsTTS Bench](https://github.com/Jayden-X-L/cn-news-tts-bench/blob/main/README.en.md) | Accuracy on risky raw Chinese news targets such as dates, numbers, symbols and mixed-script identifiers | It compares fixed product/API/voice configurations from June 2026. Strict accuracy includes unresolved targets in its denominator. News-target accuracy is not naturalness, general provider quality or a current ranking of every model version. |
 
+### Public Mandarin snapshot checked on 18 December 2026
+
+The [Open TTS Chinese view, results v1.10.0 (17 December)](https://huggingface.co/spaces/hf-audio/open_tts_leaderboard?languages=zh&version=1.10.0) ranks these fixed/default-voice configurations among 20 rows with complete selected-dataset coverage. Chinese character error rates are macro-averaged across Seed-TTS, CV3-Eval, MiniMax and ZTTS2-Mini-clean:
+
+| Configuration | Chinese macro CER, lower is better | Position in this view |
+| --- | ---: | ---: |
+| `k2-fsa/OmniVoice` | 1.08% | 1 |
+| `FunAudioLLM/Fun-CosyVoice3-0.5B-2512 (RL)` | 1.18% | 2 |
+| `OpenMOSS-Team/MOSS-TTS` | 1.43% | 3 |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | 1.46% | 4 |
+| `hexgrad/Kokoro-82M` | 2.33% | 14 |
+
+The [retrieval record](assets/tts-scoreboard-2026-12-18.json) retains filters, metric definitions, revision pins, selected results and the public API request. CosyVoice3 RL uses a fixed reference voice per language. This is a dated snapshot of one eligible view, not an exhaustive quality ranking. The Kokoro row uses `zf_xiaobei` and weight revision `f3ff3571791e39611d31c381e3a41a3af07b4987`, as recorded by the [backend voice configuration](https://github.com/huggingface/open-tts-leaderboard/blob/main/kokoro/submit_jobs.sh) and [revision pins](https://github.com/huggingface/open-tts-leaderboard/blob/main/model_revisions.json). It is not the historical Yunxi/Misaki experiment. Its Chinese CER ranges from 0.31% on MiniMax to 6.70% on ZTTS2-Mini-clean; dataset choice changes the conclusion. Do not compare its 2.33% with the old Whisper-based 4.0% as if they used the same data, recognizer and normalization. No MeloTTS or Yunxi-specific row in this view validates their relative ordering.
+
+The table retains an explicitly labelled **UTMOS (en)** column under the Chinese filter: those values are English naturalness predictions. Throughput is measured on H200; Kokoro's backend processes items serially while other backends may batch. These are not FAS CPU/phone latency measurements. None of the four leading configurations above is enrolled by this documentation change.
+
+The [TTS Arena public models response](https://tts-agi-tts-arena-v2.hf.space/api/models) reported Chinese **155 counted votes**, **1,000 required**, and `ready: false` at this checkpoint. There was no ready Chinese human-preference board to use as a recommendation. Live counts will change; check the language-specific state again rather than copying the English rank. Use the scoreboard as a source to shortlist and investigate candidates, not as a replacement for the production evaluation below.
+
 A model absent from a board is not necessarily worse. Publicly benchmarked models also need a supported FAS runtime and an approved catalogue entry before community generation can use them. A high external score does not enroll a model, settle reuse terms or certify the resulting FAS audio.
 
 ## Validate the production configuration before recommending it
@@ -56,7 +74,7 @@ This is an evaluation plan, not a claim that FAS has completed a new benchmark:
 
 1. Keep a held-out set of the app's real content: complete narrative paragraphs and dialogue, polyphones, tone-sensitive words, numbers, foreign names and mixed Chinese/English. Include short and long units and their final words. Do not silently rewrite difficult input to improve a score.
 2. Pin the model/weight hash, voice, language, pronunciation frontend and lexicon/rules, quantization, speed, runtime version, device and output codec. Retain exact text/audio versions. Test the actual produced AAC and playback path, not only an upstream demo.
-3. Use ASR and structural checks as diagnostics for omissions, insertions, repetitions, incomplete tails and bursts. Keep failures and denominators visible. Compare like-for-like recognizers and normalization, and report uncertainty rather than treating small score differences as decisive.
+3. Keep format, duration, timing and output-integrity checks separate from listening judgments. External ASR research can inform a shortlist, with its recognizer, normalization, failures and denominators recorded, but it does not certify a FAS recording. The platform verifier makes no AI calls and does not compute WER/CER; this guide adds none. People check omissions, insertions, repetitions, incomplete tails and pronunciation in the actual audio. Report uncertainty rather than treating small benchmark differences as decisive.
 4. Have competent native/bilingual people listen blind to the same passages. Assess meaning-changing pronunciation, completeness, tones, pacing, dialogue and sustained listening comfort separately. Keep preference separate from accuracy. AI/ASR scores do not mark an artifact Reviewed.
 5. Measure cold download/load, warm generation latency, time to first audio, memory and generation time relative to audio duration on representative devices. Assess availability, reuse terms and operating cost separately from speech quality.
 
