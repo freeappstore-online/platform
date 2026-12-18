@@ -3926,6 +3926,22 @@
       "discoveryRequestedAt": "2026-12-17T04:59:10.295Z",
       "creatorGithub": "serge-ivo",
       "permissions": []
+    },
+    {
+      "id": "sound-meter",
+      "name": "Sound Meter",
+      "category": "Utilities",
+      "icon": "🎙️",
+      "iconBg": "#e2e8f0",
+      "description": "Measure sound levels in real time, visualize noise fluctuations, and track your measurement history.",
+      "appUrl": "https://sound-meter.freeappstore.online",
+      "repo": "freeappstore-online/sound-meter",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-18T06:28:29.259Z",
+      "creatorGithub": "DevilHamster"
     }
   ]
 }
