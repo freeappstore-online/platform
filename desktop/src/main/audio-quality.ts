@@ -8,6 +8,8 @@ export class AudioQualityError extends Error {
 /**
  * Scan decoded mono PCM without buffering a chapter. A severe burst has at least
  * 0.5 ms of samples at or above 150% of full scale in a 10 ms window.
+ * A single sample at 300% is already an extreme export spike (#1068), even
+ * when too short to meet the sustained-burst rule. Ordinary overshoot is allowed.
  */
 export class AudioBurstCheck {
   private readonly windowFrames: number;
@@ -26,6 +28,10 @@ export class AudioBurstCheck {
     for (const sample of samples) {
       if (!Number.isFinite(sample))
         throw new AudioQualityError('Decoded audio contains invalid samples');
+      if (Math.abs(sample) >= 3) {
+        const seconds = (this.frames / this.sampleRate).toFixed(3);
+        throw new AudioQualityError(`Extreme audio spike at ${seconds} s after AAC decoding`);
+      }
       if (Math.abs(sample) >= 1.5) {
         const start = this.frames - this.windowFrames + 1;
         while (this.over.length && this.over[0]! < start) this.over.shift();

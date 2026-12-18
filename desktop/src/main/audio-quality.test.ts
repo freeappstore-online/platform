@@ -20,4 +20,14 @@ describe('decoded audio burst check', () => {
       new AudioQualityError('Severe audio burst at 0.610 s after AAC decoding'),
     );
   });
+
+  it('rejects an isolated extreme export spike without requiring a sustained burst', () => {
+    for (const sample of [3.3605304, -3.5574617]) {
+      const check = new AudioBurstCheck(24_000);
+      check.scan(new Float32Array(14_640));
+      expect(() => check.scan(new Float32Array([sample]))).toThrow(
+        new AudioQualityError('Extreme audio spike at 0.610 s after AAC decoding'),
+      );
+    }
+  });
 });

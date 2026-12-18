@@ -431,7 +431,9 @@ The desktop companion and the shared-speech pilot preserve punctuation for
 intonation and decode the finished AAC export before upload. The check looks
 for sustained, severe overshoot in short windows, such as the loud burst found
 in Sayback's `Ten? All right` clip. It allows ordinary codec overshoot and isolated
-peaks. A detected burst triggers one fresh render and export. If it recurs,
+peaks below 300% of full scale. An isolated sample at or above 300% is also
+rejected: Mandarin exports showed extreme clicks too brief for the sustained
+burst rule. A detected burst or extreme spike triggers one fresh render and export. If it recurs,
 the file stays off the server. Desktop records an encoding failure with the
 timestamp in contributor history, and the pilot command prints the failure.
 This check runs on the contributor's device. Previously published files still
