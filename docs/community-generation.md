@@ -6,6 +6,9 @@ is generated, verifies every upload before it is public, and never overwrites a 
 Epic: [#727](https://github.com/freeappstore-online/platform/issues/727). Implementation:
 `packages/backend/src/routes/generation.ts`.
 
+[Generation nodes](generation-nodes.md) covers the headless CLI worker and
+Generate → Nodes account controls. Every user manages their own nodes.
+
 The [shared speech design](https://github.com/freeappstore-online/platform/blob/main/docs/adr/005-shared-generated-speech.md) covers reuse across
 app boundaries. The short-clip pilot is described below.
 
