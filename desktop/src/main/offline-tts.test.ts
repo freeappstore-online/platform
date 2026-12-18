@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ENGLISH_LEXICON,
+  MANDARIN_LEXICON,
   missingNativeEnglishWords,
   type OfflineTts,
   offlineLexicons,
@@ -13,7 +14,7 @@ import {
 import { packageById } from './voices.js';
 
 describe('English dictionary configuration (#940)', () => {
-  it('supplements English while original entries win and Spanish/Mandarin stay unchanged', () => {
+  it('supplements English while original entries win and Spanish stays unchanged', () => {
     const resources = mkdtempSync(join(tmpdir(), 'fas-lexicon-'));
     try {
       writeFileSync(join(resources, ENGLISH_LEXICON), 'fixture');
@@ -26,14 +27,52 @@ describe('English dictionary configuration (#940)', () => {
         join(resources, ENGLISH_LEXICON),
         ...original,
       ]);
-      for (const language of ['es', 'zh'] as const)
-        expect(offlineLexicons(pkg, 'installed', language, resources)).toEqual(original);
+      expect(offlineLexicons(pkg, 'installed', 'es', resources)).toEqual(original);
       expect(() => offlineLexicons(pkg, 'installed', 'en', join(resources, 'missing'))).toThrow(
         'dictionary is missing',
       );
     } finally {
       rmSync(resources, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Mandarin phrase pronunciation (#1070)', () => {
+  it('limits the bundled correction to the complete reach phrase', () => {
+    expect(
+      readFileSync(new URL(`../../resources/${MANDARIN_LEXICON}`, import.meta.url), 'utf8'),
+    ).toBe('够不着 k o u ↘ p u ↘ ꭧ a u ↗\n');
+  });
+  it('loads reviewed phrase overrides after the original lexicons and requires the resource', () => {
+    const resources = mkdtempSync(join(tmpdir(), 'fas-zh-lexicon-'));
+    try {
+      writeFileSync(join(resources, MANDARIN_LEXICON), '够不着 k o u ↘ p u ↘ ꭧ a u ↗\n');
+      const pkg = packageById('kokoro@v1.0');
+      expect(offlineLexicons(pkg, 'installed', 'zh', resources)).toEqual([
+        join('installed', 'lexicon-us-en.txt'),
+        join('installed', 'lexicon-zh.txt'),
+        join(resources, MANDARIN_LEXICON),
+      ]);
+      expect(() => offlineLexicons(pkg, 'installed', 'zh', join(resources, 'missing'))).toThrow(
+        'Mandarin pronunciation dictionary is missing',
+      );
+    } finally {
+      rmSync(resources, { recursive: true, force: true });
+    }
+  });
+
+  it('passes the exact canonical Mandarin text to the native engine with voice and speed unchanged', () => {
+    const generate = vi.fn<OfflineTts['generate']>(() => ({
+      samples: new Float32Array([0.1]),
+      sampleRate: 24_000,
+    }));
+    const text = '她费了很大的劲，却还是够不着。为了排解心中的懊恼，她说道：';
+    speakOffline({ generate }, text, 51, 1, 'zh');
+    expect(generate).toHaveBeenCalledWith({
+      text,
+      generationConfig: { sid: 51, speed: 1 },
+      enableExternalBuffer: false,
+    });
   });
 });
 

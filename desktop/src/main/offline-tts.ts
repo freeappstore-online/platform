@@ -126,14 +126,25 @@ export function loadOfflineTts(
 
 /** Pinned build resource; it supplements installed weights without another model download. */
 export const ENGLISH_LEXICON = 'lexicon-en-us-cmudict-74790861-kokoro-v1.txt';
+/** Phrase-specific polyphones; the original source text is still passed to the model. */
+export const MANDARIN_LEXICON = 'lexicon-zh-pronunciation-v1.txt';
 
 export function offlineLexicons(
   pkg: VoicePackage,
   modelRoot: string,
   language: Language,
-  resources = speechResources(),
+  resources = speechResources(language === 'zh' ? MANDARIN_LEXICON : ENGLISH_LEXICON),
 ): string[] {
   const original = ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((name) => join(modelRoot, name));
+  if (pkg.engine === 'kokoro' && language === 'zh') {
+    const overrides = join(resources, MANDARIN_LEXICON);
+    if (!existsSync(overrides))
+      throw new Error(
+        'The bundled Mandarin pronunciation dictionary is missing. Reinstall or update FreeAppStore.',
+      );
+    // Longest phrase wins; loaded last so only explicit, reviewed overrides replace originals.
+    return [...original, overrides];
+  }
   if (pkg.engine !== 'kokoro' || language !== 'en') return original;
   const supplement = join(resources, ENGLISH_LEXICON);
   if (!existsSync(supplement))
@@ -144,9 +155,9 @@ export function offlineLexicons(
   return [supplement, ...original];
 }
 
-function speechResources(): string {
+function speechResources(required = ENGLISH_LEXICON): string {
   const packaged = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   // In development Electron's resourcesPath belongs to Electron itself, not this app.
-  if (packaged && existsSync(join(packaged, ENGLISH_LEXICON))) return packaged;
+  if (packaged && existsSync(join(packaged, required))) return packaged;
   return fileURLToPath(new URL('../../resources/', import.meta.url));
 }

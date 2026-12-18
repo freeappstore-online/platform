@@ -88,6 +88,14 @@ jobs:
           retention-days: 7
       - name: Render full English coverage corpus
         run: node scripts/test-english-speech.mjs "$RUNNER_TEMP/kokoro-multi-lang-v1_0" "$RUNNER_TEMP/english-speech-regression"
+      - name: Render original and repaired Mandarin polyphone probes
+        run: node scripts/test-mandarin-pronunciation.mjs "$RUNNER_TEMP/kokoro-multi-lang-v1_0" "$RUNNER_TEMP/mandarin-pronunciation-probes"
+      - name: Retain Mandarin pronunciation comparison recordings
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mandarin-pronunciation-probes
+          path: ${{ runner.temp }}/mandarin-pronunciation-probes
+          retention-days: 7
       - name: Retain speech coverage regression recordings
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

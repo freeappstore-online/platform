@@ -18,7 +18,9 @@ extraResources:
     to: .
     filter:
       - "lexicon-en-us-*.txt"
+      - "lexicon-zh-pronunciation-*.txt"
       - "english-lexicon-NOTICE.txt"
+      - "mandarin-lexicon-NOTICE.txt"
       - "LICENSE-cmudict.txt"
 asarUnpack:
   - dist/stdio/**
