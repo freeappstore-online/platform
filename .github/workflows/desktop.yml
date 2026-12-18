@@ -14,6 +14,11 @@ on:
         description: Render only English dictionary and Unicode boundary repair cases
         type: boolean
         default: false
+      render_scope:
+        description: Public repair scope (Rapunzel selects only twelve Mandarin recordings)
+        type: choice
+        options: [curated, rapunzel-zh-repairs]
+        default: curated
       render_curated:
         description: Render public curated English and Mandarin repair fixtures (no publication)
         type: boolean
@@ -57,8 +62,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: node --test ../scripts/english-lexicon.test.mjs
+      - run: node --test scripts/curated-speech-plan.test.mjs
 
   english-speech:
+    if: ${{ inputs.render_scope != 'rapunzel-zh-repairs' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -108,13 +115,13 @@ jobs:
           retention-days: 7
 
   curated-speech:
-    if: ${{ inputs.render_curated == true }}
+    if: ${{ inputs.render_curated == true || inputs.render_scope == 'rapunzel-zh-repairs' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        language: ${{ inputs.repair_only && fromJSON('["en"]') || fromJSON('["en","zh"]') }}
+        language: ${{ inputs.render_scope == 'rapunzel-zh-repairs' && fromJSON('["zh"]') || inputs.repair_only && fromJSON('["en"]') || fromJSON('["en","zh"]') }}
     defaults:
       run:
         working-directory: desktop
@@ -131,12 +138,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Render pinned public repair fixture
+        env:
+          RENDER_SCOPE: ${{ inputs.render_scope == 'rapunzel-zh-repairs' && 'rapunzel-zh-repairs' || inputs.repair_only && 'english-repairs' || 'curated' }}
         run: |
           curl --fail --location --retry 3 --max-time 300 -o "$RUNNER_TEMP/kokoro.tar.bz2" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2
           echo "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4  $RUNNER_TEMP/kokoro.tar.bz2" | sha256sum --check
           tar -xjf "$RUNNER_TEMP/kokoro.tar.bz2" -C "$RUNNER_TEMP"
-          node scripts/render-curated-speech.mjs "$RUNNER_TEMP/kokoro-multi-lang-v1_0" "${{ matrix.language }}" "$RUNNER_TEMP/curated-speech" "${{ inputs.repair_only && 'english-repairs' || '' }}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          node scripts/render-curated-speech.mjs "$RUNNER_TEMP/kokoro-multi-lang-v1_0" "${{ matrix.language }}" "$RUNNER_TEMP/curated-speech" "$RENDER_SCOPE"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: curated-speech-${{ matrix.language }}
           path: ${{ runner.temp }}/curated-speech

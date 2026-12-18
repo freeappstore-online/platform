@@ -1,0 +1,234 @@
+{
+  "scope": "rapunzel-zh-repairs",
+  "appSourceCommit": "34912ce95fc8fd941166a56f4cc303dfd8326d11",
+  "sourceAudit": {
+    "repository": "freeappstore-online/lingualisten",
+    "commit": "34912ce95fc8fd941166a56f4cc303dfd8326d11",
+    "path": "docs/RAPUNZEL-MANDARIN-AUDIO-AUDIT.json",
+    "sha256": "94928dd349bd4722b6c09e254d59739b22a1da736a0c2e90eaf8a55eaedefac5"
+  },
+  "works": [
+    {
+      "id": "classic-grimm-rapunzel-07a1c29f",
+      "title": "Rapunzel"
+    }
+  ],
+  "cases": [
+    {
+      "id": "zh:s1-fcb0b5140c0190184363afc96676f9c7744a0a2b7990e144afa27bd1b9e38b70",
+      "key": "s1-fcb0b5140c0190184363afc96676f9c7744a0a2b7990e144afa27bd1b9e38b70",
+      "language": "zh",
+      "text": "他们家屋后有一扇小窗，从那里可以望见一个美丽的花园，园里长满了极美的鲜花和香草。",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 2,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "db02b3d2c23bfdacfa8ba000b43b51b991db73a17fffe7bf80adc8b3fe5a45f9",
+        "sha256": "65119be844f0574cb25ace1d8a1853963232820b2f3cffed415cd848fa3647ad",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/db02b3d2c23bfdacfa8ba000b43b51b991db73a17fffe7bf80adc8b3fe5a45f9?v=65119be844f0574c"
+      }
+    },
+    {
+      "id": "zh:s1-65fad3d5a457a2a75845b7a511ed6902f5575c6d44fa3cf186e85e601e59039d",
+      "key": "s1-65fad3d5a457a2a75845b7a511ed6902f5575c6d44fa3cf186e85e601e59039d",
+      "language": "zh",
+      "text": "她一天比一天更想吃，可她知道自己根本弄不到，于是日渐憔悴，脸色苍白，十分难受。",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 5,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "5ac65f62f8f8ec0db9085cbc7a3d5a442b8ee8be940b26408f9c332cbda86e33",
+        "sha256": "fd23090eca7654cb2b3d2fef2155b97c9b95d783338ca1ef0bb99388e7e19363",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/5ac65f62f8f8ec0db9085cbc7a3d5a442b8ee8be940b26408f9c332cbda86e33?v=fd23090eca7654cb"
+      }
+    },
+    {
+      "id": "zh:s1-83ec5ba72c2fde332af06a396cbbe386794ece25fc8a9038edf80fcf4bb11290",
+      "key": "s1-83ec5ba72c2fde332af06a396cbbe386794ece25fc8a9038edf80fcf4bb11290",
+      "language": "zh",
+      "text": "她回答：“唉，要是吃不到咱们屋后花园里的那些拉普恩泽尔菜，我就要死了。”",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 7,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "d9ce3abe04d0d2fd8bfa9cd0a88410cf23c067241d08d8adf6659e6302947e63",
+        "sha256": "fdc3f230a38c50da491f580f9222875ff2522bd6d6a4f8e2babdfd10361b9ad4",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/d9ce3abe04d0d2fd8bfa9cd0a88410cf23c067241d08d8adf6659e6302947e63?v=fdc3f230a38c50da"
+      }
+    },
+    {
+      "id": "zh:s1-29164c3a3bca2e5ea46b20a0d61a654405febb9d1e11123592daee89ec42efee",
+      "key": "s1-29164c3a3bca2e5ea46b20a0d61a654405febb9d1e11123592daee89ec42efee",
+      "language": "zh",
+      "text": "她立刻把菜拌成沙拉，吃得津津有味。",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 10,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "699c4828798f986006c7a703aee93b885a6ecde80b79d0846b7e3bf34909574e",
+        "sha256": "9d4781e44e93fe0001262f50c227b97d2a0ff96a663d178d6a994122b7896b64",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/699c4828798f986006c7a703aee93b885a6ecde80b79d0846b7e3bf34909574e?v=9d4781e44e93fe00"
+      }
+    },
+    {
+      "id": "zh:s1-df0e549acd1aba6f5293218f36833fcb56d7d274e708458169bf3ead8f4959b1",
+      "key": "s1-df0e549acd1aba6f5293218f36833fcb56d7d274e708458169bf3ead8f4959b1",
+      "language": "zh",
+      "text": "他回答：“唉，请您开恩，不要惩罚我，我是万不得已才决定这么做的。",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 16,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "2890a81ba366694a23d15bad6972c0a7a17eb4bdb1f9d3be0d1af3ecc90bf8bc",
+        "sha256": "33d30f23a30785c47b17faf4625d0e56fe284e8dc5d346ded7b60820ae503576",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/2890a81ba366694a23d15bad6972c0a7a17eb4bdb1f9d3be0d1af3ecc90bf8bc?v=33d30f23a30785c4"
+      }
+    },
+    {
+      "id": "zh:s1-2b32e2c62e6f2861ec26e74598def61cf7915b88a0f026eca6d0f7f076e1caa5",
+      "key": "s1-2b32e2c62e6f2861ec26e74598def61cf7915b88a0f026eca6d0f7f076e1caa5",
+      "language": "zh",
+      "text": "那人吓得什么都答应了。等妻子临盆时，女巫立刻出现，给孩子取名叫拉普恩泽尔，把她带走了。",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 19,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "2f0dcf35994067d2b666496b5b38eefd19c27712f3d990e85909da5ca85fb782",
+        "sha256": "62b4b21f4d39a5de80342d884c616330dd2ff15668b40ed02d2466f13df1a405",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/2f0dcf35994067d2b666496b5b38eefd19c27712f3d990e85909da5ca85fb782?v=62b4b21f4d39a5de"
+      }
+    },
+    {
+      "id": "zh:s1-6590780dc11e0d7270d999d0c38bae11b705047a462b4ca466e822980610f654",
+      "key": "s1-6590780dc11e0d7270d999d0c38bae11b705047a462b4ca466e822980610f654",
+      "language": "zh",
+      "text": "拉普恩泽尔有一头美丽的长发，细得像金丝。她一听到女巫的声音，就解开辫子，把头发绕在上面窗边的一个钩子上，再让头发往下垂二十厄尔，女巫便顺着头发爬上去。",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 23,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "b256955dc1a2187ac9c4068363d5e4548f0bdeefc7c21dee86a5b032d41833c2",
+        "sha256": "01fb36dcde085de986d261aef80a810d6c06d7b9273e2ff388ed2e0acca6c57c",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/b256955dc1a2187ac9c4068363d5e4548f0bdeefc7c21dee86a5b032d41833c2?v=01fb36dcde085de9"
+      }
+    },
+    {
+      "id": "zh:s1-3e72e631772482817e517ce5911c341acab14b18062a330944e786f383c18dd0",
+      "key": "s1-3e72e631772482817e517ce5911c341acab14b18062a330944e786f383c18dd0",
+      "language": "zh",
+      "text": "王子想爬上去见她，便寻找塔门，可怎么也找不到。",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 27,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "4f27b3aa456b9f920e0b1413a2ded01986435b8227b85901974d7524986be06d",
+        "sha256": "5cd5ba59584abbcb992b73f3df4f9051fd83626881b166d9e58a43cd317b7a4f",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/4f27b3aa456b9f920e0b1413a2ded01986435b8227b85901974d7524986be06d?v=5cd5ba59584abbcb"
+      }
+    },
+    {
+      "id": "zh:s1-634b363a8667404aefaf51e196bd3a2f98c4c46f7f2a56f6cc125bd980f49fa0",
+      "key": "s1-634b363a8667404aefaf51e196bd3a2f98c4c46f7f2a56f6cc125bd980f49fa0",
+      "language": "zh",
+      "text": "他骑马回了家，但那歌声深深打动了他的心，从此他每天都到森林里去听。",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 28,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "bf2b6a7ed562f173c53fc2f161bcbce65cc08a4e81c8e8d40f7d3d7c5098ba45",
+        "sha256": "ad67d89361c43a23fbbb09f32ed310fa54548179634952b71459075c9a8ae10e",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/bf2b6a7ed562f173c53fc2f161bcbce65cc08a4e81c8e8d40f7d3d7c5098ba45?v=ad67d89361c43a23"
+      }
+    },
+    {
+      "id": "zh:s1-53a8d7a97a659adef31daa7c9e78a2ace05d73cb3309226f6e506cfebe37d549",
+      "key": "s1-53a8d7a97a659adef31daa7c9e78a2ace05d73cb3309226f6e506cfebe37d549",
+      "language": "zh",
+      "text": "你每次来，都带一绞丝线，我要用它编一架梯子。编好了，我就下去，你再把我带上你的马。”",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 36,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "23e411c902cb495f1a3aacac1d39b9d4519aa64e1e23442c6b7aefca266bd8e0",
+        "sha256": "71724e20c7496b5714c35fccde043add5f791b18e8ce8639a8d9936c25a30c47",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/23e411c902cb495f1a3aacac1d39b9d4519aa64e1e23442c6b7aefca266bd8e0?v=71724e20c7496b57"
+      }
+    },
+    {
+      "id": "zh:s1-f3d08904837763f575c2ed5db6ecaf529a5fd8c7a4d54e59bc28d69d5af9b72a",
+      "key": "s1-f3d08904837763f575c2ed5db6ecaf529a5fd8c7a4d54e59bc28d69d5af9b72a",
+      "language": "zh",
+      "text": "她嘲讽地叫道：“啊哈！你想来接心爱的人，可那只美丽的小鸟已经不在窝里唱歌了。猫抓住了她，也会抓瞎你的眼睛。你失去拉普恩泽尔了，再也见不到她了。”",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 44,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "771733acdc5131218c034abb640d410c06ab629b80884aa3c318dff912db37d4",
+        "sha256": "66d15204642cbb73302052d510c0163dee7c669d89ceca9e019568b9ca0e2b3e",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/771733acdc5131218c034abb640d410c06ab629b80884aa3c318dff912db37d4?v=66d15204642cbb73"
+      }
+    },
+    {
+      "id": "zh:s1-324c4267ad0432d2dcab6cf4b549d0419c53891a6057886746d0abc5af977921",
+      "key": "s1-324c4267ad0432d2dcab6cf4b549d0419c53891a6057886746d0abc5af977921",
+      "language": "zh",
+      "text": "从此，他双目失明，在森林里四处流浪，只吃树根和浆果，整天为失去心爱的妻子哀叹哭泣。",
+      "workId": "classic-grimm-rapunzel-07a1c29f",
+      "index": 47,
+      "chunk": 0,
+      "voice": "zm_yunxi",
+      "model": "kokoro",
+      "modelVersion": "v1.0",
+      "speed": 1,
+      "replaces": {
+        "jobId": "55becd552ec79d5b30eec18f23df09590ca031731c26fc65d9e9ef53b2cb0b45",
+        "sha256": "eb85a044f9f98fa7f9804b3b9e03dc406208e3ec805ae82a9d28ca645a680690",
+        "url": "https://api.freeappstore.online/v1/apps/lingualisten/generation/artifacts/55becd552ec79d5b30eec18f23df09590ca031731c26fc65d9e9ef53b2cb0b45?v=eb85a044f9f98fa7"
+      }
+    }
+  ]
+}
