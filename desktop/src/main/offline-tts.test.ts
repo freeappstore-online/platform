@@ -6,6 +6,7 @@ import {
   ENGLISH_LEXICON,
   MANDARIN_LEXICON,
   missingNativeEnglishWords,
+  nativeEnglishPronunciationInput,
   type OfflineTts,
   offlineLexicons,
   speakOffline,
@@ -142,4 +143,17 @@ describe('safe native synthesis (#931)', () => {
       expect(() => speakOffline({ generate }, 'hello', sid!, speed!)).toThrow('Invalid voice');
     expect(generate).not.toHaveBeenCalled();
   });
+});
+
+it('selects reduced article phonemes only in declared contexts and preserves letters', () => {
+  expect(nativeEnglishPronunciationInput('what a terrible mouth')).toBe(
+    'what fasarticlea terrible mouth',
+  );
+  expect(nativeEnglishPronunciationInput('Such a fine day')).toBe('Such fasarticlea fine day');
+  for (const text of ['Grade A', 'Plan A', 'letter a', 'what A means', 'a', 'Vitamin A'])
+    expect(nativeEnglishPronunciationInput(text)).toBe(text);
+  expect(nativeEnglishPronunciationInput('what “a” means')).not.toContain('fasarticlea');
+  expect(missingNativeEnglishWords('fasarticlea', new Set(['fasarticlea']))).toEqual([
+    'fasarticlea',
+  ]);
 });

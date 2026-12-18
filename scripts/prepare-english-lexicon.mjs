@@ -119,6 +119,8 @@ export function withCuratedEnglishForms(source) {
     return phones;
   };
   const inflections = {
+    // Reserved frontend token: only known article contexts select CMU's unstressed /ə/.
+    fasarticlea: () => base('a'),
     entreated: () => {
       const phones = base('entreating');
       if (!phones.endsWith(' IH0 NG')) throw new Error('Unexpected entreating pronunciation');
@@ -142,7 +144,7 @@ export async function prepareEnglishLexicon(directory) {
     pinnedFile('LICENSE', LICENSE_SHA),
   ]);
   const lexicon = convertCmudict(withCuratedEnglishForms(source.toString('utf8')));
-  const notice = `English supplemental pronunciation dictionary\n\nSource: ${ROOT}cmudict.dict\nSource SHA-256: ${SOURCE_SHA}\nCopyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.\nLicense: BSD-style, reproduced in LICENSE-cmudict.txt.\n\nModified by FreeAppStore: deterministic ARPABET-to-Kokoro token conversion v1,\nprimary pronunciations only; source words retained unchanged.\nAdditional CMUdict-derived entries: sunbeams/sunbeam+Z; entreated/entreating with past-tense IH0 D; imputations/imputation+Z; dainties/dainty+Z; shoemaker possessive/shoemaker+Z; skilfully/skillfully spelling alias; plowlands/plow+land with secondary compound stress+Z.\nKokoro diphthong and affricate token aliases are used. No model weights changed.\nLoaded before the original model dictionaries so existing pronunciations win.\nNo eSpeak runtime, generated eSpeak data, or other dictionary data is included.\nOutput SHA-256: ${sha(lexicon)}\n`;
+  const notice = `English supplemental pronunciation dictionary\n\nSource: ${ROOT}cmudict.dict\nSource SHA-256: ${SOURCE_SHA}\nCopyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.\nLicense: BSD-style, reproduced in LICENSE-cmudict.txt.\n\nModified by FreeAppStore: deterministic ARPABET-to-Kokoro token conversion v1,\nprimary pronunciations only; source words retained unchanged.\nReserved frontend token fasarticlea uses CMUdict a/AH0 only in declared English article contexts.\nAdditional CMUdict-derived entries: sunbeams/sunbeam+Z; entreated/entreating with past-tense IH0 D; imputations/imputation+Z; dainties/dainty+Z; shoemaker possessive/shoemaker+Z; skilfully/skillfully spelling alias; plowlands/plow+land with secondary compound stress+Z.\nKokoro diphthong and affricate token aliases are used. No model weights changed.\nLoaded before the original model dictionaries so existing pronunciations win.\nNo eSpeak runtime, generated eSpeak data, or other dictionary data is included.\nOutput SHA-256: ${sha(lexicon)}\n`;
   await mkdir(directory, { recursive: true });
   await writeFile(resolve(directory, ENGLISH_LEXICON), lexicon);
   await writeFile(resolve(directory, 'LICENSE-cmudict.txt'), license);

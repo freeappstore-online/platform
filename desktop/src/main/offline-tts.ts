@@ -36,6 +36,17 @@ export function normalizeNativeEnglish(text: string): string {
 }
 
 const englishCoverage = new WeakMap<OfflineTts, ReadonlySet<string>>();
+const ARTICLE_TOKEN = 'fasarticlea';
+
+/** Unambiguous article contexts only; letters, grades and quoted "a" stay intact. */
+export function nativeEnglishPronunciationInput(text: string): string {
+  return normalizeNativeEnglish(
+    text.replace(
+      /\b([Ww]hat|[Ss]uch|[Qq]uite|[Rr]ather)([ \t]+)a(?=[ \t]+\p{L})/gu,
+      `$1$2${ARTICLE_TOKEN}`,
+    ),
+  );
+}
 
 /** Word coverage only, not a semantic or pronunciation quality certification. */
 export function missingNativeEnglishWords(text: string, lexicon: ReadonlySet<string>): string[] {
@@ -44,7 +55,12 @@ export function missingNativeEnglishWords(text: string, lexicon: ReadonlySet<str
       .toLowerCase()
       .match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:'[\p{L}\p{M}\p{N}]+)*/gu) ?? [];
   return [
-    ...new Set(words.filter((word) => !/^\d+(?:st|nd|rd|th)?$/u.test(word) && !lexicon.has(word))),
+    ...new Set(
+      words.filter(
+        (word) =>
+          word === ARTICLE_TOKEN || (!/^\d+(?:st|nd|rd|th)?$/u.test(word) && !lexicon.has(word)),
+      ),
+    ),
   ];
 }
 
@@ -65,8 +81,11 @@ export function speakOffline(
     throw new Error(
       `English pronunciation dictionary does not cover: ${missing.join(', ')}. The complete text was not generated.`,
     );
+  const nativeText = language === 'en' ? nativeEnglishPronunciationInput(text) : text;
+  if (coverage && nativeText.includes(ARTICLE_TOKEN) && !coverage.has(ARTICLE_TOKEN))
+    throw new Error('The English article pronunciation resource is missing. Update FreeAppStore.');
   const audio = tts.generate({
-    text: language === 'en' ? normalizeNativeEnglish(text) : text,
+    text: nativeText,
     generationConfig: { sid, speed },
     enableExternalBuffer: false, // Electron's V8 refuses buffers it does not own.
   });

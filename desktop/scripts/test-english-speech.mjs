@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadOfflineTts, speakOffline } from '../dist/main/offline-tts.js';
+import { loadOfflineTts, normalizeNativeEnglish, speakOffline } from '../dist/main/offline-tts.js';
 import { packageById } from '../dist/main/voices.js';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Run native inference on GitHub Actions');
@@ -95,15 +95,23 @@ if (process.argv[3]) {
     {
       id: 'probe-article-stock',
       text: fixture.cases.find((item) => item.id === '34').text,
-      language: 'en',
+      language: undefined,
       frontendVariant: 'stock a A (EY)',
+      synthesisText: normalizeNativeEnglish(fixture.cases.find((item) => item.id === '34').text),
     },
     {
       id: 'probe-article-schwa',
       text: fixture.cases.find((item) => item.id === '34').text,
-      language: 'en',
+      language: undefined,
+      synthesisText: normalizeNativeEnglish(fixture.cases.find((item) => item.id === '34').text),
       articleSchwa: true,
       frontendVariant: 'experimental a ə (AH0)',
+    },
+    {
+      id: 'probe-article-context',
+      text: fixture.cases.find((item) => item.id === '34').text,
+      language: 'en',
+      frontendVariant: 'declared-context CMU AH0',
     },
     ...probes.flatMap((text, index) => [
       { id: `probe-${index}-original`, text, language: undefined },
