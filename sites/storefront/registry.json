@@ -3945,22 +3945,6 @@
       "permissions": [
         "microphone"
       ]
-    },
-    {
-      "id": "e2e-canary-mxtjo5cjt2rd",
-      "name": "E2e Canary Mxtjo5cjt2rd",
-      "category": "Utilities",
-      "icon": "🧰",
-      "iconBg": "#e2e8f0",
-      "description": "Automated production platform e2e canary — auto-removed at end of run.",
-      "appUrl": "https://e2e-canary-mxtjo5cjt2rd.freeappstore.online",
-      "repo": "freeappstore-online/e2e-canary-mxtjo5cjt2rd",
-      "hostedOn": "r2",
-      "type": "standalone",
-      "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
-      "discoveryRequestedAt": "2026-12-18T22:13:16.982Z",
-      "creatorGithub": "serge-the-dev"
     }
   ]
 }
