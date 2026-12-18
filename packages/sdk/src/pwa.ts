@@ -117,7 +117,7 @@ export function startPwa(options: PwaOptions = {}) {
   panel.style.cssText =
     'display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0;box-sizing:border-box;padding:12px;border:1px solid var(--line,ButtonBorder);border-radius:12px;background:var(--panel,Canvas);color:var(--ink,CanvasText);overflow-wrap:anywhere;font:inherit';
   const copy = document.createElement('div');
-  copy.style.cssText = 'flex:1 1 10rem;min-width:0';
+  copy.style.cssText = 'flex:1 1 7rem;min-width:0';
   const title = document.createElement('h2');
   title.textContent = 'App updates';
   title.style.cssText = 'margin:0;font-size:0.875rem;line-height:1.4;font-weight:600';
@@ -137,12 +137,15 @@ export function startPwa(options: PwaOptions = {}) {
   if (mount) mount.replaceChildren(panel);
   const check = document.createElement('button');
   check.type = 'button';
-  check.textContent = 'Check for updates';
-  check.style.cssText = action.style.cssText;
+  check.textContent = '↻';
+  check.setAttribute('aria-label', 'Check for updates');
+  check.title = 'Check for updates';
+  check.style.cssText = `${action.style.cssText};width:44px;flex:0 0 44px;padding:8px;font-size:22px;line-height:1`;
   check.onclick = async () => {
     check.disabled = true;
     activationError = '';
-    check.textContent = 'Checking for updates…';
+    check.textContent = '…';
+    check.setAttribute('aria-busy', 'true');
     try {
       await registration?.update();
     } catch (error) {
@@ -150,7 +153,8 @@ export function startPwa(options: PwaOptions = {}) {
       options.onError?.(error);
     } finally {
       check.disabled = false;
-      check.textContent = 'Check for updates';
+      check.textContent = '↻';
+      check.removeAttribute('aria-busy');
       render();
     }
   };

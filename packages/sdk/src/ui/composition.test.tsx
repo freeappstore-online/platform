@@ -305,7 +305,7 @@ it('shows only a red-dot indicator on functional screens and update controls in 
     const panel = container.querySelector('aside[aria-label="App installation and updates"]');
     expect(panel).not.toBeNull();
     const check = [...panel!.querySelectorAll('button')].find(
-      (b) => b.textContent === 'Check for updates',
+      (b) => b.getAttribute('aria-label') === 'Check for updates',
     )!;
     await act(async () => {
       check.click();

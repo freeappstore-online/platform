@@ -118,7 +118,7 @@ it('keeps update checks available in Settings after state changes', async () => 
   const { serviceWorker } = await setup();
   const panel = document.body.querySelector('aside') as HTMLElement;
   expect(panel.hidden).toBe(false);
-  expect(panel.textContent).toContain('Check for updates');
+  expect(panel.querySelector('[aria-label="Check for updates"]')).not.toBeNull();
   expect(panel.textContent).not.toContain('Later');
   Object.defineProperty(serviceWorker, 'controller', { value: {} });
   serviceWorker.dispatchEvent(new Event('controllerchange'));
