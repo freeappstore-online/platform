@@ -73,7 +73,13 @@ jobs:
           curl --fail --location --retry 3 --max-time 300 -o "$RUNNER_TEMP/kokoro.tar.bz2" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2
           echo "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4  $RUNNER_TEMP/kokoro.tar.bz2" | sha256sum --check
           tar -xjf "$RUNNER_TEMP/kokoro.tar.bz2" -C "$RUNNER_TEMP"
-          node scripts/test-english-speech.mjs "$RUNNER_TEMP/kokoro-multi-lang-v1_0"
+          node scripts/test-english-speech.mjs "$RUNNER_TEMP/kokoro-multi-lang-v1_0" "$RUNNER_TEMP/english-speech-regression"
+      - name: Retain speech coverage regression recordings
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: english-speech-regression
+          path: ${{ runner.temp }}/english-speech-regression
+          retention-days: 7
 
   e2e:
     runs-on: ubuntu-latest
