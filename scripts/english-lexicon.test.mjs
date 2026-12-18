@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { convertCmudict, withSunbeamsPlural } from './prepare-english-lexicon.mjs';
+import { convertCmudict, withSunbeamsPlural, withCuratedEnglishForms } from './prepare-english-lexicon.mjs';
 
 test('converts CMU stress, diphthongs and affricates to the native Kokoro alphabet', () => {
   const result = convertCmudict(`bookshop B UH1 K SH AA2 P
@@ -50,4 +50,18 @@ test('generates stable alphabetical output independent of source line ordering',
   assert.match(withSunbeamsPlural(source), /sunbeams S AH1 N B IY2 M Z/);
   assert.equal(withSunbeamsPlural(withSunbeamsPlural(source)), withSunbeamsPlural(source));
   assert.throws(() => withSunbeamsPlural(''), /entry is missing/);
+});
+
+test('derives only the declared common inflections and spelling alias', () => {
+ const source = 'sunbeam S AH1 N B IY2 M\nentreating EH0 N T R IY1 T IH0 NG\nimputation IH2 M P Y AH0 T EY1 SH AH0 N\ndainty D EY1 N T IY0\nshoemaker SH UW1 M EY2 K ER0\nskillfully S K IH1 L F AH0 L IY0\nplow P L AW1\nland L AE1 N D\n';
+ const result = withCuratedEnglishForms(source);
+ assert.match(result, /entreated EH0 N T R IY1 T IH0 D/);
+ assert.match(result, /imputations IH2 M P Y AH0 T EY1 SH AH0 N Z/);
+ assert.match(result, /dainties D EY1 N T IY0 Z/);
+ assert.match(result, /shoemaker's SH UW1 M EY2 K ER0 Z/);
+ assert.match(result, /skilfully S K IH1 L F AH0 L IY0/);
+ assert.match(result, /plowlands P L AW1 L AE2 N D Z/);
+ assert.equal(withCuratedEnglishForms(result), result);
+ assert(!result.includes('qzx'));
+ assert(convertCmudict(result).includes('entreated ||'));
 });

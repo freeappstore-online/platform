@@ -25,6 +25,12 @@ for (const text of [
   'remembered',
   'devoured',
   'sunbeams',
+  'entreated',
+  'imputations',
+  'plowlands',
+  'dainties',
+  "shoemaker's",
+  'skilfully',
 ]) {
   const { samples, sampleRate } = speakOffline(tts, text, sid, 1);
   assert.equal(sampleRate, 24_000);
@@ -62,6 +68,13 @@ if (process.argv[3]) {
     fixture.cases.find((item) => item.id === '9').text,
     fixture.cases.find((item) => item.id === '26').text,
     '“Good-day, Little Red-Cap,” said he.',
+    'sunbeams',
+    'entreated',
+    'imputations',
+    'plowlands',
+    'dainties',
+    "shoemaker's",
+    'skilfully',
   ];
   const cases = [
     ...(process.argv[4] === 'probes'

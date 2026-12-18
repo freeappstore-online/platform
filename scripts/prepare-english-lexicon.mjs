@@ -106,13 +106,43 @@ async function pinnedFile(name, expected) {
   return data;
 }
 
+/** Bounded inflections and spelling alias; never guesses unknown names. */
+export function withCuratedEnglishForms(source) {
+  let result = withSunbeamsPlural(source);
+  const entries = new Map(result.split(/\r?\n/u).map(line => {
+    const [word, ...phones] = line.trim().split(/\s+/u);
+    return [word, phones.join(' ')];
+  }));
+  const base = word => {
+    const phones = entries.get(word);
+    if (!phones) throw new Error(`Pinned CMUdict ${word} entry is missing`);
+    return phones;
+  };
+  const inflections = {
+    entreated: () => {
+      const phones = base('entreating');
+      if (!phones.endsWith(' IH0 NG')) throw new Error('Unexpected entreating pronunciation');
+      return phones.replace(/ IH0 NG$/u, ' IH0 D');
+    },
+    imputations: () => `${base('imputation')} Z`,
+    dainties: () => `${base('dainty')} Z`,
+    "shoemaker's": () => `${base('shoemaker')} Z`,
+    skilfully: () => base('skillfully'),
+    plowlands: () => `${base('plow')} ${base('land').replace(/1/gu, '2')} Z`,
+  };
+  for (const [word, pronunciation] of Object.entries(inflections)) {
+    if (!entries.has(word)) result += `${word} ${pronunciation()}\n`;
+  }
+  return result;
+}
+
 export async function prepareEnglishLexicon(directory) {
   const [source, license] = await Promise.all([
     pinnedFile('cmudict.dict', SOURCE_SHA),
     pinnedFile('LICENSE', LICENSE_SHA),
   ]);
-  const lexicon = convertCmudict(withSunbeamsPlural(source.toString('utf8')));
-  const notice = `English supplemental pronunciation dictionary\n\nSource: ${ROOT}cmudict.dict\nSource SHA-256: ${SOURCE_SHA}\nCopyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.\nLicense: BSD-style, reproduced in LICENSE-cmudict.txt.\n\nModified by FreeAppStore: deterministic ARPABET-to-Kokoro token conversion v1,\nprimary pronunciations only; source words retained unchanged.\nAdditional entry: sunbeams, the regular voiced plural of the pinned sunbeam pronunciation (base phones plus Z).\nKokoro diphthong and affricate token aliases are used. No model weights changed.\nLoaded before the original model dictionaries so existing pronunciations win.\nNo eSpeak runtime, generated eSpeak data, or other dictionary data is included.\nOutput SHA-256: ${sha(lexicon)}\n`;
+  const lexicon = convertCmudict(withCuratedEnglishForms(source.toString('utf8')));
+  const notice = `English supplemental pronunciation dictionary\n\nSource: ${ROOT}cmudict.dict\nSource SHA-256: ${SOURCE_SHA}\nCopyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.\nLicense: BSD-style, reproduced in LICENSE-cmudict.txt.\n\nModified by FreeAppStore: deterministic ARPABET-to-Kokoro token conversion v1,\nprimary pronunciations only; source words retained unchanged.\nAdditional CMUdict-derived entries: sunbeams/sunbeam+Z; entreated/entreating with past-tense IH0 D; imputations/imputation+Z; dainties/dainty+Z; shoemaker possessive/shoemaker+Z; skilfully/skillfully spelling alias; plowlands/plow+land with secondary compound stress+Z.\nKokoro diphthong and affricate token aliases are used. No model weights changed.\nLoaded before the original model dictionaries so existing pronunciations win.\nNo eSpeak runtime, generated eSpeak data, or other dictionary data is included.\nOutput SHA-256: ${sha(lexicon)}\n`;
   await mkdir(directory, { recursive: true });
   await writeFile(resolve(directory, ENGLISH_LEXICON), lexicon);
   await writeFile(resolve(directory, 'LICENSE-cmudict.txt'), license);
