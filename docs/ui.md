@@ -84,7 +84,7 @@ What you get, with nothing to enable:
 | **Tab titles** | A `title` on a nav item becomes the tab title on its route; `useDocumentTitle()` in a screen overrides it. |
 | **Skip link** | "Skip to content", the first focusable element, hidden until focused. |
 | **Route changes** | With `onNavigate`: forward navigation follows a fragment target or scrolls to the top; back/forward restores the position. Without a fragment, focus moves to the screen's `PageHeader` (else `<main>`). |
-| **Status bar** | Installed apps only: a fixed 16px strip at the very bottom, and the only place the app's name shows. It reads **{appName} · timer.freeappstore.online**; the address opens the app in a browser tab. It keeps buttons out of the curved bottom edge and home indicator, pads for the home indicator, and doesn't follow the text-size setting. A browser tab shows no bar. `statusBar={false}` removes it. |
+| **Status bar** | Installed apps only: a bottom address strip, at least 16px high or the bottom safe-area height, and the only place the app's name shows. It reads **{appName} · timer.freeappstore.online**; the address opens the app's FreeAppStore listing in a browser tab. It keeps buttons out of the curved bottom edge and home indicator and doesn't follow the text-size setting. A browser tab shows no bar; touch landscape hides it. App players use `--fas-status-bar-height` to sit above it. `statusBar={false}` removes it. |
 | **Settings** | One built-in page at `/settings` (`/profile` redirects to it), in this order: your preferences (the `settings` prop, then `children`), Appearance (theme and text size), Install (the steps for this device in a browser tab, and a link to [where app data is kept](https://freeappstore.online/your-data)), **Account** (only with `signIn`), About. |
 | **About** | The built-in Settings page ends with **About {appName}**: your `about` text, then a link to the app's FreeAppStore listing (`https://freeappstore.online/apps/<app-id>`), always present. An app's About never gets its own screen or nav item. |
 | **Bottom safe area** | Padding for the home indicator: the status bar's when installed, otherwise the frame's own. No platform attribution bar in browser or installed mode. |
@@ -138,10 +138,43 @@ controls as `children`. Apps that use accounts add `signIn`; features that need 
 | `requireAuth` | Protect app content until sign-in; the topbar and Settings stay accessible. Needs `signIn`. Default `false`. |
 | `showThemeToggle` | Default `true`. Whether Settings → Appearance offers the theme choice. |
 | `about` | What the app is, shown at the very bottom of the built-in Settings page above the always-present link to the app's FreeAppStore listing. Put About here; never as a screen or nav item. |
-| `statusBar` | Default `true`. The 16px bottom strip of an installed app: its name and address. Not shown in a browser tab. Set `false` for a full-bleed canvas or an app with its own bottom bar. |
+| `statusBar` | Default `true`. The bottom strip of an installed app: its name and address. Not shown in a browser tab. Keep it enabled with a player; use `--fas-status-bar-height` to place controls above it. `false` remains available for a full-bleed canvas. |
 | `headerAppearance` | Default `true`. With an app-owned `profileHref`, the topbar shows the text-size and theme buttons. Set `false` when that profile page offers them itself, for example by rendering `ProfilePage`. |
 | `renderError({ error, reset })` | Replace the error fallback. |
 | `renderLoading()` | Replace the loading spinner. |
+
+### Bottom players and the installed address strip
+
+Keep Shell's standard address strip when adding fixed or sticky playback controls.
+Shell exposes **`--fas-status-bar-height`** to its descendants: the actual visible
+strip height, including the safe area it occupies. It updates when the strip
+resizes, becomes hidden in touch landscape, or is enabled or disabled. The value
+is `0px` in a browser tab, with `statusBar={false}`, or when Shell's bottom
+navigation replaces the strip. This variable describes the address strip only;
+it does not reserve a bottom navigation bar's height.
+
+Use it instead of a hard-coded offset or an app-owned DOM measurement:
+
+```tsx
+<Shell app={fas} appName="Reader" nav={[{ label: 'Library', href: '/' }]}>
+  <article className="pb-24">Story content</article>
+  <div
+    className="fixed inset-x-0 bg-panel p-2"
+    style={{
+      bottom: 'var(--fas-status-bar-height, 0px)',
+      paddingBottom: 'max(8px, calc(env(safe-area-inset-bottom, 0px) - var(--fas-status-bar-height, 0px)))',
+    }}
+  >
+    <button type="button" className="min-h-11 min-w-11">Play</button>
+  </div>
+</Shell>
+```
+
+Reserve enough reading space for the player's actual height and the strip too,
+especially with larger text. The padding above preserves a minimum control gap
+when the strip owns the safe area and adds the remaining inset when it is absent;
+do not add the whole inset a second time above a visible strip. Leave Shell's
+bottom navigation and an app player with separate positions if an app uses both.
 
 ### Screens
 

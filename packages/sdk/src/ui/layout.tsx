@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   Suspense,
@@ -7,6 +8,7 @@ import {
 } from 'react';
 import { useAuth } from '../hooks.js';
 import type { FreeAppStore } from '../index.js';
+import { useStatusBarHeight } from './bottom-chrome.js';
 import { Spinner, StatusBar, useStandalone } from './components.js';
 import { TextSizeToggle, ThemeToggle } from './core.js';
 import { activeHref, NavBar, type NavItem, useBottomNavWidth } from './navbar.js';
@@ -136,6 +138,8 @@ export interface ShellProps {
    * app's name shows: the name plus the app's address, a link to the app's
    * FreeAppStore page. It keeps buttons out of
    * the curved bottom edge and home indicator. Not shown in a browser tab.
+   * Keep it enabled with app players; offset them by the inherited
+   * `--fas-status-bar-height` (actual visible strip height, zero when hidden).
    * Default `true`.
    */
   statusBar?: boolean;
@@ -176,6 +180,8 @@ export function Shell({
   // The bottom tab bar owns the bottom safe area, so the status bar is not rendered with it.
   const bottomNav = navPlacement === 'bottom' && !renderNav && !!nav?.length && narrow;
   const showStatusBar = useStandalone() && statusBar && !bottomNav;
+  const frameRef = useRef<HTMLDivElement>(null);
+  useStatusBarHeight(frameRef, showStatusBar && !loading);
   const [currentLocation, setCurrentLocation] = useCurrentLocation();
   const currentPath = routeUrl(currentLocation)?.pathname ?? '/';
   const mainRef = useRef<HTMLElement>(null);
@@ -284,6 +290,8 @@ export function Shell({
       <ToastProvider aboveBottomNav={bottomNav}>
         {/* The status bar pads for the bottom safe area itself; where it is hidden (touch landscape, #913) the frame does. The bottom tab bar pads it too, and the frame reserves the bar's height (#924). */}
         <div
+          ref={frameRef}
+          style={{ '--fas-status-bar-height': '0px' } as CSSProperties}
           {...(bottomNav ? { 'data-fas-bottom-nav-frame': '' } : {})}
           className={`min-h-[100dvh] flex flex-col ${bottomNav ? 'pb-[calc(49px+env(safe-area-inset-bottom,0px))] landscape:pointer-coarse:pb-[calc(45px+env(safe-area-inset-bottom,0px))]' : showStatusBar ? 'landscape:pointer-coarse:pb-[env(safe-area-inset-bottom,0px)]' : 'pb-[env(safe-area-inset-bottom,0px)]'}`}
         >

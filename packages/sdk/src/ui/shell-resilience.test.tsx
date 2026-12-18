@@ -480,6 +480,9 @@ describe('status bar (#718) and optional store footer (#331)', () => {
       if (mode === 'browser') {
         // A browser tab has its own bottom bars (#904): no strip, the frame pads instead.
         expect(bar).toBeNull();
+        expect($('main')?.parentElement?.style.getPropertyValue('--fas-status-bar-height')).toBe(
+          '0px',
+        );
         expect(
           $('main')?.parentElement?.classList.contains('pb-[env(safe-area-inset-bottom,0px)]'),
         ).toBe(true);
@@ -519,6 +522,7 @@ describe('status bar (#718) and optional store footer (#331)', () => {
       );
       expect($('footer, [role="contentinfo"]')).toBeNull();
       const frame = $('main')?.parentElement;
+      expect(frame?.style.getPropertyValue('--fas-status-bar-height')).toBe('0px');
       expect(frame?.classList.contains('pb-[env(safe-area-inset-bottom,0px)]')).toBe(true);
 
       // The public Footer remains available when an app explicitly chooses it.
@@ -530,6 +534,74 @@ describe('status bar (#718) and optional store footer (#331)', () => {
       }
     },
   );
+
+  it('publishes the visible strip height to fixed players and clears it when hidden or replaced (#875)', async () => {
+    Object.defineProperty(navigator, 'standalone', { value: true, configurable: true });
+    let height = 16;
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      return this.hasAttribute('data-fas-status-bar')
+        ? ({ ...original.call(this), height } as DOMRect)
+        : original.call(this);
+    });
+    let resized: (() => void) | undefined;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resized = callback;
+        }
+        observe() {}
+        disconnect = disconnect;
+      },
+    );
+    const { app } = fakeApp();
+    const content = <div style={{ bottom: 'var(--fas-status-bar-height, 0px)' }}>Player</div>;
+    await mount(<Shell app={app}>{content}</Shell>);
+    expect($('[data-fas-status-bar]')?.getBoundingClientRect().height).toBe(16);
+    const reserve = () =>
+      $('main')?.parentElement?.style.getPropertyValue('--fas-status-bar-height');
+    expect(reserve()).toBe('16px');
+    height = 34;
+    await act(async () => resized?.());
+    expect(reserve()).toBe('34px');
+    await mount(
+      <Shell app={app} appName="Reader">
+        {content}
+      </Shell>,
+    );
+    expect(reserve()).toBe('34px');
+    // CSS display:none in touch landscape gives a zero box; viewport fallback must agree.
+    height = 0;
+    await act(async () => window.dispatchEvent(new Event('orientationchange')));
+    expect(reserve()).toBe('0px');
+    height = 16;
+    await act(async () => window.dispatchEvent(new Event('resize')));
+    expect(reserve()).toBe('16px');
+    await mount(
+      <Shell app={app} statusBar={false}>
+        {content}
+      </Shell>,
+    );
+    expect(reserve()).toBe('0px');
+    expect(disconnect).toHaveBeenCalled();
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: query === '(max-width: 1023.98px)',
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }) as unknown as MediaQueryList,
+    );
+    await mount(
+      <Shell key="bottom" app={app} navPlacement="bottom" nav={[{ label: 'Read', href: '/' }]}>
+        {content}
+      </Shell>,
+    );
+    expect($('[data-fas-status-bar]')).toBeNull();
+    expect(reserve()).toBe('0px');
+  });
 });
 
 // ── 1. Error boundary ───────────────────────────────────────────
