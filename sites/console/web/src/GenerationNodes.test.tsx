@@ -41,3 +41,30 @@ it('shows a failed request rather than an empty success',async()=>{
   expect(host.querySelector('[role=alert]')?.textContent).toContain('Could not load')
   expect(host.textContent).not.toContain('No generation nodes connected')
 })
+it('clears old account data and cancels requests when the account changes',async()=>{
+  let finishOld!:(r:Response)=>void
+  let oldSignal:AbortSignal|undefined
+  vi.stubGlobal('fetch',vi.fn((_url:string,init:RequestInit)=>{
+    if((init.headers as Record<string,string>).Authorization==='Bearer old'){
+      oldSignal=init.signal as AbortSignal
+      return new Promise<Response>(resolve=>{finishOld=resolve})
+    }
+    return Promise.resolve(Response.json({nodes:[]}))
+  }))
+  await act(async()=>root.render(<GenerationNodes token="old"/>));await flush()
+  await act(async()=>root.render(<GenerationNodes token="new"/>));await flush()
+  expect(oldSignal?.aborted).toBe(true)
+  await act(async()=>finishOld(Response.json({nodes:[node]})));await flush()
+  expect(host.textContent).not.toContain('My worker')
+  expect(host.textContent).toContain('No generation nodes connected')
+})
+it('aborts its active request on unmount',async()=>{
+  let signal:AbortSignal|undefined
+  vi.stubGlobal('fetch',vi.fn((_url:string,init:RequestInit)=>{
+    signal=init.signal as AbortSignal
+    return new Promise<Response>(()=>{})
+  }))
+  await act(async()=>root.render(<GenerationNodes token="t"/>));await flush()
+  await act(async()=>root.render(<div/>))
+  expect(signal?.aborted).toBe(true)
+})

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_URL, authHeaders } from './builder/lib/api'
 interface Policy { paused: boolean; mode: 'idle' | 'low'; apps: string[] }
 interface Node {
@@ -11,38 +11,59 @@ const button = 'rounded-lg border border-line px-3 py-2 text-sm text-ink hover:b
 const reasons: Record<string,string> = {coder_busy:'Coder is working',ci_busy:'CI job is running',load:'Waiting for spare capacity',power:'Waiting for AC power',thermal:'Cooling down',remote_pause:'Paused from your account',local_pause:'Paused on this machine',no_work:'No eligible work',model_error:'Model unavailable',network:'Connection interrupted'}
 /** Only account-owned nodes are returned. Desired policy stays distinct from reported state. */
 export function GenerationNodes({token}: {token: string | null}) {
+  return <OwnedGenerationNodes key={token ?? 'signed-out'} token={token} />
+}
+function OwnedGenerationNodes({token}: {token: string | null}) {
   const [nodes,setNodes] = useState<Node[] | null>(null)
   const [error,setError] = useState('')
   const [pending,setPending] = useState('')
+  const lifetime = useRef(new AbortController())
+  const loading = useRef<AbortController | null>(null)
   const load = useCallback(async () => {
+    if (lifetime.current.signal.aborted) return
+    loading.current?.abort()
+    const controller = new AbortController()
+    loading.current = controller
+    const signal = AbortSignal.any([controller.signal, lifetime.current.signal])
     try {
-      const res = await fetch(`${API_URL}/v1/generation/nodes`, {headers:authHeaders(token)})
+      const res = await fetch(`${API_URL}/v1/generation/nodes`, {headers:authHeaders(token), signal})
       if (!res.ok) throw new Error()
-      setNodes(((await res.json()) as {nodes:Node[]}).nodes); setError('')
-    } catch {setError('Could not load your generation nodes.')}
+      const list = ((await res.json()) as {nodes:Node[]}).nodes
+      if (!signal.aborted) {setNodes(list); setError('')}
+    } catch {if (!signal.aborted) setError('Could not load your generation nodes.')}
   },[token])
-  useEffect(() => { void load(); const timer = setInterval(() => { if (!document.hidden) void load() },15000); return () => clearInterval(timer) },[load])
+  useEffect(() => {
+    if (lifetime.current.signal.aborted) lifetime.current = new AbortController()
+    void load()
+    const timer = setInterval(() => { if (!document.hidden) void load() },15000)
+    return () => {clearInterval(timer); lifetime.current.abort(); loading.current?.abort()}
+  },[load])
   const update = async (node:Node, policy:Policy) => {
+    const signal = lifetime.current.signal
+    if (signal.aborted) return
     setPending(node.id)
     try {
-      const res = await fetch(`${API_URL}/v1/generation/nodes/${encodeURIComponent(node.id)}/policy`,{method:'PUT',headers:authHeaders(token),body:JSON.stringify(policy)})
+      const res = await fetch(`${API_URL}/v1/generation/nodes/${encodeURIComponent(node.id)}/policy`,{method:'PUT',headers:authHeaders(token),body:JSON.stringify(policy),signal})
       if (!res.ok) throw new Error()
       await load()
-    } catch {setError('Could not update the node. Try again.')} finally {setPending('')}
+    } catch {if (!signal.aborted) setError('Could not update the node. Try again.')} finally {if (!signal.aborted) setPending('')}
   }
   const revoke = async (node:Node) => {
     if (!confirm(`Disconnect ${node.label}? Its generation credential will be revoked.`)) return
+    const signal = lifetime.current.signal
+    if (signal.aborted) return
     setPending(node.id)
     try {
-      const res = await fetch(`${API_URL}/v1/generation/nodes/${encodeURIComponent(node.id)}`,{method:'DELETE',headers:authHeaders(token)})
+      const res = await fetch(`${API_URL}/v1/generation/nodes/${encodeURIComponent(node.id)}`,{method:'DELETE',headers:authHeaders(token),signal})
       if (!res.ok) throw new Error()
       await load()
-    } catch {setError('Could not revoke the node. Try again.')} finally {setPending('')}
+    } catch {if (!signal.aborted) setError('Could not revoke the node. Try again.')} finally {if (!signal.aborted) setPending('')}
   }
   return <section className="space-y-4">
     <div className="rounded-2xl border border-line bg-panel p-5 space-y-2">
       <h2 className="font-semibold text-ink-strong">Your generation nodes</h2>
       <p className="text-sm text-muted">Connect each computer with the FAS CLI and approve it with this account. Your nodes appear here after their first heartbeat.</p>
+      <p className="text-sm text-muted">Requires Node.js 22 or newer and FFmpeg installed on the computer. The CLI does not bundle FFmpeg.</p>
       <pre className="overflow-x-auto rounded-lg border border-line p-3 text-xs"><code>{`npm install -g @freeappstore/cli
 fas node pair --label "My computer"
 fas node install --model kokoro@v1.0
