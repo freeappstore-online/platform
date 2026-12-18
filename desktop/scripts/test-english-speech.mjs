@@ -49,8 +49,22 @@ if (process.argv[3]) {
   );
   await mkdir(output, { recursive: true });
   const rendered = [];
-  for (const item of fixture.cases) {
-    const { samples, sampleRate } = speakOffline(tts, item.text, sid, 1);
+  const probes = [
+    fixture.cases.find((item) => item.id === '9').text,
+    fixture.cases.find((item) => item.id === '26').text,
+    '“Good-day, Little Red-Cap,” said he.',
+  ];
+  const cases = [
+    ...(process.argv[4] === 'probes'
+      ? []
+      : fixture.cases.map((item) => ({ ...item, language: 'en' }))),
+    ...probes.flatMap((text, index) => [
+      { id: `probe-${index}-original`, text, language: undefined },
+      { id: `probe-${index}-ascii`, text, language: 'en' },
+    ]),
+  ];
+  for (const item of cases) {
+    const { samples, sampleRate } = speakOffline(tts, item.text, sid, 1, item.language);
     const wav = Buffer.alloc(44 + samples.length * 2);
     wav.write('RIFF', 0);
     wav.writeUInt32LE(wav.length - 8, 4);
@@ -91,7 +105,8 @@ if (process.argv[3]) {
         engine: 'sherpa-onnx-node 2.0.3 with bundled CMUdict supplement',
         purpose:
           'Independent spoken coverage regression; not automatic publication or human review',
-        cases: rendered,
+        cases: rendered.filter((item) => !item.id.startsWith('probe-')),
+        probes: rendered.filter((item) => item.id.startsWith('probe-')),
       },
       null,
       2,

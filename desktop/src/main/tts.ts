@@ -71,7 +71,13 @@ port.on('message', async ({ data }: { data: TtsRequest }) => {
       };
       loadMs = Date.now() - t;
     }
-    const { samples, sampleRate } = speakOffline(engine.tts, data.text, data.sid, data.speed);
+    const { samples, sampleRate } = speakOffline(
+      engine.tts,
+      data.text,
+      data.sid,
+      data.speed,
+      data.language,
+    );
     port.postMessage({ type: 'said', id: data.id, samples, sampleRate, loadMs });
   } catch (err) {
     port.postMessage({ type: 'error', id: data.id, message: (err as Error).message });

@@ -21,13 +21,23 @@ export interface OfflineTts {
  * Its configuration API checks that result and returns empty audio instead. Use that API for
  * every native request, and fail the attempt normally when the model cannot pronounce its input.
  */
-export function speakOffline(tts: OfflineTts, text: string, sid: number, speed: number) {
+export function normalizeNativeEnglish(text: string): string {
+  return text.replace(/[‘’]/gu, "'").replace(/[“”]/gu, '"');
+}
+
+export function speakOffline(
+  tts: OfflineTts,
+  text: string,
+  sid: number,
+  speed: number,
+  language?: Language,
+) {
   if (!Number.isInteger(sid) || sid < 0 || !Number.isFinite(speed) || speed < 0.5 || speed > 2)
     throw new Error('Invalid voice or speech speed.');
   // Punctuation alone is a boundary, not speech; some models generate noise for it.
   if (!/[\p{L}\p{N}]/u.test(text)) return { samples: new Float32Array(), sampleRate: 24_000 };
   const audio = tts.generate({
-    text,
+    text: language === 'en' ? normalizeNativeEnglish(text) : text,
     generationConfig: { sid, speed },
     enableExternalBuffer: false, // Electron's V8 refuses buffers it does not own.
   });

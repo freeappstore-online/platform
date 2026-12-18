@@ -32,6 +32,20 @@ describe('English dictionary configuration (#940)', () => {
 });
 
 describe('safe native synthesis (#931)', () => {
+  it('normalizes English typographic quotes only at the native speech boundary', () => {
+    const generate = vi.fn<OfflineTts['generate']>(() => ({
+      samples: new Float32Array([0.1]),
+      sampleRate: 24_000,
+    }));
+    const text = '“To my grandmother’s.”';
+    speakOffline({ generate }, text, 3, 1, 'en');
+    expect(generate.mock.calls[0]?.[0].text).toBe('"To my grandmother\'s."');
+    for (const language of ['zh', 'es'] as const) {
+      speakOffline({ generate }, '“你好，奶奶！”', 3, 1, language);
+      expect(generate.mock.lastCall?.[0].text).toBe('“你好，奶奶！”');
+    }
+    expect(text).toBe('“To my grandmother’s.”');
+  });
   it('uses the null-checked configuration API with the requested voice and speed', () => {
     const audio = { samples: new Float32Array([0.1]), sampleRate: 24_000 };
     const generate = vi.fn(() => audio);
