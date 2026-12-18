@@ -126,7 +126,7 @@ export async function runNode(options: RunNodeOptions): Promise<void> {
       if (reason !== 'none' || !desired.apps.length) {
         status = 'paused';
         if (reason === 'none') reason = 'local_pause';
-        if (Date.now() - lastHeartbeat >= 30000) await heartbeat();
+        if (options.once || Date.now() - lastHeartbeat >= 30000) await heartbeat();
         if (options.once) break;
         await delay(2000, undefined, { signal: options.signal }).catch(() => {});
         continue;

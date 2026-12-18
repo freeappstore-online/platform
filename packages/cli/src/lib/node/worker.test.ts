@@ -90,10 +90,15 @@ it('claims opted-in work and persists completed jobs with bounded metadata', asy
 it('honors remote pause before any claim', async () => {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => reply({ paused: true, mode: 'low', apps: ['books'] })),
+    vi.fn(async (_url, init) => {
+      reports.push(JSON.parse(init.body));
+      return reply({ paused: true, mode: 'low', apps: ['books'] });
+    }),
   );
   await runNode(options());
   expect(fixtures.claims).toBe(0);
+  expect(reports.at(-1)?.status).toBe('paused');
+  expect(reports.at(-1)?.effectivePolicy).toMatchObject({ paused: true });
 });
 it('does not generate or upload after revocation at a claim heartbeat', async () => {
   let calls = 0;

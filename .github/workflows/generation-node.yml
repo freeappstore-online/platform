@@ -12,6 +12,9 @@ on:
       - 'packages/sdk/src/generation.ts'
       - 'packages/sdk/src/generation-kokoro/**'
       - 'scripts/test-generation-node.mjs'
+      - 'scripts/test-generation-node-worker.mjs'
+      - 'packages/backend/src/routes/generation*.ts'
+      - 'packages/backend/migrations/**'
       - 'scripts/prepare-english-lexicon.mjs'
       - '.github/workflows/generation-node.yml'
 
@@ -55,3 +58,50 @@ jobs:
         run: pnpm -r --filter './packages/*' build
       - name: Synthesize and decode public fixture with actual native engine
         run: node scripts/test-generation-node.mjs
+
+  worker:
+    name: Real worker claim, generate and upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.30.3
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build packages on runner
+        run: pnpm -r --filter './packages/*' build
+      - name: Prepare local Worker, D1 and owner
+        working-directory: packages/backend
+        run: |
+          cat > .dev.vars <<'EOF'
+          SESSION_SIGNING_KEY=local_test_key_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          GITHUB_CLIENT_SECRET=local_test_client_secret_dummy_value_not_real
+          EOF
+          sed '/^\[ai\]$/,/^binding = "AI"$/d' wrangler.toml > wrangler.e2e.toml
+          if grep -q '^\[ai\]' wrangler.e2e.toml; then echo "::error::[ai] block not stripped"; exit 1; fi
+          pnpm exec wrangler d1 migrations apply fas --local -c wrangler.e2e.toml
+          pnpm exec wrangler d1 execute fas --local -c wrangler.e2e.toml --command "INSERT OR IGNORE INTO users (id, github_id, github_login, created_at) VALUES ('gh:1', 1, 'testuser', $(date +%s)000)"
+          pnpm exec wrangler d1 execute fas --local -c wrangler.e2e.toml --command "INSERT OR IGNORE INTO apps (id, owner_login, owner_id, created_at, store) VALUES ('e2e', 'testuser', 'gh:1', $(date +%s)000, 'apps')"
+      - name: Start local Worker
+        working-directory: packages/backend
+        run: |
+          pnpm exec wrangler dev -c wrangler.e2e.toml --port 8787 > /tmp/fas-generation-worker.log 2>&1 &
+          for i in $(seq 1 45); do
+            if curl -sf http://localhost:8787/health > /dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/fas-generation-worker.log
+          exit 1
+      - name: Exercise real account, SDK, native worker and quarantine upload
+        run: node scripts/test-generation-node-worker.mjs
+      - name: Show local Worker logs on failure
+        if: failure()
+        run: cat /tmp/fas-generation-worker.log || true
