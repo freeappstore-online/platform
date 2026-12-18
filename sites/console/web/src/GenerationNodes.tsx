@@ -43,6 +43,12 @@ export function GenerationNodes({token}: {token: string | null}) {
     <div className="rounded-2xl border border-line bg-panel p-5 space-y-2">
       <h2 className="font-semibold text-ink-strong">Your generation nodes</h2>
       <p className="text-sm text-muted">Connect each computer with the FAS CLI and approve it with this account. Your nodes appear here after their first heartbeat.</p>
+      <pre className="overflow-x-auto rounded-lg border border-line p-3 text-xs"><code>{`npm install -g @freeappstore/cli
+fas node pair --label "My computer"
+fas node install --model kokoro@v1.0
+fas node run --app lingualisten --mode low`}</code></pre>
+      <p className="text-sm text-muted">Approve the pairing link while signed into this account. Install downloads the selected speech model. Choose the app you want to help; repeat <code>--app</code> for more apps.</p>
+      <p className="text-sm text-muted">Low speed uses one thread with breaks between sentences. Idle only requires a local activity monitor so the worker can yield to coders and CI jobs.</p>
       <p className="text-sm text-muted">Node settings apply on its next check-in. Local app permissions, coder and CI priority, and machine safety limits always apply.</p>
       <p className="text-sm text-muted">Community generation handles public app jobs. Private story translation stays in its separate local queue.</p>
       <button className={button} onClick={() => void load()}>Refresh nodes</button>
