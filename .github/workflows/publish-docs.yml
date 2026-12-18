@@ -99,6 +99,7 @@ jobs:
             - Temporary photos: photo-uploads.md
             - Phone companion: native-companion.md
             - Community generation: community-generation.md
+            - Choosing a TTS model: tts-selection.md
             - Public translations: public-translations.md
             - Limits: platform-limits.md
             - Browser Capabilities: capabilities.md

@@ -479,6 +479,8 @@ A runner skips any job it would not generate exactly: another model or version, 
 
 ### Model catalogue
 
+See [Choosing a TTS model](tts-selection.md) for supported generation paths, the limits of historical Mandarin comparisons and public scoreboards, and an evaluation plan for your app. Catalogue approval and artifact acceptance are not listener quality certification.
+
 The approved models are listed in `packages/backend/config/generation-models.json` and served,
 public and read-only, at `GET https://api.freeappstore.online/v1/generation/models` (SDK:
 `fas.generation.models()`; `generationVoices(entry, language?)` lists an entry's voices).
