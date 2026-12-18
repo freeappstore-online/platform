@@ -113,16 +113,16 @@ it('explains and hides the runner where WebCodecs AAC is missing', async () => {
   expect(button('Download')).toBeUndefined()
 })
 
-it('splits the page into Status, Activity and Settings tabs, with arrow keys between them', async () => {
+it('splits the page into Status, Activity, Settings and Nodes tabs, with arrow keys between them', async () => {
   await render()
   const tabs = [...container.querySelectorAll<HTMLElement>('[role=tab]')]
-  expect(tabs.map((t) => t.textContent)).toEqual(['Status', 'Activity', 'Settings'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['Status', 'Activity', 'Settings', 'Nodes'])
   expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
   expect(container.querySelector('[role=tabpanel]')!.getAttribute('aria-labelledby')).toBe(tabs[0]!.id)
   await act(async () => tabs[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
-  expect(tabs[2]!.getAttribute('aria-selected')).toBe('true')
-  expect(document.activeElement).toBe(tabs[2])
-  expect(container.textContent).toContain('Apps with open work')
+  expect(tabs[3]!.getAttribute('aria-selected')).toBe('true')
+  expect(document.activeElement).toBe(tabs[3])
+  expect(container.textContent).toContain('Your generation nodes')
 })
 
 it('downloads nothing when the browser has no room for the model (#792)', async () => {

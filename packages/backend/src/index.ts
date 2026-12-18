@@ -37,6 +37,7 @@ import { keysRoutes } from './routes/keys.js';
 import { kvRoutes } from './routes/kv.js';
 import { liveRoutes } from './routes/live.js';
 import { logsRoutes } from './routes/logs.js';
+import { generationNodeRoutes } from './routes/generation-nodes.js';
 import { nativeRoutes } from './routes/native.js';
 import { nativeAuthRoutes } from './routes/native-auth.js';
 import { photoRoutes, prunePhotos } from './routes/photos.js';
@@ -186,6 +187,7 @@ v1.route('/', sharedSpeechRoutes);
 v1.route('/', reportRoutes);
 v1.route('/', nativeAuthRoutes);
 v1.route('/', nativeRoutes);
+v1.route('/', generationNodeRoutes);
 app.route('/v1', v1);
 
 const HEALTH_RETENTION_DAYS = 30;

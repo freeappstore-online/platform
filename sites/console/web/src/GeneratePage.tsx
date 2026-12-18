@@ -1,3 +1,4 @@
+import { GenerationNodes } from './GenerationNodes'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Generation, type FreeAppStore, type GenerationOpenApp } from '@freeappstore/sdk'
 import {
@@ -42,8 +43,8 @@ const heading = 'text-sm font-semibold text-muted uppercase tracking-wide mb-3'
 const primary = 'rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50 min-h-[44px]'
 const secondary = 'rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink hover:bg-panel-hover min-h-[44px]'
 
-type Tab = 'status' | 'activity' | 'settings' | 'logs'
-const TABS: [Tab, string][] = [['status', 'Status'], ['activity', 'Activity'], ['settings', 'Settings']]
+type Tab = 'status' | 'activity' | 'settings' | 'nodes' | 'logs'
+const TABS: [Tab, string][] = [['status', 'Status'], ['activity', 'Activity'], ['settings', 'Settings'], ['nodes', 'Nodes']]
 
 /**
  * Generate (#795): any signed-in creator lends this desktop browser to the store's community
@@ -172,6 +173,7 @@ export function GeneratePage({ fas }: { fas: FreeAppStore }) {
             }}
           />
         )}
+        {tab === 'nodes' && <GenerationNodes token={fas.auth.token} />}
         {tab === 'logs' && admin && (
           <GenerationLog url={`${API_URL}/v1/generation/activity`} token={fas.auth.token} allApps />
         )}
