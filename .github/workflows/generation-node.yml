@@ -42,9 +42,40 @@ jobs:
       - name: Install FFmpeg (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
-      - name: Install FFmpeg (macOS)
-        if: runner.os == 'macOS'
-        run: command -v ffmpeg >/dev/null || brew install ffmpeg
+      - name: Install pinned FFmpeg and FFprobe (Intel macOS)
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          # Evermeet 9.1 release archives, independently checked against the publisher's
+          # detached signatures (primary fingerprint 20F6EA3E0CFD6B4C53447A73476C4B611A660874).
+          # Pin both archives so an absent Intel Homebrew bottle never starts a source build.
+          tool_dir="$RUNNER_TEMP/fas-ffmpeg-bin"
+          mkdir -p "$tool_dir"
+          curl --fail --show-error --silent --location --retry 2 --max-time 120 \
+            https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip --output "$tool_dir/ffmpeg.zip"
+          printf '%s  %s\n' 9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a "$tool_dir/ffmpeg.zip" | shasum -a 256 -c -
+          curl --fail --show-error --silent --location --retry 2 --max-time 120 \
+            https://evermeet.cx/ffmpeg/ffprobe-9.1.zip --output "$tool_dir/ffprobe.zip"
+          printf '%s  %s\n' fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918 "$tool_dir/ffprobe.zip" | shasum -a 256 -c -
+          ditto -x -k "$tool_dir/ffmpeg.zip" "$tool_dir"
+          ditto -x -k "$tool_dir/ffprobe.zip" "$tool_dir"
+          chmod 755 "$tool_dir/ffmpeg" "$tool_dir/ffprobe"
+          "$tool_dir/ffmpeg" -version
+          "$tool_dir/ffprobe" -version
+          echo "$tool_dir" >> "$GITHUB_PATH"
+      - name: Install FFmpeg bottle (Apple Silicon macOS)
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        timeout-minutes: 5
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            brew install --force-bottle ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
       - name: Install FFmpeg (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
