@@ -3941,8 +3941,7 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-18T06:28:29.259Z",
-      "creatorGithub": "DevilHamster",
-      "discoveryDeliveryPending": "a5ce9a84-3fb4-4d1e-b1a6-3991acec3a1f"
+      "creatorGithub": "DevilHamster"
     }
   ]
 }
