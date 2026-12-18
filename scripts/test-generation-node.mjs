@@ -57,7 +57,13 @@ try {
     const audio = info.streams.find((s) => s.codec_type === 'audio');
     assert.equal(audio.codec_name, 'aac');
     assert.equal(audio.channels, 1);
-    assert(Number(info.format.duration) >= result.meta.segments.at(-1)[3]);
+    const duration = Number(info.format.duration);
+    const finalSegmentEnd = result.meta.segments.at(-1)[3];
+    // Segment endpoints round to milliseconds; container duration can retain finer precision.
+    assert(
+      duration + 0.001 >= finalSegmentEnd,
+      `${duration}s AAC ends before ${finalSegmentEnd}s speech`,
+    );
     const decoded = execFileSync(
       'ffmpeg',
       ['-v', 'error', '-xerror', '-i', file, '-f', 'f32le', '-ac', '1', 'pipe:1'],
