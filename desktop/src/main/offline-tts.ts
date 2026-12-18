@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,27 @@ export interface OfflineTts {
  * every native request, and fail the attempt normally when the model cannot pronounce its input.
  */
 export function normalizeNativeEnglish(text: string): string {
-  return text.replace(/[‘’]/gu, "'").replace(/[“”]/gu, '"');
+  return text
+    .replace(/[‘’]/gu, "'")
+    .replace(/["“”]/gu, ' ')
+    .replace(/'/gu, (mark, offset, source) =>
+      /\p{L}/u.test(source[offset - 1] ?? '') && /\p{L}/u.test(source[offset + 1] ?? '')
+        ? mark
+        : ' ',
+    );
+}
+
+const englishCoverage = new WeakMap<OfflineTts, ReadonlySet<string>>();
+
+/** Word coverage only, not a semantic or pronunciation quality certification. */
+export function missingNativeEnglishWords(text: string, lexicon: ReadonlySet<string>): string[] {
+  const words =
+    normalizeNativeEnglish(text)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:'[\p{L}\p{M}\p{N}]+)*/gu) ?? [];
+  return [
+    ...new Set(words.filter((word) => !/^\d+(?:st|nd|rd|th)?$/u.test(word) && !lexicon.has(word))),
+  ];
 }
 
 export function speakOffline(
@@ -36,6 +56,12 @@ export function speakOffline(
     throw new Error('Invalid voice or speech speed.');
   // Punctuation alone is a boundary, not speech; some models generate noise for it.
   if (!/[\p{L}\p{N}]/u.test(text)) return { samples: new Float32Array(), sampleRate: 24_000 };
+  const coverage = language === 'en' ? englishCoverage.get(tts) : undefined;
+  const missing = coverage ? missingNativeEnglishWords(text, coverage) : [];
+  if (missing.length)
+    throw new Error(
+      `English pronunciation dictionary does not cover: ${missing.join(', ')}. The complete text was not generated.`,
+    );
   const audio = tts.generate({
     text: language === 'en' ? normalizeNativeEnglish(text) : text,
     generationConfig: { sid, speed },
@@ -81,10 +107,21 @@ export function loadOfflineTts(
             dictDir: file('dict'),
           },
         };
-  return new sherpa.OfflineTts({
+  const tts = new sherpa.OfflineTts({
     model: { ...model, numThreads: threads, provider: 'cpu' },
     ruleFsts: language === 'zh' ? pkg.rules.map(file).join(',') : '',
   });
+  if (language === 'en' && pkg.engine === 'kokoro') {
+    const words = new Set<string>();
+    for (const path of offlineLexicons(pkg, modelRoot, language)) {
+      for (const line of readFileSync(path, 'utf8').split(/\r?\n/u)) {
+        const word = line.trim().split(/\s/u)[0];
+        if (word && !word.startsWith('#')) words.add(word.toLowerCase());
+      }
+    }
+    englishCoverage.set(tts, words);
+  }
+  return tts;
 }
 
 /** Pinned build resource; it supplements installed weights without another model download. */

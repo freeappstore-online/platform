@@ -24,6 +24,7 @@ for (const text of [
   'lived',
   'remembered',
   'devoured',
+  'sunbeams',
 ]) {
   const { samples, sampleRate } = speakOffline(tts, text, sid, 1);
   assert.equal(sampleRate, 24_000);
@@ -39,6 +40,14 @@ for (const text of [
 }
 assert.throws(() => speakOffline(tts, 'qzxqzxqzxqzx', sid, 1), /could not pronounce/);
 assert(speakOffline(tts, 'hello', sid, 1).samples.length > 0, 'model survives genuine OOV');
+assert.throws(
+  () => speakOffline(tts, 'hello qzxqzxqzxqzx hello', sid, 1, 'en'),
+  /dictionary does not cover/,
+);
+assert(
+  speakOffline(tts, 'hello', sid, 1, 'en').samples.length > 0,
+  'model survives mixed OOV preflight',
+);
 
 // Retain complete public-domain speech for independent coverage checks. A nonempty
 // waveform cannot establish that every word was spoken (LinguaListen #46).
@@ -60,11 +69,26 @@ if (process.argv[3]) {
       : fixture.cases.map((item) => ({ ...item, language: 'en' }))),
     ...probes.flatMap((text, index) => [
       { id: `probe-${index}-original`, text, language: undefined },
-      { id: `probe-${index}-ascii`, text, language: 'en' },
+      {
+        id: `probe-${index}-ascii`,
+        text,
+        synthesisText: text.replace(/[‘’]/gu, "'").replace(/[“”]/gu, '"'),
+        language: undefined,
+      },
+      { id: `probe-${index}-normalized`, text, language: 'en' },
     ]),
   ];
   for (const item of cases) {
-    const { samples, sampleRate } = speakOffline(tts, item.text, sid, 1, item.language);
+    let audio;
+    try {
+      audio = speakOffline(tts, item.synthesisText ?? item.text, sid, 1, item.language);
+    } catch (error) {
+      if (!String(error.message).includes('dictionary does not cover')) throw error;
+      rendered.push({ ...item, status: 'skipped', reason: error.message });
+      console.log(JSON.stringify({ id: item.id, status: 'skipped', reason: error.message }));
+      continue;
+    }
+    const { samples, sampleRate } = audio;
     const wav = Buffer.alloc(44 + samples.length * 2);
     wav.write('RIFF', 0);
     wav.writeUInt32LE(wav.length - 8, 4);
@@ -85,6 +109,7 @@ if (process.argv[3]) {
     await writeFile(join(output, `${item.id}.wav`), wav);
     rendered.push({
       ...item,
+      status: 'rendered',
       file: `${item.id}.wav`,
       sampleRate,
       duration: samples.length / sampleRate,

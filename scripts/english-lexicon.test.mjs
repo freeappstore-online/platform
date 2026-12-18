@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { convertCmudict } from './prepare-english-lexicon.mjs';
+import { convertCmudict, withSunbeamsPlural } from './prepare-english-lexicon.mjs';
 
 test('converts CMU stress, diphthongs and affricates to the native Kokoro alphabet', () => {
   const result = convertCmudict(`bookshop B UH1 K SH AA2 P
@@ -43,4 +43,11 @@ test('rejects unknown phones and empty entries rather than silently dropping spe
 
 test('generates stable alphabetical output independent of source line ordering', () => {
   assert.equal(convertCmudict('z Z\na AH0'), convertCmudict('a AH0\nz Z'));
+});
+
+ test('adds the regular voiced plural sunbeams from the pinned sunbeam phones', () => {
+  const source = 'sunbeam S AH1 N B IY2 M\n';
+  assert.match(withSunbeamsPlural(source), /sunbeams S AH1 N B IY2 M Z/);
+  assert.equal(withSunbeamsPlural(withSunbeamsPlural(source)), withSunbeamsPlural(source));
+  assert.throws(() => withSunbeamsPlural(''), /entry is missing/);
 });

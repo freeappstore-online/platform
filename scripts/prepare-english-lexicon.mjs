@@ -83,6 +83,14 @@ export function convertCmudict(source) {
     .join('\n')}\n`;
 }
 
+/** One attested regular plural absent from the pinned dictionary (#941). */
+export function withSunbeamsPlural(source) {
+  if (/^sunbeams\s/mu.test(source)) return source;
+  const base = /^sunbeam\s+([^\r\n]+)/mu.exec(source)?.[1];
+  if (!base) throw new Error('Pinned CMUdict sunbeam entry is missing');
+  return `${source.trimEnd()}\nsunbeams ${base} Z\n`;
+}
+
 async function pinnedFile(name, expected) {
   const response = await fetch(`${ROOT}${name}`, { signal: AbortSignal.timeout(120_000) });
   if (!response.ok) throw new Error(`CMUdict ${name}: HTTP ${response.status}`);
@@ -103,7 +111,7 @@ export async function prepareEnglishLexicon(directory) {
     pinnedFile('cmudict.dict', SOURCE_SHA),
     pinnedFile('LICENSE', LICENSE_SHA),
   ]);
-  const lexicon = convertCmudict(source.toString('utf8'));
+  const lexicon = convertCmudict(withSunbeamsPlural(source.toString('utf8')));
   const notice = `English supplemental pronunciation dictionary\n\nSource: ${ROOT}cmudict.dict\nSource SHA-256: ${SOURCE_SHA}\nCopyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.\nLicense: BSD-style, reproduced in LICENSE-cmudict.txt.\n\nModified by FreeAppStore: deterministic ARPABET-to-Kokoro token conversion v1,\nprimary pronunciations only; source words retained unchanged.\nKokoro diphthong and affricate token aliases are used. No model weights changed.\nLoaded before the original model dictionaries so existing pronunciations win.\nNo eSpeak runtime, generated eSpeak data, or other dictionary data is included.\nOutput SHA-256: ${sha(lexicon)}\n`;
   await mkdir(directory, { recursive: true });
   await writeFile(resolve(directory, ENGLISH_LEXICON), lexicon);

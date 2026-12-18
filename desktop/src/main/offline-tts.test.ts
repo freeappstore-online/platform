@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { ENGLISH_LEXICON, type OfflineTts, offlineLexicons, speakOffline } from './offline-tts.js';
+import {
+  ENGLISH_LEXICON,
+  missingNativeEnglishWords,
+  type OfflineTts,
+  offlineLexicons,
+  speakOffline,
+} from './offline-tts.js';
 
 import { packageById } from './voices.js';
 
@@ -32,6 +38,13 @@ describe('English dictionary configuration (#940)', () => {
 });
 
 describe('safe native synthesis (#931)', () => {
+  it('finds unknown words inside otherwise speakable English without rejecting hyphens or numbers', () => {
+    const words = new Set(['hello', 'good', 'day', 'my', "grandmother's"]);
+    expect(missingNativeEnglishWords('hello Qzxqzx hello', words)).toEqual(['qzxqzx']);
+    expect(missingNativeEnglishWords('“Good-day, my grandmother’s.” 12 3.5 21st', words)).toEqual(
+      [],
+    );
+  });
   it('normalizes English typographic quotes only at the native speech boundary', () => {
     const generate = vi.fn<OfflineTts['generate']>(() => ({
       samples: new Float32Array([0.1]),
@@ -39,7 +52,7 @@ describe('safe native synthesis (#931)', () => {
     }));
     const text = '“To my grandmother’s.”';
     speakOffline({ generate }, text, 3, 1, 'en');
-    expect(generate.mock.calls[0]?.[0].text).toBe('"To my grandmother\'s."');
+    expect(generate.mock.calls[0]?.[0].text).toBe(" To my grandmother's. ");
     for (const language of ['zh', 'es'] as const) {
       speakOffline({ generate }, '“你好，奶奶！”', 3, 1, language);
       expect(generate.mock.lastCall?.[0].text).toBe('“你好，奶奶！”');
