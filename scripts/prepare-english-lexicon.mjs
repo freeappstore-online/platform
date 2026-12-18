@@ -109,11 +109,13 @@ async function pinnedFile(name, expected) {
 /** Bounded inflections and spelling alias; never guesses unknown names. */
 export function withCuratedEnglishForms(source) {
   let result = withSunbeamsPlural(source);
-  const entries = new Map(result.split(/\r?\n/u).map(line => {
-    const [word, ...phones] = line.trim().split(/\s+/u);
-    return [word, phones.join(' ')];
-  }));
-  const base = word => {
+  const entries = new Map(
+    result.split(/\r?\n/u).map((line) => {
+      const [word, ...phones] = line.trim().split(/\s+/u);
+      return [word, phones.join(' ')];
+    }),
+  );
+  const base = (word) => {
     const phones = entries.get(word);
     if (!phones) throw new Error(`Pinned CMUdict ${word} entry is missing`);
     return phones;
