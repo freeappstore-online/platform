@@ -125,6 +125,7 @@ so they follow the app's light/dark theme. Prefer them to hand-rolled equivalent
 - \`PageHeader\` — a screen's single h1. Props: title, description?, actions?
 - \`NavBar\` — the navbar Shell renders from \`nav\`, for custom layouts. Props: items, currentPath?, onNavigate?
 - \`activeHref(items, path)\` — which nav item is current. \`useCurrentPath()\` — [path, setPath], follows back/forward.
+- \`PwaUpdateIndicator\` — red update-available dot for a relatively positioned Settings/Profile icon; ProfilePage owns the update controls.
 - \`OfflineBanner\` — the offline notice Shell shows; for layouts without Shell.
 - \`ToastProvider\` — toast queue for a custom frame. \`Shell\` already includes one. Props: children.
 - \`ShellErrorBoundary\` — the render-error boundary \`Shell\` uses around the screen. Props: app, resetKey, renderError?, children.

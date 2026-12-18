@@ -41,14 +41,16 @@ function FormExample() {
 }
 import { pwa } from './fas-capabilities/pwa';
 let recording: MediaRecorder | undefined;
-pwa.addBusyGuard(() => !!document.querySelector('[data-dirty="true"]'));
+let unsaved = false;
+let draftNote = '';
+pwa.addBusyGuard(() => unsaved);
 pwa.addBusyGuard(() => recording?.state === 'recording');
 function PwaWork() {
-  const [dirty, setDirty] = useState(false);
-  const [active, setActive] = useState(false);
+  const [dirty, setDirty] = useState(unsaved);
+  const [active, setActive] = useState(recording?.state === 'recording');
   return <section aria-label="Update protection" data-dirty={dirty}>
-    <label style={{ display: 'block' }}>Unsaved note<input aria-label="Unsaved note" style={{ width: '100%', maxWidth: '18rem', boxSizing: 'border-box' }} onChange={() => setDirty(true)} /></label>
-    <button onClick={() => setDirty(false)}>Save note</button>
+    <label style={{ display: 'block' }}>Unsaved note<input aria-label="Unsaved note" style={{ width: '100%', maxWidth: '18rem', boxSizing: 'border-box' }} defaultValue={draftNote} onChange={e => { draftNote = e.currentTarget.value; unsaved = true; setDirty(true); }} /></label>
+    <button onClick={() => { unsaved = false; setDirty(false); }}>Save note</button>
     <button onClick={() => {
       if (recording?.state === 'recording') { recording.stop(); setActive(false); return; }
       const context = new AudioContext();

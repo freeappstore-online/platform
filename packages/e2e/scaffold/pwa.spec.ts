@@ -53,30 +53,45 @@ test('PWA preserves work across activation, reloads offline deep links and suppo
     await page.evaluate(async () => {
       await (await navigator.serviceWorker.ready).update();
     });
+    const openSettings = () => page.getByRole('link', { name: 'Settings', exact: true }).click();
+    const closeSettings = () =>
+      page.getByRole('link', { name: 'Close settings', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Activate update', exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Update available', { exact: true })).toBeVisible();
+    await openSettings();
     const activate = page.getByRole('button', { name: 'Activate update', exact: true });
     await expect(activate).toBeVisible();
     await activate.click();
     expect(await page.evaluate(async () => !!(await navigator.serviceWorker.ready).waiting)).toBe(
       true,
     );
+    await closeSettings();
     await page.getByRole('button', { name: 'Save note', exact: true }).click();
     await page.getByRole('button', { name: 'Start recording', exact: true }).click();
+    await openSettings();
     await activate.click();
     expect(await page.evaluate(async () => !!(await navigator.serviceWorker.ready).waiting)).toBe(
       true,
     );
+    await closeSettings();
     await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
+    await openSettings();
     await activate.click();
     const reload = page.getByRole('button', { name: 'Reload app', exact: true });
     await expect(reload).toBeVisible();
+    await closeSettings();
     await expect(page.getByRole('textbox', { name: 'Unsaved note' })).toHaveValue('Keep this work');
     await page.getByRole('textbox', { name: 'Unsaved note' }).fill('New unsaved work');
+    await openSettings();
     await reload.click();
+    await closeSettings();
     await expect(page.getByRole('textbox', { name: 'Unsaved note' })).toHaveValue(
       'New unsaved work',
     );
     await page.getByRole('button', { name: 'Save note', exact: true }).click();
+    await openSettings();
     await reload.click();
+    await closeSettings();
     await expect(page.getByRole('textbox', { name: 'Unsaved note' })).toHaveValue('');
     await context.setOffline(true);
     await page.reload();
