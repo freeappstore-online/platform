@@ -40,6 +40,7 @@ work and recordings, install support, and explicit offline capabilities.
 - **[Browser Capabilities](capabilities.md)** -- which browser features (mic, camera, sensors, MIDI, USB, workers, wasm…) your app can use
 - **[Native companion](native-companion.md)** -- the phone apps' API: pairing, location grants, Contribute
 - **[Community generation](community-generation.md)** -- devices generate an app's narration; the server checks and publishes it
+- **[Generation nodes](generation-nodes.md)** -- run a headless worker and oversee your computers through your FAS account
 - **[Choosing a TTS model](tts-selection.md)** -- supported generation paths, benchmark limits and how to evaluate a voice for your app
 - **[Versioning](versioning.md)** -- versions, build numbers and releases of the desktop, Android and iOS apps
 
