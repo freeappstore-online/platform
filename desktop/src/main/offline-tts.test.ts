@@ -110,6 +110,14 @@ describe('safe native synthesis (#931)', () => {
     }
     expect(text).toBe('“To my grandmother’s.”');
   });
+  it('does not send the Kokoro article alias to an engine without its dictionary', () => {
+    const generate = vi.fn<OfflineTts['generate']>(() => ({
+      samples: new Float32Array([0.1]),
+      sampleRate: 24_000,
+    }));
+    speakOffline({ generate }, '“What a fine day!”', 0, 1, 'en');
+    expect(generate.mock.calls[0]?.[0].text).toBe(' What a fine day! ');
+  });
   it('uses the null-checked configuration API with the requested voice and speed', () => {
     const audio = { samples: new Float32Array([0.1]), sampleRate: 24_000 };
     const generate = vi.fn(() => audio);

@@ -81,7 +81,12 @@ export function speakOffline(
     throw new Error(
       `English pronunciation dictionary does not cover: ${missing.join(', ')}. The complete text was not generated.`,
     );
-  const nativeText = language === 'en' ? nativeEnglishPronunciationInput(text) : text;
+  const nativeText =
+    language === 'en'
+      ? coverage
+        ? nativeEnglishPronunciationInput(text)
+        : normalizeNativeEnglish(text)
+      : text;
   if (coverage && nativeText.includes(ARTICLE_TOKEN) && !coverage.has(ARTICLE_TOKEN))
     throw new Error('The English article pronunciation resource is missing. Update FreeAppStore.');
   const audio = tts.generate({
