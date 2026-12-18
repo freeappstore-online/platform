@@ -186,6 +186,7 @@ jobs:
           if grep -q '^\[ai\]' wrangler.e2e.toml; then echo "::error::[ai] block not stripped"; exit 1; fi
           npx wrangler d1 migrations apply fas --local -c wrangler.e2e.toml
           npx wrangler d1 execute fas --local -c wrangler.e2e.toml --command "INSERT OR IGNORE INTO users (id, github_id, github_login, avatar_url, created_at) VALUES ('gh:1', 1, 'testuser', NULL, $(date +%s)000)"
+          npx wrangler d1 execute fas --local -c wrangler.e2e.toml --command "INSERT OR IGNORE INTO users (id, github_id, github_login, avatar_url, created_at) VALUES ('gh:2', 2, 'otheruser', NULL, $(date +%s)000)"
           npx wrangler d1 execute fas --local -c wrangler.e2e.toml --command "INSERT OR IGNORE INTO apps (id, owner_login, created_at, store) VALUES ('e2e', 'testuser', $(date +%s)000, 'apps')"
 
       - name: Start wrangler dev
@@ -206,6 +207,9 @@ jobs:
 
       - name: Run e2e script
         run: node scripts/e2e-local.mjs
+
+      - name: Verify generation node account controls with real D1
+        run: node scripts/test-generation-node-control.mjs
 
       - name: Show wrangler logs on failure
         if: failure()
