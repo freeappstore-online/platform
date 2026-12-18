@@ -1,7 +1,8 @@
 // Real native model regression, executed only on GitHub Actions (#940).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadOfflineTts, speakOffline } from '../dist/main/offline-tts.js';
 import { packageById } from '../dist/main/voices.js';
@@ -64,6 +65,16 @@ if (process.argv[3]) {
   );
   await mkdir(output, { recursive: true });
   const rendered = [];
+  // A controlled temporary frontend dictionary, never an installed model edit.
+  const articleRoot = await mkdtemp(join(tmpdir(), 'english-article-'));
+  for (const name of await readdir(process.argv[2])) {
+    if (name === 'lexicon-us-en.txt') {
+      const original = await readFile(join(process.argv[2], name), 'utf8');
+      assert(/^a[ \t]+A$/mu.test(original));
+      await writeFile(join(articleRoot, name), original.replace(/^a[ \t]+[^\r\n]+/mu, 'a ə'));
+    } else await symlink(join(process.argv[2], name), join(articleRoot, name));
+  }
+  const articleTts = loadOfflineTts(pkg, articleRoot, 'en', 2);
   const probes = [
     fixture.cases.find((item) => item.id === '9').text,
     fixture.cases.find((item) => item.id === '26').text,
@@ -81,6 +92,19 @@ if (process.argv[3]) {
     ...(process.argv[4] === 'probes'
       ? []
       : fixture.cases.map((item) => ({ ...item, language: 'en' }))),
+    {
+      id: 'probe-article-stock',
+      text: fixture.cases.find((item) => item.id === '34').text,
+      language: 'en',
+      frontendVariant: 'stock a A (EY)',
+    },
+    {
+      id: 'probe-article-schwa',
+      text: fixture.cases.find((item) => item.id === '34').text,
+      language: 'en',
+      articleSchwa: true,
+      frontendVariant: 'experimental a ə (AH0)',
+    },
     ...probes.flatMap((text, index) => [
       { id: `probe-${index}-original`, text, language: undefined },
       {
@@ -95,7 +119,13 @@ if (process.argv[3]) {
   for (const item of cases) {
     let audio;
     try {
-      audio = speakOffline(tts, item.synthesisText ?? item.text, sid, 1, item.language);
+      audio = speakOffline(
+        item.articleSchwa ? articleTts : tts,
+        item.synthesisText ?? item.text,
+        sid,
+        1,
+        item.language,
+      );
     } catch (error) {
       if (!String(error.message).includes('dictionary does not cover')) throw error;
       rendered.push({ ...item, status: 'skipped', reason: error.message });
