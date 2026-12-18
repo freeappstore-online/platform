@@ -16,17 +16,8 @@
         null,
         35.3,
         10,
-        [
-          "🇨🇳 Chinese"
-        ],
-        [
-          "Seed-TTS",
-          "CV3-Eval",
-          "MiniMax",
-          "Neyshekar",
-          "ZTTS2-Mini-clean",
-          "Gradium-hard"
-        ],
+        ["🇨🇳 Chinese"],
+        ["Seed-TTS", "CV3-Eval", "MiniMax", "Neyshekar", "ZTTS2-Mini-clean", "Gradium-hard"],
         false,
         [],
         null,
@@ -51,12 +42,7 @@
   "filters": {
     "language": "zh",
     "voice_cloning": false,
-    "effective_chinese_datasets": [
-      "Seed-TTS",
-      "CV3-Eval",
-      "MiniMax",
-      "ZTTS2-Mini-clean"
-    ]
+    "effective_chinese_datasets": ["Seed-TTS", "CV3-Eval", "MiniMax", "ZTTS2-Mini-clean"]
   },
   "headers": [
     "Rank",

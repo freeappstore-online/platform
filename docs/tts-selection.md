@@ -45,6 +45,7 @@ Different scoreboards answer different questions. Record the retrieval date, lan
 | Source | Useful evidence | Limit for Mandarin story narration |
 | --- | --- | --- |
 | [Open TTS Leaderboard methodology](https://github.com/huggingface/open-tts-leaderboard/blob/main/README.md) | Language-specific intelligibility (Chinese CER), speaker similarity where applicable, and inference speed | CER is an ASR proxy. UTMOS22 naturalness is reported for English only; it cannot rank Mandarin naturalness. H200 batch throughput or A100/CPU latency does not establish phone performance. Compare the same dataset/configuration. |
+| [Artificial Analysis Controlled Voice Arena](https://artificialanalysis.ai/text-to-speech/leaderboard/controlled-voice) and [methodology](https://artificialanalysis.ai/methodology/text-to-speech) | Separate Mandarin human-preference fits with native-language raters, standardized male/female reference voices and 95% confidence intervals | This controlled-voice test uses cloning, not a comparison of every stock narrator. Select Mandarin and the relevant category; its English board and US-English pronunciation benchmark are not Mandarin evidence. API price/latency does not establish FAS local-runtime performance. |
 | [TTS Arena ranking rules](https://docs.ttsarena.org/ranking) | Blind human preferences, confidence intervals and language-specific evidence | The main board uses English. A separate language board opens after 1,000 counted votes; verify that a Chinese board has sufficient data. Models need 100 votes to appear and remain preliminary below 300. Ranking uses the confidence interval's lower bound. Short-prompt preference need not predict a complete audiobook. |
 | [CN-NewsTTS Bench](https://github.com/Jayden-X-L/cn-news-tts-bench/blob/main/README.en.md) | Accuracy on risky raw Chinese news targets such as dates, numbers, symbols and mixed-script identifiers | It compares fixed product/API/voice configurations from June 2026. Strict accuracy includes unresolved targets in its denominator. News-target accuracy is not naturalness, general provider quality or a current ranking of every model version. |
 
@@ -64,7 +65,22 @@ The [retrieval record](assets/tts-scoreboard-2026-12-18.json) retains filters, m
 
 The table retains an explicitly labelled **UTMOS (en)** column under the Chinese filter: those values are English naturalness predictions. Throughput is measured on H200; Kokoro's backend processes items serially while other backends may batch. These are not FAS CPU/phone latency measurements. None of the four leading configurations above is enrolled by this documentation change.
 
-The [TTS Arena public models response](https://tts-agi-tts-arena-v2.hf.space/api/models) reported Chinese **155 counted votes**, **1,000 required**, and `ready: false` at this checkpoint. There was no ready Chinese human-preference board to use as a recommendation. Live counts will change; check the language-specific state again rather than copying the English rank. Use the scoreboard as a source to shortlist and investigate candidates, not as a replacement for the production evaluation below.
+The [TTS Arena public models response](https://tts-agi-tts-arena-v2.hf.space/api/models) reported Chinese **155 counted votes**, **1,000 required**, and `ready: false` at this checkpoint. There was no ready Chinese human-preference board **in TTS Arena** to use as a recommendation. This does not apply to the separate Artificial Analysis Mandarin evaluations described above. Live counts will change; check the language-specific state again rather than copying the English rank. Use the scoreboard as a source to shortlist and investigate candidates, not as a replacement for the production evaluation below.
+
+### Mandarin human preferences in Artificial Analysis
+
+The same-day [Artificial Analysis Controlled Voice board](https://artificialanalysis.ai/text-to-speech/leaderboard/controlled-voice), with **Mandarin / 普通话** and category **All**, contained 35 Mandarin rows. The default page displays English; select Mandarin before interpreting its ranks. The retrieved Mandarin data began:
+
+| Configuration | Elo | Reported 95% interval |
+| --- | ---: | --- |
+| Seed TTS 3.0 | 1322 | 1296–1348 |
+| Eleven v4 | 1298 | 1278–1318 |
+| Eleven v4 Turbo | 1279 | 1259–1299 |
+| LingX-TTS 2.0 | 1266 | 1245–1287 |
+
+The [retrieval record](assets/tts-aa-2026-12-18.json) preserves the language/category and extraction evidence. The leading intervals overlap; the displayed order alone does not establish a decisive preference difference. These four configurations were listed as closed weights. Kokoro, MeloTTS and a Yunxi-specific configuration were absent from the 35 rows, which is not evidence of poor quality.
+
+According to its [methodology](https://artificialanalysis.ai/methodology/text-to-speech), the Mandarin comparison uses a professionally recorded native male and female reference voice and first-language-screened raters, with independent language fits. This gives human preference evidence that the ASR tables lack. It tests standardized voice cloning, however, not the stock voices or local runtime currently used by FAS. Elo is relative to that board; it is not a pronunciation-accuracy percentage, a CPU speed measurement or a guarantee of sustained story fidelity. Its separate pronunciation-robustness benchmark currently uses a pinned US-English voice, so do not label those results Mandarin accuracy.
 
 A model absent from a board is not necessarily worse. Publicly benchmarked models also need a supported FAS runtime and an approved catalogue entry before community generation can use them. A high external score does not enroll a model, settle reuse terms or certify the resulting FAS audio.
 

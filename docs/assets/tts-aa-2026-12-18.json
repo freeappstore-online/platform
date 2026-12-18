@@ -1,0 +1,55 @@
+{
+  "retrieved_utc": "2026-12-18T12:27:39.271164+00:00",
+  "source": "https://artificialanalysis.ai/text-to-speech/leaderboard/controlled-voice",
+  "methodology": "https://artificialanalysis.ai/methodology/text-to-speech",
+  "language": {
+    "slug": "zh",
+    "label": "Mandarin / 普通话",
+    "id": "5ddf9fbb-b3ad-438a-8835-8d70b25db291"
+  },
+  "retrieval_method": "HTTP GET; decode self.__next_f.push string chunks; concatenate; Next Flight data record 68; entry key zh",
+  "category": "All",
+  "category_evidence": "Next Flight record 67, null category references record 68; record 68 language key zh",
+  "ranked_row_count": 35,
+  "selected_rows": [
+    {
+      "rank": 1,
+      "model": "Seed TTS 3.0",
+      "elo": 1321.95,
+      "ci_lower": 1295.95,
+      "ci_upper": 1347.95,
+      "model_appearances": 1127,
+      "open_weights": false
+    },
+    {
+      "rank": 2,
+      "model": "Eleven v4",
+      "elo": 1297.95,
+      "ci_lower": 1277.95,
+      "ci_upper": 1317.95,
+      "model_appearances": 2014,
+      "open_weights": false
+    },
+    {
+      "rank": 3,
+      "model": "Eleven v4 Turbo",
+      "elo": 1279,
+      "ci_lower": 1259,
+      "ci_upper": 1299,
+      "model_appearances": 1714,
+      "open_weights": false
+    },
+    {
+      "rank": 4,
+      "model": "LingX-TTS 2.0",
+      "elo": 1265.85,
+      "ci_lower": 1244.85,
+      "ci_upper": 1286.85,
+      "model_appearances": 1760,
+      "open_weights": false
+    }
+  ],
+  "absent_in_retrieved_rows": ["Kokoro", "MeloTTS", "Yunxi-specific configuration"],
+  "source_html_sha256": "e84ce462f1dca9dc2d6237318d7d11b26257f7962023426b34a0f65603c537be",
+  "scope": "Dated external human-preference evidence under controlled cloning, not FAS artifact review or a universal quality ranking."
+}
