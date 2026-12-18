@@ -77,6 +77,17 @@ describe('Mandarin phrase pronunciation (#1070)', () => {
 });
 
 describe('safe native synthesis (#931)', () => {
+  it('separates Unicode clauses and keeps internal compound hyphens only in English', () => {
+    const generate = vi.fn<OfflineTts['generate']>(() => ({
+      samples: new Float32Array([0.1]),
+      sampleRate: 24_000,
+    }));
+    const text = 'mouthful—she said… Red‑Cap–well-known';
+    speakOffline({ generate }, text, 3, 1, 'en');
+    expect(generate.mock.calls[0]?.[0].text).toBe('mouthful, she said... Red-Cap, well-known');
+    speakOffline({ generate }, text, 3, 1, 'zh');
+    expect(generate.mock.lastCall?.[0].text).toBe(text);
+  });
   it('finds unknown words inside otherwise speakable English without rejecting hyphens or numbers', () => {
     const words = new Set(['hello', 'good', 'day', 'my', "grandmother's"]);
     expect(missingNativeEnglishWords('hello Qzxqzx hello', words)).toEqual(['qzxqzx']);

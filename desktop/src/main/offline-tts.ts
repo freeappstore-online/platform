@@ -23,6 +23,9 @@ export interface OfflineTts {
  */
 export function normalizeNativeEnglish(text: string): string {
   return text
+    .replace(/[—–]/gu, ', ')
+    .replace(/[‐‑]/gu, '-')
+    .replace(/…/gu, '...')
     .replace(/[‘’]/gu, "'")
     .replace(/["“”]/gu, ' ')
     .replace(/'/gu, (mark, offset, source) =>

@@ -19,7 +19,14 @@ const sid = pkg.voices.indexOf(voice);
 const tts = loadOfflineTts(pkg, modelRoot, language, 2);
 await mkdir(output, { recursive: true });
 const results = [];
-for (const item of fixture.cases.filter((item) => item.language === language)) {
+const repairsOnly = process.argv[5] === 'english-repairs';
+const needsRepair = (text) =>
+  /\b(?:entreated|imputations|plowlands|dainties|skilfully)\b|\bshoemaker['’]s\b|[—–‐‑…]/u.test(
+    text,
+  );
+for (const item of fixture.cases.filter(
+  (item) => item.language === language && (!repairsOnly || needsRepair(item.text)),
+)) {
   assert.equal(item.model, pkg.model);
   assert.equal(item.modelVersion, pkg.version);
   assert.equal(item.voice, voice);
