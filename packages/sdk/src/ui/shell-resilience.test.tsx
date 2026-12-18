@@ -480,8 +480,12 @@ describe('status bar (#718) and optional store footer (#331)', () => {
       if (mode === 'browser') {
         // A browser tab has its own bottom bars (#904): no strip, the frame pads instead.
         expect(bar).toBeNull();
+        // No strip was measured: reset inherited offsets with a compiled utility.
+        expect($('main')?.parentElement?.classList.contains('[--fas-status-bar-height:0px]')).toBe(
+          true,
+        );
         expect($('main')?.parentElement?.style.getPropertyValue('--fas-status-bar-height')).toBe(
-          '0px',
+          '',
         );
         expect(
           $('main')?.parentElement?.classList.contains('pb-[env(safe-area-inset-bottom,0px)]'),
@@ -522,7 +526,10 @@ describe('status bar (#718) and optional store footer (#331)', () => {
       );
       expect($('footer, [role="contentinfo"]')).toBeNull();
       const frame = $('main')?.parentElement;
-      expect(frame?.style.getPropertyValue('--fas-status-bar-height')).toBe('0px');
+      expect(frame?.classList.contains('[--fas-status-bar-height:0px]')).toBe(true);
+      expect(frame?.style.getPropertyValue('--fas-status-bar-height')).toBe(
+        mode === 'browser' ? '' : '0px',
+      );
       expect(frame?.classList.contains('pb-[env(safe-area-inset-bottom,0px)]')).toBe(true);
 
       // The public Footer remains available when an app explicitly chooses it.
@@ -600,7 +607,11 @@ describe('status bar (#718) and optional store footer (#331)', () => {
       </Shell>,
     );
     expect($('[data-fas-status-bar]')).toBeNull();
-    expect(reserve()).toBe('0px');
+    // A replacement frame starts with its own zero offset, overriding ancestor chrome.
+    expect($('main')?.parentElement?.classList.contains('[--fas-status-bar-height:0px]')).toBe(
+      true,
+    );
+    expect(reserve()).toBe('');
   });
 });
 

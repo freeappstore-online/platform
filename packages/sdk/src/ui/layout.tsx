@@ -1,5 +1,4 @@
 import {
-  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   Suspense,
@@ -291,9 +290,8 @@ export function Shell({
         {/* The status bar pads for the bottom safe area itself; where it is hidden (touch landscape, #913) the frame does. The bottom tab bar pads it too, and the frame reserves the bar's height (#924). */}
         <div
           ref={frameRef}
-          style={{ '--fas-status-bar-height': '0px' } as CSSProperties}
           {...(bottomNav ? { 'data-fas-bottom-nav-frame': '' } : {})}
-          className={`min-h-[100dvh] flex flex-col ${bottomNav ? 'pb-[calc(49px+env(safe-area-inset-bottom,0px))] landscape:pointer-coarse:pb-[calc(45px+env(safe-area-inset-bottom,0px))]' : showStatusBar ? 'landscape:pointer-coarse:pb-[env(safe-area-inset-bottom,0px)]' : 'pb-[env(safe-area-inset-bottom,0px)]'}`}
+          className={`[--fas-status-bar-height:0px] min-h-[100dvh] flex flex-col ${bottomNav ? 'pb-[calc(49px+env(safe-area-inset-bottom,0px))] landscape:pointer-coarse:pb-[calc(45px+env(safe-area-inset-bottom,0px))]' : showStatusBar ? 'landscape:pointer-coarse:pb-[env(safe-area-inset-bottom,0px)]' : 'pb-[env(safe-area-inset-bottom,0px)]'}`}
         >
           <SkipLink mainRef={mainRef} />
           {/* Fixed px chrome: 44px targets + 2px padding + border = 49px at every text size (#908). */}

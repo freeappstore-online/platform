@@ -31,13 +31,13 @@ import {
   verifyPending,
 } from './routes/generation.js';
 import { generationLibraryRoutes } from './routes/generation-library.js';
+import { generationNodeRoutes } from './routes/generation-nodes.js';
 import { cleanupHumanReadings, humanReadingRoutes } from './routes/human-readings.js';
 import { ideaBuildersRoutes } from './routes/idea-builders.js';
 import { keysRoutes } from './routes/keys.js';
 import { kvRoutes } from './routes/kv.js';
 import { liveRoutes } from './routes/live.js';
 import { logsRoutes } from './routes/logs.js';
-import { generationNodeRoutes } from './routes/generation-nodes.js';
 import { nativeRoutes } from './routes/native.js';
 import { nativeAuthRoutes } from './routes/native-auth.js';
 import { photoRoutes, prunePhotos } from './routes/photos.js';
