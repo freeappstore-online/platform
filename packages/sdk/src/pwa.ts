@@ -62,6 +62,36 @@ export async function requestPwaInstall(): Promise<boolean> {
   }
 }
 
+const updateListeners = new Set<() => void>();
+let updateAvailable = false;
+let updatePanel: HTMLElement | undefined;
+const updateMounts = new Set<HTMLElement>();
+export const getPwaUpdateAvailable = () => updateAvailable;
+export function subscribePwaUpdates(listener: () => void) {
+  updateListeners.add(listener);
+  return () => {
+    updateListeners.delete(listener);
+  };
+}
+/** Mount only inside Settings/Profile; the controller never adds functional-screen UI. */
+export function mountPwaUpdates(target: HTMLElement) {
+  updateMounts.add(target);
+  if (updatePanel) target.replaceChildren(updatePanel);
+  else target.textContent = 'Updates are unavailable in this environment.';
+  return () => {
+    updateMounts.delete(target);
+    if (updatePanel?.parentElement === target) {
+      updatePanel.remove();
+      const remaining = [...updateMounts].at(-1);
+      if (remaining) remaining.append(updatePanel);
+    }
+  };
+}
+function notifyUpdates(available: boolean) {
+  updateAvailable = available;
+  for (const listener of updateListeners) listener();
+}
+
 export function startPwa(options: PwaOptions = {}) {
   if (options.enabled === false)
     return {
@@ -93,14 +123,31 @@ export function startPwa(options: PwaOptions = {}) {
   const action = document.createElement('button');
   action.type = 'button';
   action.style.cssText = 'font:inherit;min-height:44px;max-width:100%;white-space:normal';
-  const later = document.createElement('button');
-  later.type = 'button';
-  later.textContent = 'Later';
-  later.style.cssText = `${action.style.cssText};margin-inline-start:0.5rem`;
-  panel.append(status, action, later);
-  document.body.append(panel);
-  /** Hidden by the user until the next change of state. */
-  let dismissed = false;
+  panel.append(status, action);
+  updatePanel?.remove();
+  updatePanel = panel;
+  const mount = [...updateMounts].at(-1);
+  if (mount) mount.replaceChildren(panel);
+  const check = document.createElement('button');
+  check.type = 'button';
+  check.textContent = 'Check for updates';
+  check.style.cssText = action.style.cssText;
+  check.onclick = async () => {
+    check.disabled = true;
+    activationError = '';
+    check.textContent = 'Checking for updates…';
+    try {
+      await registration?.update();
+    } catch (error) {
+      activationError = 'Could not check for updates. Try again online.';
+      options.onError?.(error);
+    } finally {
+      check.disabled = false;
+      check.textContent = 'Check for updates';
+      render();
+    }
+  };
+  panel.append(check);
   /** The last click was refused by a busy guard. */
   let blocked = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -114,25 +161,26 @@ export function startPwa(options: PwaOptions = {}) {
   function render() {
     if (disposed) return;
     const waiting = Boolean(registration?.waiting);
-    panel.hidden =
-      dismissed ||
-      (!waiting &&
-        !activated &&
-        !activationError &&
-        (navigator.onLine || !options.offlineFeatures?.length));
-    status.textContent = blocked
-      ? 'Save or finish what you are doing, then try again.'
-      : activationError
-        ? activationError
-        : activated
-          ? 'Update activated. Reload when your work is saved.'
-          : waiting
-            ? 'An update is ready. Save edits and finish recordings before updating.'
-            : navigator.onLine
-              ? ''
-              : options.offlineFeatures?.length
-                ? `Offline. Available: ${options.offlineFeatures.join(', ')}.`
-                : '';
+    panel.hidden = false;
+    check.disabled = !registration || activating;
+    if (updatePanel === panel) notifyUpdates(waiting || activated || Boolean(activationError));
+    status.textContent = !navigator.serviceWorker
+      ? 'Updates are unavailable in this browser.'
+      : !registration && !activationError
+        ? 'Checking for updates…'
+        : blocked
+          ? 'Save or finish what you are doing, then try again.'
+          : activationError
+            ? activationError
+            : activated
+              ? 'Update activated. Reload when your work is saved.'
+              : waiting
+                ? 'An update is ready. Save edits and finish recordings before updating.'
+                : navigator.onLine
+                  ? 'Your app is up to date.'
+                  : options.offlineFeatures?.length
+                    ? `Offline. Available: ${options.offlineFeatures.join(', ')}.`
+                    : '';
     action.hidden = !waiting && !activated;
     action.textContent = activated
       ? 'Reload app'
@@ -204,13 +252,7 @@ export function startPwa(options: PwaOptions = {}) {
     else if (activated) reload();
     else activate();
   };
-  later.onclick = () => {
-    dismissed = true;
-    render();
-  };
-  /** A change of state the user has not seen: show the panel again. */
   const changedState = () => {
-    dismissed = false;
     blocked = false;
     render();
   };
@@ -275,7 +317,9 @@ export function startPwa(options: PwaOptions = {}) {
           watch();
         })
         .catch((error: unknown) => {
+          activationError = 'Could not set up app updates. Reopen the app online to try again.';
           options.onError?.(error);
+          render();
         })
     : Promise.resolve();
   render();
@@ -298,6 +342,10 @@ export function startPwa(options: PwaOptions = {}) {
         notifyInstall('unavailable');
       }
       panel.remove();
+      if (updatePanel === panel) {
+        updatePanel = undefined;
+        notifyUpdates(false);
+      }
       document.removeEventListener('visibilitychange', checkForUpdate);
       clearInterval(updateTimer);
       clearTimeout(retryTimer);

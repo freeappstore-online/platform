@@ -8,7 +8,12 @@ import {
 } from 'react';
 import { useAuth, useTheme } from '../hooks.js';
 import type { FreeAppStore } from '../index.js';
-import { getPwaInstallState, requestPwaInstall, subscribePwaInstall } from '../pwa.js';
+import {
+  getPwaInstallState,
+  mountPwaUpdates,
+  requestPwaInstall,
+  subscribePwaInstall,
+} from '../pwa.js';
 import { installGuide, Modal, useStandalone } from './components.js';
 import { Avatar, SignInButton, TEXT_SIZES, ThemeToggle, useTextSize } from './core.js';
 import { FriendRequestBadge, FriendsList } from './friends.js';
@@ -350,6 +355,16 @@ function InstallAppSection() {
  * The one Settings page: app preferences, Appearance, Install, Account (only
  * when `signIn`), About.
  */
+function AppUpdateSettings() {
+  const target = useRef<HTMLDivElement>(null);
+  useEffect(() => (target.current ? mountPwaUpdates(target.current) : undefined), []);
+  return (
+    <ProfileSection title="App updates">
+      <div ref={target} />
+    </ProfileSection>
+  );
+}
+
 export function ProfilePage({
   app,
   showThemeToggle = true,
@@ -394,6 +409,7 @@ export function ProfilePage({
       )}
 
       {children}
+      <AppUpdateSettings />
 
       {/* Appearance */}
       <ProfileSection title="Appearance">

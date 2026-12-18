@@ -256,3 +256,64 @@ describe('frame fixtures (#347)', () => {
     expect(app.auth.signIn).not.toHaveBeenCalled();
   });
 });
+
+it('shows only a red-dot indicator on functional screens and update controls in Settings', async () => {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+  const waiting = Object.assign(new EventTarget(), { postMessage: vi.fn(), state: 'installed' });
+  const registration = Object.assign(new EventTarget(), {
+    waiting,
+    installing: null,
+    update: vi.fn().mockResolvedValue(undefined),
+  });
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: Object.assign(new EventTarget(), { register: vi.fn().mockResolvedValue(registration) }),
+  });
+  const pwa = startPwa();
+  try {
+    await pwa.ready;
+    await mount(
+      <Shell app={fakeApp()}>
+        <p>Functional content</p>
+      </Shell>,
+    );
+    expect(
+      document.body.querySelector('aside[aria-label="App installation and updates"]'),
+    ).toBeNull();
+    expect(container.querySelector('[aria-label="Update available"]')).not.toBeNull();
+    history.replaceState(null, '', '/settings');
+    await mount(<ProfilePage app={fakeApp()} />);
+    const panel = container.querySelector('aside[aria-label="App installation and updates"]');
+    expect(panel).not.toBeNull();
+    const check = [...panel!.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Check for updates',
+    )!;
+    await act(async () => {
+      check.click();
+    });
+    expect(registration.update).toHaveBeenCalledOnce();
+    let busy = true;
+    pwa.addBusyGuard(() => busy);
+    const activate = [...panel!.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Activate update',
+    )!;
+    activate.click();
+    expect(waiting.postMessage).not.toHaveBeenCalled();
+    busy = false;
+    activate.click();
+    expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+    history.replaceState(null, '', '/notes');
+    await mount(
+      <Shell app={fakeApp()}>
+        <p>Functional content</p>
+      </Shell>,
+    );
+    expect(
+      document.body.querySelector('aside[aria-label="App installation and updates"]'),
+    ).toBeNull();
+  } finally {
+    await act(async () => pwa.dispose());
+    if (original) Object.defineProperty(navigator, 'serviceWorker', original);
+    else delete (navigator as unknown as Record<string, unknown>).serviceWorker;
+  }
+});

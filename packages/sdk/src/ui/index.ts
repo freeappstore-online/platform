@@ -72,6 +72,7 @@ export {
 } from './navigation.js';
 export type { PageHeaderProps } from './page.js';
 export { PageHeader, useDocumentTitle } from './page.js';
+export { PwaUpdateIndicator } from './pwa-updates.js';
 export type { ReportButtonProps } from './report.js';
 export { ReportButton } from './report.js';
 export type { SettingDefinition, SettingOption, SettingValue } from './settings.js';

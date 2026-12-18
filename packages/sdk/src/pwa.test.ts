@@ -2,6 +2,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   getPwaInstallState,
+  getPwaUpdateAvailable,
+  mountPwaUpdates,
   offlineAssets,
   requestPwaInstall,
   startPwa,
@@ -27,6 +29,9 @@ async function setup({ controller = {} as ServiceWorker | null, reloadOnActivate
   const onError = vi.fn();
   const pwa = startPwa({ reload, reloadOnActivate, onError });
   cleanups.push(pwa.dispose);
+  const settings = document.createElement('section');
+  document.body.append(settings);
+  cleanups.push(mountPwaUpdates(settings));
   await pwa.ready;
   return { pwa, serviceWorker, waiting, reload, onError };
 }
@@ -109,13 +114,12 @@ it('does not reload when a legacy autoUpdate worker or another tab activates', a
   expect(reload).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('Reload when your work is saved');
 });
-it('lets the user dismiss the update notice until the state changes (#580)', async () => {
+it('keeps update checks available in Settings after state changes', async () => {
   const { serviceWorker } = await setup();
   const panel = document.body.querySelector('aside') as HTMLElement;
   expect(panel.hidden).toBe(false);
-  const later = [...panel.querySelectorAll('button')].find((b) => b.textContent === 'Later');
-  later?.click();
-  expect(panel.hidden).toBe(true);
+  expect(panel.textContent).toContain('Check for updates');
+  expect(panel.textContent).not.toContain('Later');
   Object.defineProperty(serviceWorker, 'controller', { value: {} });
   serviceWorker.dispatchEvent(new Event('controllerchange'));
   expect(panel.hidden).toBe(false);
@@ -141,7 +145,7 @@ it('blocks actions when a busy guard throws and cleans up listeners', async () =
   expect(pwa.activate()).toBe(true);
   pwa.dispose();
   serviceWorker.dispatchEvent(new Event('controllerchange'));
-  expect(document.body.children).toHaveLength(0);
+  expect(document.body.querySelectorAll('aside')).toHaveLength(0);
 });
 it('enforces prompt activation and preserves custom cache/denylist settings', () => {
   const runtimeCaching = [{ handler: 'NetworkOnly', urlPattern: /^\/private/ }];
@@ -207,9 +211,12 @@ it('keeps default installation and offline promotion out of the app footer', asy
   );
   const pwa = startPwa();
   cleanups.push(pwa.dispose);
+  const settings = document.createElement('section');
+  document.body.append(settings);
+  cleanups.push(mountPwaUpdates(settings));
   await pwa.ready;
   const panel = document.querySelector('aside:last-child') as HTMLElement;
-  expect(panel.hidden).toBe(true);
+  expect(panel.hidden).toBe(false);
   const event = new Event('beforeinstallprompt', { cancelable: true });
   const prompt = vi.fn().mockResolvedValue(undefined);
   Object.assign(event, { prompt });
@@ -218,7 +225,7 @@ it('keeps default installation and offline promotion out of the app footer', asy
   window.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(true);
   expect(getPwaInstallState()).toBe('available');
-  expect(panel.hidden).toBe(true);
+  expect(panel.hidden).toBe(false);
   expect(document.body.textContent).not.toContain('Install this app');
   expect(await requestPwaInstall()).toBe(true);
   expect(await requestPwaInstall()).toBe(false);
@@ -228,7 +235,7 @@ it('keeps default installation and offline promotion out of the app footer', asy
   unsubscribe();
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
   window.dispatchEvent(new Event('offline'));
-  expect(panel.hidden).toBe(true); // Shell/custom frames own neutral connectivity feedback.
+  expect(panel.hidden).toBe(false); // Shell/custom frames own neutral connectivity feedback.
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
 });
 
@@ -242,6 +249,9 @@ it('shows only app-declared offline feature descriptions', async () => {
   );
   const pwa = startPwa({ offlineFeatures: ['saved notes'] });
   cleanups.push(pwa.dispose);
+  const settings = document.createElement('section');
+  document.body.append(settings);
+  cleanups.push(mountPwaUpdates(settings));
   await pwa.ready;
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
   window.dispatchEvent(new Event('offline'));
@@ -257,6 +267,9 @@ it('clears a failed install prompt and notifies its owning controller', async ()
   const onError = vi.fn();
   const pwa = startPwa({ onError });
   cleanups.push(pwa.dispose);
+  const settings = document.createElement('section');
+  document.body.append(settings);
+  cleanups.push(mountPwaUpdates(settings));
   const event = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
     prompt: vi.fn().mockRejectedValue(new Error('prompt unavailable')),
   });
@@ -375,7 +388,7 @@ it('can be disabled without DOM, registration or install listeners while preserv
   const pwa = startPwa({ enabled: false });
   await pwa.ready;
   expect(register).not.toHaveBeenCalled();
-  expect(document.body.children).toHaveLength(0);
+  expect(document.body.querySelectorAll('aside')).toHaveLength(0);
   const event = new Event('beforeinstallprompt', { cancelable: true });
   window.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(false);
@@ -445,4 +458,16 @@ it('does not opt an unrelated tab activation into automatic reload', async () =>
   Object.defineProperty(serviceWorker, 'controller', { value: {} });
   serviceWorker.dispatchEvent(new Event('controllerchange'));
   expect(reload).not.toHaveBeenCalled();
+});
+
+it('keeps update actions in Settings and exposes availability without a functional-screen banner', async () => {
+  const { pwa } = await setup();
+  expect(getPwaUpdateAvailable()).toBe(true);
+  const settings = document.body.querySelector('section')!;
+  expect(settings.querySelector('aside')).not.toBeNull();
+  settings.remove();
+  expect(document.body.querySelector('aside')).toBeNull();
+  expect(getPwaUpdateAvailable()).toBe(true);
+  pwa.dispose();
+  expect(getPwaUpdateAvailable()).toBe(false);
 });

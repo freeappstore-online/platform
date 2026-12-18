@@ -200,3 +200,15 @@ features work offline. Exercise that feature with networking disabled.
 Generated icon files and TypeScript build info are ignored by fresh starters.
 When adopting prebuilt icons at those exact paths, remove the matching generated
 asset ignore entries and commit your assets; custom asset names remain available.
+
+## Settings-only update controls (#1065)
+
+The controller never appends update notices to functional screens. `ProfilePage`
+mounts the shared controls in its App updates section; the Settings gear in `Shell`
+shows a red dot when an update needs attention. Custom frames can use
+`PwaUpdateIndicator` from SDK UI and `mountPwaUpdates(element)` from SDK PWA inside
+Settings/Profile. Keep the icon relatively positioned. Check for updates downloads
+through the browser service worker; Activate update/Reload app preserve busy guards
+and explicit activation semantics. Navigation away removes the controls without
+losing availability. Apps should import the controller once and use `ProfilePage`
+or the Settings-only mount, not introduce a second controller or footer notice.
