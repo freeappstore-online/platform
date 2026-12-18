@@ -47,7 +47,7 @@ describe('fresh scaffold capability checks', () => {
         preset,
       );
       expect(JSON.parse(files['web/package.json']!).dependencies['@freeappstore/sdk']).toBe(
-        '^0.22.27',
+        '^0.22.28',
       );
       // The base scaffold, not only --preset live, is used to compile every
       // optional recipe against installed published SDK declarations in CI.

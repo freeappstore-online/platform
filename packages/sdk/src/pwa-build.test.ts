@@ -19,13 +19,18 @@ it('generates a real precached worker with offline deep-link fallback and guarde
     await writeFile(join(root, 'large.js'), `/*${'x'.repeat(3 * 1024 * 1024)}*/`);
     await writeFile(join(root, 'manifest.json'), '{}');
     const config = pwaOptions({ workbox: { navigateFallbackDenylist: [/^\/oauth/] } });
+    const swDest = join(root, 'sw.js');
+    await config.integration!.beforeBuildServiceWorker!({
+      swDest,
+      workbox: config.workbox,
+    } as never);
     const result = await generateSW({
       ...config.workbox,
       globDirectory: root,
       swDest: join(root, 'sw.js'),
       mode: 'development',
     });
-    expect(result.count).toBe(4);
+    expect(result.count).toBe(5);
     expect(result.warnings).toEqual([]);
     const worker = await readFile(join(root, 'sw.js'), 'utf8');
     expect(worker).toContain('index.html');
@@ -37,6 +42,10 @@ it('generates a real precached worker with offline deep-link fallback and guarde
     expect(worker).toContain('NavigationRoute');
     expect(worker).toContain('createHandlerBoundToURL("/index.html")');
     expect(worker).toContain('SKIP_WAITING');
+    expect(worker).toContain('fas-pwa-lifecycle-v1.js');
+    expect(await readFile(join(root, 'fas-pwa-lifecycle-v1.js'), 'utf8')).toContain(
+      'event.waitUntil(self.skipWaiting())',
+    );
     const listeners: Record<string, (event: { data: unknown }) => void> = {};
     const skipWaiting = vi.fn();
     const self = {
@@ -48,6 +57,7 @@ it('generates a real precached worker with offline deep-link fallback and guarde
     };
     runInNewContext(worker, {
       self,
+      importScripts: vi.fn(),
       define: (_deps: string[], factory: (workbox: unknown) => void) =>
         factory({
           clientsClaim: vi.fn(),

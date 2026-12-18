@@ -201,49 +201,103 @@ export function startPwa(options: PwaOptions = {}) {
         : 'Activate update';
     action.disabled = activating;
   }
+  let requestedWorker: ServiceWorker | undefined;
+  let activationStarted = 0;
+  let activationRetries = 0;
+  const activationWorkers = new Set<ServiceWorker>();
+  function observeActivation(worker: ServiceWorker) {
+    if (activationWorkers.has(worker)) return;
+    activationWorkers.add(worker);
+    worker.addEventListener('statechange', reconcileActivation);
+  }
+  function activationFailed(message: string, error: unknown) {
+    activating = false;
+    reloadRequested = false;
+    clearTimeout(retryTimer);
+    activationError = message;
+    options.onError?.(error);
+    render();
+  }
+  function reconcileActivation() {
+    if (disposed || !requestedWorker) return;
+    // A resumed/frozen page can miss both lifecycle events. Read the actual
+    // state before reporting a timeout or sending another activation message.
+    if (requestedWorker.state === 'activated') {
+      activated = true;
+      activating = false;
+      activationError = '';
+      clearTimeout(retryTimer);
+      changedState();
+      finishActivation();
+    } else if (activating && requestedWorker.state === 'redundant') {
+      const replacement = registration?.waiting;
+      if (replacement && replacement !== requestedWorker && replacement.state !== 'redundant') {
+        requestedWorker = replacement;
+        observeActivation(replacement);
+        sendActivation();
+        reconcileActivation();
+      } else {
+        activationFailed(
+          'This update was replaced. Check for updates and try again.',
+          new Error('PWA update worker became redundant.'),
+        );
+        registration?.update().catch(() => {});
+      }
+    }
+  }
+  function sendActivation() {
+    // A replacement/retry must respect work started since the original click.
+    if (busy()) return;
+    try {
+      requestedWorker?.postMessage({ type: 'SKIP_WAITING' });
+    } catch (error) {
+      activationFailed('The update could not start. Try again.', error);
+    }
+  }
+  function pollActivation() {
+    reconcileActivation();
+    if (!activating) return;
+    const elapsed = Date.now() - activationStarted;
+    if (elapsed >= 10_000) {
+      activationFailed(
+        'The update did not start. Try again.',
+        new Error('PWA update activation timed out.'),
+      );
+      return;
+    }
+    // A suspended waiting worker may drop the first wake-up. Retry the same
+    // idempotent request, never an unregister/cache reset or a forced navigation.
+    if (elapsed >= 2_000 * (activationRetries + 1) && activationRetries < 2) {
+      activationRetries++;
+      sendActivation();
+      reconcileActivation();
+    }
+    if (activating) retryTimer = setTimeout(pollActivation, 500);
+  }
   function activate() {
+    if (disposed || activating || busy()) return false;
     const worker = registration?.waiting;
-    if (disposed || activating || busy() || !worker) return false;
+    if (!worker || worker.state === 'redundant') {
+      // Another window may already have activated the update while this page
+      // was suspended. Acknowledge only a genuinely newer active controller.
+      const active = registration?.active;
+      if (active?.state !== 'activated' || !controller || active === controller) return false;
+      requestedWorker = active;
+    } else requestedWorker = worker;
     activating = true;
     reloadRequested = Boolean(options.reloadOnActivate);
     activationError = '';
-    try {
-      worker.postMessage({ type: 'SKIP_WAITING' });
-    } catch (error) {
-      activating = false;
-      reloadRequested = false;
-      activationError =
-        'The update could not start. Try again, or close all windows of this app and reopen it.';
-      options.onError?.(error);
-      render();
-      return false;
+    activationStarted = Date.now();
+    activationRetries = 0;
+    observeActivation(requestedWorker);
+    reconcileActivation();
+    if (activating) {
+      sendActivation();
+      reconcileActivation();
     }
-    // `controllerchange` never reaches a page the browser will not hand to the
-    // new worker, so follow the worker itself, and let the user retry if it
-    // stays put (#605).
-    const settle = () => {
-      if (disposed || worker.state === 'activating') return;
-      const completed = worker.state === 'activated';
-      if (!activating && !completed) return;
-      activated = completed;
-      activating = false;
-      if (completed) activationError = '';
-      changedState();
-      finishActivation();
-    };
-    worker.addEventListener('statechange', settle);
-    clearTimeout(retryTimer);
-    retryTimer = setTimeout(() => {
-      if (!activating) return;
-      activating = false;
-      reloadRequested = false;
-      activationError =
-        'The update did not start. Try again, or close all windows of this app and reopen it.';
-      options.onError?.(new Error('PWA update activation timed out.'));
-      render();
-    }, 10_000);
+    if (activating) retryTimer = setTimeout(pollActivation, 500);
     render();
-    return true;
+    return !activationError;
   }
   function finishActivation() {
     if (!activated || !reloadRequested) return;
@@ -273,7 +327,7 @@ export function startPwa(options: PwaOptions = {}) {
     const next = navigator.serviceWorker.controller;
     // A hard-reloaded page starts with no controller; the update it asked for
     // still counts, or `activating` would disable the button for good (#602).
-    if (activating || (controller && next !== controller)) {
+    if (next && (activating || (controller && next !== controller))) {
       activated = true;
       activating = false;
       activationError = '';
@@ -294,7 +348,9 @@ export function startPwa(options: PwaOptions = {}) {
   // A long-lived tab or installed app otherwise only looks for a new build on
   // navigation, so it can run an old one for days (#580).
   const checkForUpdate = () => {
-    if (document.visibilityState === 'visible') registration?.update().catch(() => {});
+    if (document.visibilityState !== 'visible') return;
+    reconcileActivation();
+    registration?.update().catch(() => {});
   };
   document.addEventListener('visibilitychange', checkForUpdate);
   const updateTimer = setInterval(checkForUpdate, 60 * 60 * 1000);
@@ -321,7 +377,7 @@ export function startPwa(options: PwaOptions = {}) {
   navigator.serviceWorker?.addEventListener('controllerchange', changed);
   const ready = navigator.serviceWorker
     ? navigator.serviceWorker
-        .register(options.swUrl ?? '/sw.js')
+        .register(options.swUrl ?? '/sw.js', { updateViaCache: 'none' })
         .then((value) => {
           if (disposed) return;
           registration = value;
@@ -368,6 +424,8 @@ export function startPwa(options: PwaOptions = {}) {
       navigator.serviceWorker?.removeEventListener('controllerchange', changed);
       registration?.removeEventListener('updatefound', watch);
       for (const worker of watched) worker.removeEventListener('statechange', changedState);
+      for (const worker of activationWorkers)
+        worker.removeEventListener('statechange', reconcileActivation);
     },
   };
 }

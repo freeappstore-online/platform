@@ -33,7 +33,7 @@ async function setup({ controller = {} as ServiceWorker | null, reloadOnActivate
   document.body.append(settings);
   cleanups.push(mountPwaUpdates(settings));
   await pwa.ready;
-  return { pwa, serviceWorker, waiting, reload, onError };
+  return { pwa, serviceWorker, waiting, registration, reload, onError };
 }
 it('defers activation with dirty forms and active recordings, and checks again before reload', async () => {
   const { pwa, serviceWorker, waiting, reload } = await setup();
@@ -90,7 +90,7 @@ it('lets the user retry when the worker has not activated after 10 seconds (#605
     expect(action?.disabled).toBe(false);
     expect(action?.textContent).toBe('Activate update');
     expect(pwa.activate()).toBe(true);
-    expect(waiting.postMessage).toHaveBeenCalledTimes(2);
+    expect(waiting.postMessage).toHaveBeenCalledTimes(4);
   } finally {
     vi.useRealTimers();
   }
@@ -483,4 +483,83 @@ it('keeps the Settings update row themed and offers one visible action (#1069)',
       .filter((button) => !button.hidden)
       .map((button) => button.textContent),
   ).toEqual(['Activate update']);
+});
+
+it('recognizes a worker that already activated without waiting for another event (#1071)', async () => {
+  vi.useFakeTimers();
+  const { pwa, waiting, reload, onError } = await setup({ reloadOnActivate: true });
+  waiting.state = 'activated';
+  expect(pwa.activate()).toBe(true);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(waiting.postMessage).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(10_000);
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it('reconciles lost activation events before timing out (#1071)', async () => {
+  vi.useFakeTimers();
+  const { pwa, waiting, reload, onError } = await setup({ reloadOnActivate: true });
+  pwa.activate();
+  waiting.state = 'activated'; // WebKit/page suspension: no statechange/controllerchange delivered.
+  vi.advanceTimersByTime(10_000);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it('retries a dropped wake-up and does not abort on an installed-state notification (#1071)', async () => {
+  vi.useFakeTimers();
+  const { pwa, waiting, reload } = await setup({ reloadOnActivate: true });
+  pwa.activate();
+  waiting.dispatchEvent(new Event('statechange'));
+  expect(document.querySelector('button')?.disabled).toBe(true);
+  waiting.postMessage.mockImplementation(() => {
+    waiting.state = 'activated';
+  });
+  vi.advanceTimersByTime(2_000);
+  expect(waiting.postMessage).toHaveBeenCalledTimes(2);
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it('ignores obsolete worker signals after following a replacement (#1071)', async () => {
+  vi.useFakeTimers();
+  const { pwa, registration, waiting, reload } = await setup({ reloadOnActivate: true });
+  pwa.activate();
+  const replacement = Object.assign(new EventTarget(), {
+    state: 'installed',
+    postMessage: vi.fn(),
+  });
+  registration.waiting = replacement;
+  waiting.state = 'redundant';
+  waiting.dispatchEvent(new Event('statechange'));
+  expect(replacement.postMessage).toHaveBeenCalledOnce();
+  waiting.dispatchEvent(new Event('statechange'));
+  expect(document.querySelector('button')?.disabled).toBe(true);
+  replacement.state = 'activated';
+  replacement.dispatchEvent(new Event('statechange'));
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it('does not treat loss of the old controller as activation (#1071)', async () => {
+  const { pwa, serviceWorker, reload } = await setup({ reloadOnActivate: true });
+  pwa.activate();
+  Object.defineProperty(serviceWorker, 'controller', { value: null });
+  serviceWorker.dispatchEvent(new Event('controllerchange'));
+  expect(reload).not.toHaveBeenCalled();
+});
+
+it('never retries an activation message while new work is busy (#1071)', async () => {
+  vi.useFakeTimers();
+  const { pwa, waiting, reload } = await setup({ reloadOnActivate: true });
+  let busy = false;
+  pwa.addBusyGuard(() => busy);
+  pwa.activate();
+  busy = true;
+  vi.advanceTimersByTime(4_000);
+  expect(waiting.postMessage).toHaveBeenCalledOnce();
+  waiting.state = 'activated';
+  vi.advanceTimersByTime(500);
+  expect(reload).not.toHaveBeenCalled();
+  busy = false;
+  vi.advanceTimersByTime(10_000);
+  expect(reload).not.toHaveBeenCalled();
 });
