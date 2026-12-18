@@ -41,6 +41,10 @@
           </div>
         </div>
 
+        <div class="app-launch-actions preview-actions">
+          <a class="app-cta" href="{{APP_URL}}" target="_blank" rel="noopener">Open in new tab <span aria-hidden="true">&rarr;</span> <span class="app-cta-url">{{APP_URL}}</span></a>
+        </div>
+
         <p class="app-description">{{DESCRIPTION}}</p>
 
         {{PUBLISHED_LINE}}
@@ -78,7 +82,7 @@
       <aside class="app-split-phone">
         <div class="phone-frame">
           <iframe
-            src="{{APP_URL}}"
+            data-src="{{APP_URL}}"
             title="{{NAME}} live preview"
             loading="lazy"
             referrerpolicy="no-referrer"
@@ -87,7 +91,6 @@
           ></iframe>
         </div>
         <div class="preview-actions">
-          <a class="app-cta" href="{{APP_URL}}" target="_blank" rel="noopener">Open in new tab <span aria-hidden="true">&rarr;</span> <span class="app-cta-url">{{APP_URL}}</span></a>
           <button type="button" class="app-btn-secondary" data-action="reload-preview">Reload</button>
         </div>
         <p class="preview-note">If the preview doesn't load, open in a new tab. Want it on your Home Screen, Dock or taskbar? See <a href="/install">how to install apps</a>.</p>

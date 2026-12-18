@@ -15,11 +15,33 @@
   } catch (e) {}
   if (!APP_ID) return;
 
+  // iPadOS may advertise a Mac and acquire a fine pointer with a trackpad.
+  var previewMedia = typeof window.matchMedia === "function"
+    ? window.matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)") : { matches: false };
+  var device = typeof navigator === "undefined" ? {} : navigator;
+  var mobileDevice = /Android|iPad|iPhone|iPod|Mobile|Tablet/i.test(device.userAgent || "") ||
+    (device.platform === "MacIntel" && device.maxTouchPoints > 1);
+  var previewVisible = false;
+  function updatePreview() {
+    previewVisible = previewMedia.matches && !mobileDevice;
+    if (!document.documentElement || typeof document.querySelector !== "function") return;
+    document.documentElement.classList.toggle("app-preview-desktop", previewVisible);
+    var iframe = document.querySelector(".phone-frame iframe");
+    if (!iframe) return;
+    if (previewVisible) {
+      var source = iframe.getAttribute("data-src");
+      if (source && !iframe.getAttribute("src")) iframe.src = source;
+    } else iframe.removeAttribute("src");
+  }
+  updatePreview();
+  if (previewMedia.addEventListener) previewMedia.addEventListener("change", updatePreview);
+  else if (previewMedia.addListener) previewMedia.addListener(updatePreview);
+
   // ── Reload-preview button (refreshes the embedded app iframe) ──
   document.querySelectorAll('[data-action="reload-preview"]').forEach(function (btn) {
     btn.addEventListener("click", function () {
       var iframe = document.querySelector(".phone-frame iframe");
-      if (!iframe) return;
+      if (!iframe || !previewVisible || !iframe.getAttribute("src")) return;
       var url = new URL(iframe.src);
       url.searchParams.set("_r", Date.now().toString(36));
       iframe.src = url.toString();

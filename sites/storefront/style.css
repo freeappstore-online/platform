@@ -825,6 +825,7 @@ footer .container {
 
 /* === App detail: live preview in phone frame === */
 .app-split-phone {
+  display: none;
   text-align: center;
   /* The phone's 360px width must not force the stacked column wider than the viewport. */
   min-width: 0;
@@ -891,6 +892,8 @@ footer .container {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
+.app-launch-actions { justify-content: flex-start; margin: 0 0 1.5rem; }
+.app-launch-actions .app-cta { text-align: left; }
 .app-btn-secondary {
   display: inline-block;
   background: transparent;
@@ -962,10 +965,10 @@ footer .container {
   display: grid;
   gap: 2.5rem;
   margin: 2rem 0 2.5rem;
-  /* Mobile: info first (so users read what the app does before previewing).
-     minmax(0, 1fr) lets the phone shrink inside a padded 360–400px viewport. */
+  /* Phones/tablets have only app information; the desktop viewer is opt-in below.
+     A zero minimum keeps long launch URLs from widening a narrow viewport. */
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "info" "phone";
+  grid-template-areas: "info";
 }
 .app-split-info  { grid-area: info; }
 .app-split-phone { grid-area: phone; }
@@ -997,14 +1000,15 @@ footer .container {
 }
 
 @media (min-width: 900px) {
-  .app-split {
+  .app-preview-desktop .app-split {
     /* Phone first on desktop. The 360px column matches .phone-frame width. */
     grid-template-columns: 360px 1fr;
     grid-template-areas: "phone info";
     gap: 3rem;
     align-items: start;
   }
-  .app-split-phone {
+  .app-preview-desktop .app-split-phone {
+    display: block;
     /* Sticky preview so the phone stays visible while the description
        column scrolls. top offset clears the header. */
     position: sticky;

@@ -44,7 +44,7 @@ function writeFixture(dir) {
   </style></head><body><header>Tasks</header><p>Today</p></body></html>`;
   writeFileSync(join(dir, "app.html"), app);
   const page = `<!DOCTYPE html>
-<html lang="en"><head>
+<html lang="en" class="app-preview-desktop"><head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="stylesheet" href="${pathToFileURL(join(ROOT, "style.css")).href}" />
@@ -255,6 +255,8 @@ const MEASURE = `(() => {
   );
   return {
     iframeTop: iframeRect.top,
+    previewDisplay: getComputedStyle(document.querySelector(".app-split-phone")).display,
+    columns: getComputedStyle(document.querySelector(".app-split")).gridTemplateColumns,
     islandBottom,
     islandHeight,
     islandWidth: parseFloat(island.width),
@@ -292,7 +294,7 @@ async function measureAt(cdp, width, height) {
   return evaluated.result.value;
 }
 
-test("issue #328: iframe starts at or below the camera island and still fits a phone width", { timeout: 60_000 }, async () => {
+test("issue #328: desktop iframe clears the camera island; narrow layouts hide the viewer", { timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "fas-storefront-328-"));
   let launched;
   let ws;
@@ -349,11 +351,8 @@ test("issue #328: iframe starts at or below the camera island and still fits a p
         narrow.scrollWidth <= narrow.clientWidth + 1,
         `horizontal scroll at ${width}px (scrollWidth ${narrow.scrollWidth}, clientWidth ${narrow.clientWidth})`,
       );
-      assert.ok(
-        narrow.iframeTop + 0.5 >= narrow.islandBottom,
-        `iframe overlaps the island at ${width}px`,
-      );
-      assert.equal(narrow.cornerIsIframe, false, `bottom corner clip failed at ${width}px`);
+      assert.equal(narrow.previewDisplay, "none", `preview stays hidden at ${width}px`);
+      assert.equal(narrow.columns.split(" ").length, 1, "no reserved preview column");
     }
 
   } finally {

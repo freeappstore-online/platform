@@ -42,7 +42,7 @@ function build(apps) {
 }
 
 function phoneFrameSrc(html) {
-  return html.match(/<div class="phone-frame">\s*<iframe[^>]*\ssrc="([^"]+)"/)?.[1] ?? null;
+  return html.match(/<div class="phone-frame">\s*<iframe[^>]*\sdata-src="([^"]+)"/)?.[1] ?? null;
 }
 
 test("custom preview hostname: Yi-shaped listing keeps appUrl, not a host derived from the id", () => {
