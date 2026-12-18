@@ -9,6 +9,13 @@
 Commit directly to `main` and push completed work to `origin/main`. Do not run `git checkout -b`,
 `git switch -c`, or `gh pr create`. If you find yourself on a non-`main` branch, stop and report it.
 
+## Release execution
+
+Release through the established GitHub Actions pipelines and approved CLI/ops workflows only.
+Never use a browser for a release or to unblock a release, including credential provisioning.
+If required pipeline credentials are missing, report the exact missing configuration; do not
+switch to a browser or local signing/build process.
+
 ## Build execution
 
 Run all builds and packaging on GitHub Actions runners. Do not build locally or use Android Studio
