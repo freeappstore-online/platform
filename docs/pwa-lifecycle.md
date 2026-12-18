@@ -54,6 +54,32 @@ and offers **Reload app**, without unexpectedly reloading after the timed-out
 attempt. No failure recovery clears caches, unregisters the worker or deletes
 preferences.
 
+SDK `0.22.28` reconciles the requested worker's current state before waiting,
+on visibility restoration, and every 500 ms during an accepted attempt. This
+avoids a false timeout when a suspended page misses `statechange` or
+`controllerchange`. It retries the same idempotent request at two and four
+seconds, rechecking busy guards before each send, and follows a replacement
+waiting worker if the original becomes redundant. A lost/null controller alone
+is never proof that an update activated. All retries share the original ten
+second budget; a late activation offers manual reload after consent expires.
+
+`pwaOptions` writes `fas-pwa-lifecycle-v1.js` beside the generated worker and
+imports it before Workbox's default message handler. It accepts the same
+`{ type: 'SKIP_WAITING' }` message used by already-installed clients and keeps
+that message event alive with `event.waitUntil(self.skipWaiting())`. Apps do not
+need to add or copy the helper manually. Custom integration hooks and existing
+worker imports are preserved. Registration uses `updateViaCache: 'none'` so
+checks revalidate imported worker code too. This preserves explicit acceptance:
+the helper never requests activation by itself, navigates other windows,
+unregisters workers, or clears app/user storage.
+
+The legacy-message worker improvement can reach an already-open app with its
+next downloaded worker. Existing page JavaScript is still unchanged until
+reload; an old page whose lifecycle events and object state are already stale
+can require a manual reload. Tests reproduce these lifecycle failures with
+controlled states and messages; that does not prove the exact cause of an
+individual iPhone failure or certify physical-device updates.
+
 Register guards for **every** workflow that has unsaved or active work:
 
 ```ts
