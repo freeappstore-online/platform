@@ -1,0 +1,18 @@
+Mandarin phrase pronunciation corrections (#1070; LinguaListen #55)
+
+够不着: gòu bù zháo (cannot reach). 着 is the potential complement here,
+not the durative particle zhe. No override for 着 alone is installed.
+
+The tokens use the pinned Kokoro v1.0 Chinese lexicon alphabet: 够 (k o u ↘),
+不 (p u ↘), and zháo from the existing 着急 / 着火 entries (ꭧ a u ↗).
+No source graphemes, content keys, voice, speed or timing offsets are rewritten.
+The supplemental dictionary is loaded after the original dictionaries; the native
+lexicon frontend uses the longest phrase match. Existing dictionaries and model
+weights remain unmodified. No network access is used during pronunciation.
+
+Upstream lexicon generator:
+https://github.com/k2-fsa/sherpa-onnx/blob/master/scripts/kokoro/v1.0/generate_lexicon_zh.py
+Upstream native longest-match implementation:
+https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/csrc/offline-tts-kokoro-impl.h
+
+This small, authored phonetic mapping is distributed under the platform MIT license.

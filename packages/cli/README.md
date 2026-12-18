@@ -345,3 +345,53 @@ while the app is closed; delivery waits for it to reopen. Ctrl-C stops safely. E
 signed Desktop releases provide the bridge; no new installer or `fas login` is needed.
 See the [CLI guide](https://github.com/freeappstore-online/platform/blob/main/docs/cli.md#run-a-local-ai-worker)
 for permissions, setup, model resources, pause/cancel behavior and storage limits.
+
+### Headless generation nodes
+
+A node contributes **public community narration** without Desktop or an Electron window. Each
+FAS account can pair its own machines and oversee them in the Console's **Nodes** page.
+Node credentials are revocable per machine; the account dashboard shows status, sentence progress,
+completed/failed attempts and desired versus effective policy. Offline status is based on heartbeats.
+
+Requires Node 22+, `ffmpeg` on PATH and a supported `sherpa-onnx-node` native package for your OS/CPU.
+The native package is optional: ordinary publishing/scaffolding commands still work without it.
+Install an explicitly chosen, checksum-pinned voice model before running (Kokoro v1.0 downloads about
+350 MB; v1.1-zh and MeloTTS are also supported). The published package bundles the same pronunciation
+resources and frontend as Desktop. Generation uses local CPU and uploads audio for server verification.
+
+```sh
+fas node pair --label "My computer"
+# Approve the printed connection URL in your FAS account.
+fas node install --model kokoro@v1.0
+fas node run --app lingualisten --mode low
+fas node status
+# Stop the running worker before revoking its local profile:
+fas node remove
+```
+
+`--app` and `--model` can be repeated. The default model is `kokoro@v1.0`; no model downloads happen
+inside the worker loop. All node commands accept `--state-dir`; the default is `~/.fas/node`.
+Credentials stay in a private local profile and are never printed. Pair/remove refuse while its worker
+holds the profile lock. Stop it first. Server revocation stops generation on the next control poll.
+
+`--mode low` uses one inference thread, low OS scheduling priority where available and rests three
+times each sentence's synthesis time. It is a pacing target, not a hard CPU percentage ceiling. Every
+mode stops inference below 1 GB available RAM. Generic low mode does not detect coders, CI jobs, power
+or thermal state automatically; provide an activity monitor to enforce those conditions.
+
+The default `--mode idle` requires `--activity-file /absolute/path/activity.json`, written atomically by
+a local monitor. Example: `{"busy":false,"reason":"none","observedAt":1797580000000}`. `observedAt` is
+Unix milliseconds and must be refreshed at least every 30 seconds. `busy:true` holds generation;
+`ci_busy`, `coder_busy`, `power` and `thermal` are supported reasons. Missing, malformed, stale or
+unreadable observations hold generation in **both** modes whenever a monitor was supplied. The
+machine-setup fleet wrapper supplies coder/CI/power/thermal observations. Inference runs in a separate
+process that is terminated when local conditions, remote pause or revocation require it.
+
+Remote controls can pause a node, restrict selected apps and make low mode idle-only. They cannot
+expand its local app allowlist or relax local idle policy. Remote idle without a local monitor holds
+work. Heartbeats poll every 30 seconds; failed control requests stop generation, rather than continuing
+with unknown policy. At most one job runs per profile; the existing account-wide generation lease cap
+still applies. `--once` tries at most one job per selected app, useful for supervised checks.
+
+Private story translations via `fas local-ai run` remain a separate Desktop-mediated local queue.
+They are not submitted to the public narration queue by generation nodes.

@@ -15,6 +15,7 @@ import { localAiCommand } from './commands/local-ai.js';
 import { loginCommand } from './commands/login.js';
 import { logoutCommand } from './commands/logout.js';
 import { logsCommand } from './commands/logs.js';
+import { nodeCommand } from './commands/node.js';
 import { proxyCommand } from './commands/proxy.js';
 import { publishCommand } from './commands/publish.js';
 import { qualityCommand } from './commands/quality.js';
@@ -44,6 +45,7 @@ program
 
 program.addCommand(loginCommand);
 program.addCommand(localAiCommand);
+program.addCommand(nodeCommand);
 program.addCommand(logoutCommand);
 program.addCommand(whoamiCommand);
 program.addCommand(initCommand);

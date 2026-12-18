@@ -1,7 +1,7 @@
 {
   "name": "@freeappstore/cli",
   "version": "0.4.162",
-  "description": "fas — CLI for publishing free apps to freeappstore.online",
+  "description": "fas \u2014 CLI for publishing free apps to freeappstore.online",
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -25,13 +25,14 @@
   ],
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "resources"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node ../../scripts/prepare-english-lexicon.mjs resources && tsc",
     "typecheck": "tsc --noEmit",
     "sync:templates": "node scripts/sync-templates.mjs",
     "test:starters": "pnpm build && node scripts/test-fresh-starters.mjs",
@@ -43,12 +44,19 @@
     "commander": "^12.1.0",
     "prompts": "^2.4.2",
     "semver": "^7.8.6",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "@freeappstore/sdk": "workspace:*",
+    "tar": "7.5.24",
+    "unbzip2-stream": "1.4.3"
   },
   "devDependencies": {
     "@types/node": "^22.20.2",
     "@types/prompts": "^2.4.9",
     "@types/semver": "^7.8.0",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "@types/unbzip2-stream": "1.4.3"
+  },
+  "optionalDependencies": {
+    "sherpa-onnx-node": "2.0.3"
   }
 }
