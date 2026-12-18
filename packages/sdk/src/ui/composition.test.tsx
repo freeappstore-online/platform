@@ -188,6 +188,25 @@ describe('embeddable account section (#347)', () => {
     expect(app.auth.signIn).not.toHaveBeenCalled();
   });
 
+  it('puts update status before preferences and app-specific settings (#1069)', async () => {
+    await mount(
+      <ProfilePage
+        app={fakeApp()}
+        settings={[{ key: 'language', label: 'Learning language', type: 'text', default: '' }]}
+      >
+        <p>Custom setting</p>
+      </ProfilePage>,
+    );
+    const updates = container.querySelector('section[aria-label="App updates"]');
+    const preferences = updates?.nextElementSibling;
+    expect(updates).not.toBeNull();
+    expect(preferences?.textContent).toContain('Preferences');
+    expect(
+      updates!.compareDocumentPosition(preferences!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(container.querySelectorAll('section[aria-label="App updates"]')).toHaveLength(1);
+  });
+
   it('renders ProfilePage children first, then Appearance, Account and About', async () => {
     await mount(
       <ProfilePage app={fakeApp(true)} signIn>

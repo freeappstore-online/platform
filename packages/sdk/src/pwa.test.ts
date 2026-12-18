@@ -471,3 +471,16 @@ it('keeps update actions in Settings and exposes availability without a function
   pwa.dispose();
   expect(getPwaUpdateAvailable()).toBe(false);
 });
+
+it('keeps the Settings update row themed and offers one visible action (#1069)', async () => {
+  await setup();
+  const panel = document.querySelector('aside')!;
+  expect(panel.querySelector('h2')?.textContent).toBe('App updates');
+  expect(panel.style.margin).toBe('0px');
+  expect(panel.style.background).toContain('--panel');
+  expect(
+    [...panel.querySelectorAll('button')]
+      .filter((button) => !button.hidden)
+      .map((button) => button.textContent),
+  ).toEqual(['Activate update']);
+});

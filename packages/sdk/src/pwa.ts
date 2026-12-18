@@ -113,17 +113,24 @@ export function startPwa(options: PwaOptions = {}) {
   let controller = navigator.serviceWorker?.controller;
   const panel = document.createElement('aside');
   panel.setAttribute('aria-label', 'App installation and updates');
-  // In the page flow, at the end of the body. An overlay (fixed or sticky) was
-  // tried for #580 and covered the app's own controls at narrow widths with
-  // enlarged text, which the notice itself asks the user to use first.
+  // Mounted in Settings only; use the app's semantic theme and wrap on narrow screens.
   panel.style.cssText =
-    'position:relative;margin:1rem;max-width:30rem;box-sizing:border-box;padding:1rem;padding-bottom:max(1rem,env(safe-area-inset-bottom));background:Canvas;color:CanvasText;border:1px solid;overflow-wrap:anywhere;font:inherit';
+    'display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0;box-sizing:border-box;padding:12px;border:1px solid var(--line,ButtonBorder);border-radius:12px;background:var(--panel,Canvas);color:var(--ink,CanvasText);overflow-wrap:anywhere;font:inherit';
+  const copy = document.createElement('div');
+  copy.style.cssText = 'flex:1 1 10rem;min-width:0';
+  const title = document.createElement('h2');
+  title.textContent = 'App updates';
+  title.style.cssText = 'margin:0;font-size:0.875rem;line-height:1.4;font-weight:600';
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
+  status.style.cssText =
+    'margin:3px 0 0;font-size:0.8125rem;line-height:1.4;color:var(--muted,GrayText)';
+  copy.append(title, status);
   const action = document.createElement('button');
   action.type = 'button';
-  action.style.cssText = 'font:inherit;min-height:44px;max-width:100%;white-space:normal';
-  panel.append(status, action);
+  action.style.cssText =
+    'font:inherit;font-size:0.8125rem;font-weight:600;min-height:44px;max-width:100%;padding:8px 12px;border:1px solid var(--line,ButtonBorder);border-radius:8px;background:var(--paper,Canvas);color:var(--accent,LinkText);white-space:normal;cursor:pointer';
+  panel.append(copy, action);
   updatePanel?.remove();
   updatePanel = panel;
   const mount = [...updateMounts].at(-1);
@@ -163,6 +170,7 @@ export function startPwa(options: PwaOptions = {}) {
     const waiting = Boolean(registration?.waiting);
     panel.hidden = false;
     check.disabled = !registration || activating;
+    check.hidden = waiting || activated;
     if (updatePanel === panel) notifyUpdates(waiting || activated || Boolean(activationError));
     status.textContent = !navigator.serviceWorker
       ? 'Updates are unavailable in this browser.'
@@ -175,9 +183,9 @@ export function startPwa(options: PwaOptions = {}) {
             : activated
               ? 'Update activated. Reload when your work is saved.'
               : waiting
-                ? 'An update is ready. Save edits and finish recordings before updating.'
+                ? 'Update ready. Finish your work before updating.'
                 : navigator.onLine
-                  ? 'Your app is up to date.'
+                  ? 'Up to date.'
                   : options.offlineFeatures?.length
                     ? `Offline. Available: ${options.offlineFeatures.join(', ')}.`
                     : '';

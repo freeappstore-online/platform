@@ -287,7 +287,7 @@ export interface ProfilePageProps {
    * Default `false`.
    */
   signIn?: boolean;
-  /** The app's declared preferences, rendered first and saved on the device. */
+  /** App preferences, following update status and saved on the device. */
   settings?: SettingDefinition[];
 }
 
@@ -359,9 +359,9 @@ function AppUpdateSettings() {
   const target = useRef<HTMLDivElement>(null);
   useEffect(() => (target.current ? mountPwaUpdates(target.current) : undefined), []);
   return (
-    <ProfileSection title="App updates">
+    <section className="mb-4" aria-label="App updates">
       <div ref={target} />
-    </ProfileSection>
+    </section>
   );
 }
 
@@ -397,6 +397,7 @@ export function ProfilePage({
   return (
     <div className="w-full max-w-120 m-[0_auto] p-[2rem_1rem]">
       <PageHeader title="Settings" />
+      <AppUpdateSettings />
 
       {settings && settings.length > 0 && (
         <ProfileSection title="Preferences">
@@ -409,7 +410,6 @@ export function ProfilePage({
       )}
 
       {children}
-      <AppUpdateSettings />
 
       {/* Appearance */}
       <ProfileSection title="Appearance">
