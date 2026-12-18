@@ -11,6 +11,7 @@ import { packageById } from '../dist/main/voices.js';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Run native inference on GitHub Actions');
 const [modelRoot, output] = process.argv.slice(2);
+const repairedOnly = process.argv.includes('--repaired-only');
 const pkg = packageById('kokoro@v1.0');
 const voice = 'zm_yunxi';
 const sid = pkg.voices.indexOf(voice);
@@ -30,35 +31,41 @@ for (const token of overrides.trim().split(/\s/u).slice(1))
   assert(tokenAlphabet.has(token), `Mandarin override has unknown model token: ${token}`);
 
 const { OfflineTts } = createRequire(import.meta.url)('sherpa-onnx-node');
-const original = new OfflineTts({
-  model: {
-    kokoro: {
-      model: join(modelRoot, 'model.onnx'),
-      voices: join(modelRoot, 'voices.bin'),
-      tokens: join(modelRoot, 'tokens.txt'),
-      lexicon: ['lexicon-us-en.txt', 'lexicon-zh.txt']
-        .map((name) => join(modelRoot, name))
-        .join(','),
-      dictDir: join(modelRoot, 'dict'),
-    },
-    numThreads: 2,
-    provider: 'cpu',
-  },
-  ruleFsts: pkg.rules.map((name) => join(modelRoot, name)).join(','),
-});
+const original = repairedOnly
+  ? null
+  : new OfflineTts({
+      model: {
+        kokoro: {
+          model: join(modelRoot, 'model.onnx'),
+          voices: join(modelRoot, 'voices.bin'),
+          tokens: join(modelRoot, 'tokens.txt'),
+          lexicon: ['lexicon-us-en.txt', 'lexicon-zh.txt']
+            .map((name) => join(modelRoot, name))
+            .join(','),
+          dictDir: join(modelRoot, 'dict'),
+        },
+        numThreads: 2,
+        provider: 'cpu',
+      },
+      ruleFsts: pkg.rules.map((name) => join(modelRoot, name)).join(','),
+    });
 const repaired = loadOfflineTts(pkg, modelRoot, 'zh', 2);
 await mkdir(output, { recursive: true });
 const results = [];
 for (const [id, text] of [
   ['reach', '够不着。'],
   ['fox', '她费了很大的劲，却还是够不着。为了排解心中的懊恼，她说道：'],
+  ['aesop-fox', '她使尽各种办法去够葡萄，却只是白白累坏了自己，因为她够不着。'],
   ['crow', '到了跟前，他才难过地发现，罐里的水少得可怜，他根本够不着。'],
   ['durative-control', '她看着葡萄，他站着。'],
 ]) {
-  for (const [frontend, tts] of [
-    ['original', original],
-    ['phrase-override', repaired],
-  ]) {
+  if (repairedOnly && ['reach', 'durative-control'].includes(id)) continue;
+  for (const [frontend, tts] of repairedOnly
+    ? [['phrase-override', repaired]]
+    : [
+        ['original', original],
+        ['phrase-override', repaired],
+      ]) {
     const { samples, sampleRate } = speakOffline(tts, text, sid, 1, 'zh');
     assert.equal(sampleRate, 24_000);
     assert(samples.length > 2400, `${id}: speech too short`);
