@@ -93,19 +93,41 @@ async function readCard(card) {
   return { id, previewUrl };
 }
 
-async function expectDetailPreview(page, { id, previewUrl }) {
+/**
+ * Detail page checks. Listing layout, Launch and Recent updates apply to every
+ * device. The embedded preview is desktop-only (#1067): phones keep it hidden
+ * and never load the app, and Launch works without it (#1066).
+ */
+async function expectDetailPreview(page, { id, previewUrl }, isMobile: boolean) {
   await page.goto(`https://freeappstore.online/apps/${id}`);
   await expect(page.locator('.app-split')).toBeVisible();
   await expect(page.locator('.app-split-info')).toBeVisible();
-  await expect(page.locator('.app-split-phone')).toBeVisible();
+
+  // Launch opens the exact configured app URL; it is only inspected, never followed.
+  const launch = page.locator('.app-launch-actions a.app-cta');
+  await expect(launch).toBeVisible();
+  await expect(launch).toHaveAttribute('href', previewUrl);
+
   const iframe = page.locator('.phone-frame iframe');
-  await expect(iframe).toBeVisible();
-  await expect(iframe).toHaveAttribute('src', previewUrl);
+  if (isMobile) {
+    await expect(page.locator('.app-split-phone')).toBeHidden();
+    await expect(iframe).toBeHidden();
+    await expect(iframe).not.toHaveAttribute('src', /.*/);
+    const appOrigin = new URL(previewUrl).origin;
+    const appFrames = page.frames().filter((frame) => frame.url().startsWith(appOrigin));
+    expect(appFrames.map((frame) => frame.url())).toEqual([]);
+  } else {
+    await expect(page.locator('.app-split-phone')).toBeVisible();
+    await expect(iframe).toBeVisible();
+    await expect(iframe).toHaveAttribute('src', previewUrl);
+  }
+
   await expect(page.getByRole('heading', { name: 'Recent updates' })).toBeVisible();
 }
 
 test('an app detail page has the modern layout: split + phone-frame + history', async ({
   page,
+  isMobile,
 }) => {
   // Pick whatever app is currently listed rather than hardcoding one —
   // apps get delisted (the old hardcoded `tip` now 404s), but the storefront
@@ -117,10 +139,13 @@ test('an app detail page has the modern layout: split + phone-frame + history', 
   // synthesizing `${id}.freeappstore.online` (#333).
   await page.goto('https://freeappstore.online');
   const { id, previewUrl } = await readCard(page.locator('.app-card').first());
-  await expectDetailPreview(page, { id, previewUrl });
+  await expectDetailPreview(page, { id, previewUrl }, isMobile);
 });
 
-test('an ordinary app detail preview uses <app-id>.freeappstore.online', async ({ page }) => {
+test('an ordinary app detail preview uses <app-id>.freeappstore.online', async ({
+  page,
+  isMobile,
+}) => {
   await page.goto('https://freeappstore.online');
   const match = await page.evaluate(() => {
     for (const card of document.querySelectorAll('.app-card')) {
@@ -142,5 +167,5 @@ test('an ordinary app detail preview uses <app-id>.freeappstore.online', async (
       'No storefront card uses the standard <app-id>.freeappstore.online preview host',
     );
   }
-  await expectDetailPreview(page, match);
+  await expectDetailPreview(page, match, isMobile);
 });
