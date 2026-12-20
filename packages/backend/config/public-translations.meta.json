@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "source": "https://api.tatoeba.org/openapi.json",
-  "importedAt": 1797206006936,
-  "sha256": "d71ff218c1e3bb240ed30f315c2c157d3cebc783840809963a3ef71cf7b1bb06",
-  "bytes": 1694204,
-  "pairs": 2470,
+  "importedAt": 1797777485373,
+  "sha256": "06e60a95ec2a72017f1c68efc469ba52da5497f9c8620326b77349d3b8a2cd35",
+  "bytes": 1694841,
+  "pairs": 2471,
   "coverage": {
     "cmn": {
-      "pairs": 970,
+      "pairs": 971,
       "sourceAudioPairs": 29,
       "targetAudioPairs": 5,
       "bothAudioPairs": 2
@@ -43,7 +43,7 @@
       "bothAudioPairs": 0
     }
   },
-  "uniqueSentences": 3280,
+  "uniqueSentences": 3281,
   "pairsWithAudio": 174,
   "uniqueAudio": 165,
   "importerSha256": "d86a86e91a04d218fbbb4f70874581f3335be74682a93993b1be2f0fca94d318",
@@ -74,8 +74,8 @@
   "requests": [
     {
       "url": "https://api.tatoeba.org/v1/sentences?lang=eng&sort=-created&word_count=2-20&is_unapproved=no&is_orphan=no&license=CC+BY+2.0+FR%2CCC0+1.0&trans%3Alang=cmn&trans%3Ais_direct=yes&trans%3Ais_unapproved=no&trans%3Ais_orphan=no&include=audios&showtrans=matching&limit=100",
-      "sha256": "4160dd3cca93900d817546a7b0aadca5a307864dbdaae58b4fecd2268075da8d",
-      "bytes": 33049
+      "sha256": "87cbbbc3c20b2d94b0407b6df8488ea9a3a59187273660f72c8a8b780bf3bb97",
+      "bytes": 33224
     },
     {
       "url": "https://api.tatoeba.org/v1/sentences?lang=eng&sort=-created&word_count=2-20&is_unapproved=no&is_orphan=no&license=CC+BY+2.0+FR%2CCC0+1.0&trans%3Alang=cmn&trans%3Ais_direct=yes&trans%3Ais_unapproved=no&trans%3Ais_orphan=no&include=audios&showtrans=matching&limit=100&after=0%2C1342",
@@ -134,7 +134,7 @@
     },
     {
       "url": "https://api.tatoeba.org/v1/sentences?lang=eng&sort=-created&word_count=2-20&is_unapproved=no&is_orphan=no&license=CC+BY+2.0+FR%2CCC0+1.0&trans%3Alang=spa&trans%3Ais_direct=yes&trans%3Ais_unapproved=no&trans%3Ais_orphan=no&include=audios&showtrans=matching&limit=100",
-      "sha256": "e73fa4d78329effa51ed1780e7b942500fabb20ceba41bfeaf8a1ff7932b1f48",
+      "sha256": "977e28dcc3a9327b38fb9b0b0f16c6e73e44aed4adaa66d54bc2f6164b3e02c1",
       "bytes": 53494
     },
     {
@@ -154,7 +154,7 @@
     },
     {
       "url": "https://api.tatoeba.org/v1/sentences?lang=eng&sort=-created&word_count=2-20&is_unapproved=no&is_orphan=no&license=CC+BY+2.0+FR%2CCC0+1.0&trans%3Alang=fra&trans%3Ais_direct=yes&trans%3Ais_unapproved=no&trans%3Ais_orphan=no&include=audios&showtrans=matching&limit=100",
-      "sha256": "0676905a4bbff9632ac5a812baced7ccb9924a79eb03ba91249d10e782fa76f3",
+      "sha256": "46095ba129a9e80a2d07b72829b97a5237ce75bc8bd5dff5e2979f632b8995d9",
       "bytes": 38667
     },
     {
@@ -174,7 +174,7 @@
     },
     {
       "url": "https://api.tatoeba.org/v1/sentences?lang=eng&sort=-created&word_count=2-20&is_unapproved=no&is_orphan=no&license=CC+BY+2.0+FR%2CCC0+1.0&trans%3Alang=deu&trans%3Ais_direct=yes&trans%3Ais_unapproved=no&trans%3Ais_orphan=no&include=audios&showtrans=matching&limit=100",
-      "sha256": "26e1ae6164f093b3dc627cc6e4f34e6a3ffc71fe720282915650f3c34dc756d6",
+      "sha256": "1008e75f198326380b8809b9b6c5b4079d4d9d90bc710f95a1c28ab484b55cc1",
       "bytes": 43484
     },
     {
@@ -194,7 +194,7 @@
     },
     {
       "url": "https://api.tatoeba.org/v1/sentences?lang=eng&sort=-created&word_count=2-20&is_unapproved=no&is_orphan=no&license=CC+BY+2.0+FR%2CCC0+1.0&trans%3Alang=rus&trans%3Ais_direct=yes&trans%3Ais_unapproved=no&trans%3Ais_orphan=no&include=audios&showtrans=matching&limit=100",
-      "sha256": "9af10335d13c553a8d87868fb75d1dace9ee807e24b745133b85224b7c801599",
+      "sha256": "77f4c82ee1daa36a79638df3ba4ed231d38f6aa22b86bd145def9fe9af557737",
       "bytes": 63588
     },
     {
@@ -209,7 +209,7 @@
     },
     {
       "url": "https://api.tatoeba.org/v1/sentences?lang=eng&sort=-created&word_count=2-20&is_unapproved=no&is_orphan=no&license=CC+BY+2.0+FR%2CCC0+1.0&trans%3Alang=jpn&trans%3Ais_direct=yes&trans%3Ais_unapproved=no&trans%3Ais_orphan=no&include=audios&showtrans=matching&limit=100",
-      "sha256": "a396ab084aefa3750509e8a3fec963ed3518476bf9a8358b0feddd371f453a88",
+      "sha256": "388b45a7b14f61c06519c7571a10d2db05ae6d8bc9672e0a6dd7ac6ec8d25034",
       "bytes": 34140
     },
     {
@@ -298,7 +298,7 @@
       "bytes": 164204
     }
   ],
-  "metadataBytes": 1466202,
+  "metadataBytes": 1466377,
   "commonsManifest": "https://raw.githubusercontent.com/freeappstore-online/sayback/9d99ea0d39939c07ba5897f4f377ee742f23cd0c/web/src/audio/human.json",
   "commonsAudioReferences": 5,
   "attributionBasis": "Sentence owner returned by Tatoeba API; not independently verified original author. Audio author is returned recording contributor.",
