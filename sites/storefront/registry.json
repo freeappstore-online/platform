@@ -3945,6 +3945,22 @@
       "permissions": [
         "microphone"
       ]
+    },
+    {
+      "id": "fancy-text",
+      "name": "Fancy Text",
+      "category": "Social",
+      "icon": "📖",
+      "iconBg": "#fce7f3",
+      "description": "Type your words once. Copy them in 23 fancy text styles.",
+      "appUrl": "https://fancy-text.freeappstore.online",
+      "repo": "freeappstore-online/fancy-text",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-22T07:40:10.250Z",
+      "creatorGithub": "cookiemonster0921"
     }
   ]
 }
