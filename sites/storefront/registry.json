@@ -4013,6 +4013,22 @@
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2026-12-24T11:45:46.518Z",
       "creatorGithub": "serge-ivo"
+    },
+    {
+      "id": "buddha-altar",
+      "name": "Buddha Altar",
+      "category": "Lifestyle",
+      "icon": "🌿",
+      "iconBg": "#ffedd5",
+      "description": "A quiet Buddhist altar for your phone: make your own Buddha, light incense, offer flowers, ring the bell and pray.",
+      "appUrl": "https://buddha-altar.freeappstore.online",
+      "repo": "freeappstore-online/buddha-altar",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-24T11:46:40.050Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
