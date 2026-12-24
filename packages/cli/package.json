@@ -46,7 +46,7 @@
     "semver": "^7.8.6",
     "typescript": "^5.9.3",
     "@freeappstore/sdk": "workspace:*",
-    "tar": "7.5.24",
+    "tar": "8.0.2",
     "unbzip2-stream": "1.4.3"
   },
   "devDependencies": {
