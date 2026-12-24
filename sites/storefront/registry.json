@@ -3997,6 +3997,22 @@
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2026-12-24T11:35:21.483Z",
       "creatorGithub": "serge-ivo"
+    },
+    {
+      "id": "temple-sticks",
+      "name": "Temple Sticks",
+      "category": "Lifestyle",
+      "icon": "🎨",
+      "iconBg": "#ffedd5",
+      "description": "Shake the cup, draw a temple stick and read the old verse and wise words on its card.",
+      "appUrl": "https://temple-sticks.freeappstore.online",
+      "repo": "freeappstore-online/temple-sticks",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-24T11:45:46.518Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
