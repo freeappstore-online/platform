@@ -3965,6 +3965,22 @@
       "discoveryRequestedAt": "2026-12-22T07:40:10.250Z",
       "creatorGithub": "cookiemonster0921",
       "permissions": []
+    },
+    {
+      "id": "how-plants-work",
+      "name": "How Plants Work",
+      "category": "Learning",
+      "icon": "🌱",
+      "iconBg": "#dbeafe",
+      "description": "Play your way through how plants work: grow a seed, run a leaf, move water and make seeds.",
+      "appUrl": "https://how-plants-work.freeappstore.online",
+      "repo": "freeappstore-online/how-plants-work",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-24T09:20:50.363Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
