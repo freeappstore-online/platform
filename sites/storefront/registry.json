@@ -3681,6 +3681,10 @@
         {
           "name": "camera",
           "reason": "Shows your video during a meeting. You choose when to turn it on."
+        },
+        {
+          "name": "screen",
+          "reason": "Lets you share your screen with other people during a meeting. You choose when to start and stop sharing."
         }
       ]
     },
@@ -3980,7 +3984,8 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T09:20:50.363Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "permissions": []
     },
     {
       "id": "fashion-line",
@@ -3996,7 +4001,8 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T11:35:21.483Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "permissions": []
     },
     {
       "id": "temple-sticks",
@@ -4012,7 +4018,13 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T11:45:46.518Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "permissions": [
+        {
+          "name": "motion",
+          "reason": "Lets you draw a stick by shaking your phone."
+        }
+      ]
     },
     {
       "id": "buddha-altar",
@@ -4028,7 +4040,10 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T11:46:40.050Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "permissions": [
+        "motion"
+      ]
     },
     {
       "id": "easel",
@@ -4044,7 +4059,8 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2026-12-24T13:15:23.129Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "permissions": []
     }
   ]
 }
