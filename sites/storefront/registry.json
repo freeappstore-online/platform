@@ -3981,6 +3981,22 @@
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T09:20:50.363Z",
       "creatorGithub": "serge-ivo"
+    },
+    {
+      "id": "fashion-line",
+      "name": "Fashion Line",
+      "category": "Creative",
+      "icon": "🎨",
+      "iconBg": "#f3e8ff",
+      "description": "Design your own line of clothing",
+      "appUrl": "https://fashion-line.freeappstore.online",
+      "repo": "freeappstore-online/fashion-line",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-24T11:35:21.483Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
