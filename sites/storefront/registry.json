@@ -4061,6 +4061,22 @@
       "discoveryRequestedAt": "2026-12-24T13:15:23.129Z",
       "creatorGithub": "serge-ivo",
       "permissions": []
+    },
+    {
+      "id": "sculpture",
+      "name": "Sculpture",
+      "category": "Creative",
+      "icon": "🎨",
+      "iconBg": "#f3e8ff",
+      "description": "Sculpt people and forms in 3D, then print them or make them by hand",
+      "appUrl": "https://sculpture.freeappstore.online",
+      "repo": "freeappstore-online/sculpture",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-24T15:39:05.360Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
