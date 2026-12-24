@@ -4029,6 +4029,22 @@
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2026-12-24T11:46:40.050Z",
       "creatorGithub": "serge-ivo"
+    },
+    {
+      "id": "easel",
+      "name": "Easel",
+      "category": "Creative",
+      "icon": "🎨",
+      "iconBg": "#f3e8ff",
+      "description": "Paint in real media: Van Gogh strokes, oil, watercolour, pencil, charcoal, pastel and ink.",
+      "appUrl": "https://easel.freeappstore.online",
+      "repo": "freeappstore-online/easel",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-24T13:15:23.129Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
