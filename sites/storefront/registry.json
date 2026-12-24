@@ -3994,9 +3994,10 @@
       "hostedOn": "r2",
       "type": "standalone",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T11:35:21.483Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "discoveryDeliveryPending": "1af1c718-9ec7-4f07-84fa-0c01c07c857e"
     },
     {
       "id": "temple-sticks",
@@ -4010,9 +4011,10 @@
       "hostedOn": "r2",
       "type": "standalone",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T11:45:46.518Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "discoveryDeliveryPending": "1398a5fb-ff60-44ea-9e3f-e5dd079f7644"
     },
     {
       "id": "buddha-altar",
@@ -4026,9 +4028,10 @@
       "hostedOn": "r2",
       "type": "standalone",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T11:46:40.050Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "discoveryDeliveryPending": "8a9010e1-1930-471b-9ae8-0afaf88f88ec"
     },
     {
       "id": "easel",
