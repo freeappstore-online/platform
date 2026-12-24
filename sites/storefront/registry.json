@@ -4057,10 +4057,11 @@
       "hostedOn": "r2",
       "type": "standalone",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T13:15:23.129Z",
       "creatorGithub": "serge-ivo",
-      "permissions": []
+      "permissions": [],
+      "discoveryDeliveryPending": "87274daa-4b3b-4de8-a917-5d09d6710c1c"
     },
     {
       "id": "sculpture",
