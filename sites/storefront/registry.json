@@ -3980,8 +3980,7 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T09:20:50.363Z",
-      "creatorGithub": "serge-ivo",
-      "discoveryDeliveryPending": "112fb8d4-6051-47a9-9af4-882eb00c1534"
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
