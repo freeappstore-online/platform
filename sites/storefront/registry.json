@@ -4077,6 +4077,22 @@
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-24T15:39:05.360Z",
       "creatorGithub": "serge-ivo"
+    },
+    {
+      "id": "hanxie",
+      "name": "Hanxie",
+      "category": "Learning",
+      "icon": "📖",
+      "iconBg": "#dbeafe",
+      "description": "Write whole Chinese sentences by hand, stroke by stroke, with pinyin and the meaning of every word.",
+      "appUrl": "https://hanxie.freeappstore.online",
+      "repo": "freeappstore-online/hanxie",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-25T03:24:48.751Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
