@@ -4100,6 +4100,22 @@
           "reason": "Say a sentence and have your browser recognize it. The browser may use its own online speech service."
         }
       ]
+    },
+    {
+      "id": "e2e-canary-my3ckasaavrh",
+      "name": "E2e Canary My3ckasaavrh",
+      "category": "Utilities",
+      "icon": "🧰",
+      "iconBg": "#e2e8f0",
+      "description": "Automated production platform e2e canary — auto-removed at end of run.",
+      "appUrl": "https://e2e-canary-my3ckasaavrh.freeappstore.online",
+      "repo": "freeappstore-online/e2e-canary-my3ckasaavrh",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-25T18:52:00.588Z",
+      "creatorGithub": "serge-the-dev"
     }
   ]
 }
