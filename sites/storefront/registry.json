@@ -4100,6 +4100,22 @@
           "reason": "Say a sentence and have your browser recognize it. The browser may use its own online speech service."
         }
       ]
+    },
+    {
+      "id": "compass-level-ruler",
+      "name": "Compass, Level & Ruler",
+      "category": "Utilities",
+      "icon": "🧰",
+      "iconBg": "#e2e8f0",
+      "description": "An offline toolkit with a compass, bubble level, and customizable on-screen ruler for measuring direction, tilt, and length",
+      "appUrl": "https://compass-level-ruler.freeappstore.online",
+      "repo": "freeappstore-online/compass-level-ruler",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-27T16:09:35.712Z",
+      "creatorGithub": "DevilHamster"
     }
   ]
 }
