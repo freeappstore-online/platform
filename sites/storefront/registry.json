@@ -4170,10 +4170,11 @@
       "hostedOn": "r2",
       "type": "standalone",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-28T14:11:39.481Z",
       "creatorGithub": "serge-ivo",
-      "permissions": []
+      "permissions": [],
+      "discoveryDeliveryPending": "eb42afe5-b6c0-463e-94c6-88e119580759"
     }
   ]
 }
