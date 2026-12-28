@@ -4129,9 +4129,10 @@
       "hostedOn": "r2",
       "type": "standalone",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-28T06:35:38.807Z",
-      "creatorGithub": "TheDuskLily"
+      "creatorGithub": "TheDuskLily",
+      "discoveryDeliveryPending": "d718b068-a366-40d4-bb7f-c5bb7e8ef06e"
     }
   ]
 }
