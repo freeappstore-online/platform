@@ -3403,7 +3403,12 @@
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-11-23T14:43:18.883Z",
       "creatorGithub": "Halfian",
-      "permissions": []
+      "permissions": [
+        {
+          "name": "notifications",
+          "reason": "Send optional daily push reminders to complete your check-in and protect your streak."
+        }
+      ]
     },
     {
       "id": "soundscape-lofi",
@@ -4115,7 +4120,17 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-27T16:09:35.712Z",
-      "creatorGithub": "DevilHamster"
+      "creatorGithub": "DevilHamster",
+      "permissions": [
+        {
+          "name": "location",
+          "reason": "Display longitude, latitude, and available elevation on the compass."
+        },
+        {
+          "name": "motion",
+          "reason": "Read device orientation for compass heading and bubble level tilt."
+        }
+      ]
     },
     {
       "id": "gps-timestamp-camera",
@@ -4131,7 +4146,17 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-28T06:35:38.807Z",
-      "creatorGithub": "TheDuskLily"
+      "creatorGithub": "TheDuskLily",
+      "permissions": [
+        {
+          "name": "camera",
+          "reason": "Take photos with a timestamp when you open the camera."
+        },
+        {
+          "name": "location",
+          "reason": "Add coordinates to a photo only when you request location."
+        }
+      ]
     },
     {
       "id": "fitting-room",
@@ -4147,7 +4172,8 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2026-12-28T14:11:39.481Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "permissions": []
     }
   ]
 }
