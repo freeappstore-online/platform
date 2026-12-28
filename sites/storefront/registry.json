@@ -4132,6 +4132,22 @@
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-28T06:35:38.807Z",
       "creatorGithub": "TheDuskLily"
+    },
+    {
+      "id": "fitting-room",
+      "name": "Fitting Room",
+      "category": "Lifestyle",
+      "icon": "💬",
+      "iconBg": "#ffedd5",
+      "description": "Try your own clothes on a 3D you",
+      "appUrl": "https://fitting-room.freeappstore.online",
+      "repo": "freeappstore-online/fitting-room",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-28T14:11:39.481Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
