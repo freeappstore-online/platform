@@ -4116,6 +4116,22 @@
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-27T16:09:35.712Z",
       "creatorGithub": "DevilHamster"
+    },
+    {
+      "id": "gps-timestamp-camera",
+      "name": "%APP_NAME%",
+      "category": "Utilities",
+      "icon": "📷",
+      "iconBg": "#e2e8f0",
+      "description": "Take photos with a timestamp and optional GPS coordinates.",
+      "appUrl": "https://gps-timestamp-camera.freeappstore.online",
+      "repo": "freeappstore-online/gps-timestamp-camera",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-28T06:35:38.807Z",
+      "creatorGithub": "TheDuskLily"
     }
   ]
 }
