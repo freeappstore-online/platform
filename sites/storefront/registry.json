@@ -4173,7 +4173,9 @@
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-28T14:11:39.481Z",
       "creatorGithub": "serge-ivo",
-      "permissions": []
+      "permissions": [
+        "clipboard"
+      ]
     }
   ]
 }
