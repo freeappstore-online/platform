@@ -4176,6 +4176,22 @@
       "permissions": [
         "clipboard"
       ]
+    },
+    {
+      "id": "car-care-log",
+      "name": "Car Care Log",
+      "category": "Productivity",
+      "icon": "📋",
+      "iconBg": "#e0e7ff",
+      "description": "CarCareLog App help individuals and care sellers to track all the details of their vehicles.",
+      "appUrl": "https://car-care-log.freeappstore.online",
+      "repo": "freeappstore-online/car-care-log",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-30T09:20:08.065Z",
+      "creatorGithub": "lahiru125"
     }
   ]
 }
