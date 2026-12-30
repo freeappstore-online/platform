@@ -4191,7 +4191,8 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2026-12-30T09:20:08.065Z",
-      "creatorGithub": "lahiru125"
+      "creatorGithub": "lahiru125",
+      "permissions": []
     },
     {
       "id": "dancer",
@@ -4207,7 +4208,8 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "live",
       "discoveryRequestedAt": "2026-12-30T09:49:23.175Z",
-      "creatorGithub": "serge-ivo"
+      "creatorGithub": "serge-ivo",
+      "permissions": []
     }
   ]
 }
