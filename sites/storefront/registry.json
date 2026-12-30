@@ -4192,6 +4192,22 @@
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2026-12-30T09:20:08.065Z",
       "creatorGithub": "lahiru125"
+    },
+    {
+      "id": "dancer",
+      "name": "Dancer",
+      "category": "Creative",
+      "icon": "🎨",
+      "iconBg": "#f3e8ff",
+      "description": "Make a dance with your fingers while the dancers keep moving",
+      "appUrl": "https://dancer.freeappstore.online",
+      "repo": "freeappstore-online/dancer",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2026-12-30T09:49:23.175Z",
+      "creatorGithub": "serge-ivo"
     }
   ]
 }
