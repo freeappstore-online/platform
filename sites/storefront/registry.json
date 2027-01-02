@@ -4225,7 +4225,10 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2027-01-02T12:46:12.377Z",
-      "creatorGithub": "TTh3"
+      "creatorGithub": "TTh3",
+      "permissions": [
+        "notifications"
+      ]
     },
     {
       "id": "christian-devotion",
@@ -4241,7 +4244,8 @@
       "developer": "FreeAppStore",
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2027-01-02T13:09:47.759Z",
-      "creatorGithub": "TTh3"
+      "creatorGithub": "TTh3",
+      "permissions": []
     }
   ]
 }
