@@ -4226,6 +4226,22 @@
       "discoveryStatus": "pending",
       "discoveryRequestedAt": "2027-01-02T12:46:12.377Z",
       "creatorGithub": "TTh3"
+    },
+    {
+      "id": "christian-devotion",
+      "name": "Daily Devotion",
+      "category": "Other (specify in description)",
+      "icon": "📱",
+      "iconBg": "#ccfbf1",
+      "description": "Christian Prayer & Devotion",
+      "appUrl": "https://christian-devotion.freeappstore.online",
+      "repo": "freeappstore-online/christian-devotion",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2027-01-02T13:09:47.759Z",
+      "creatorGithub": "TTh3"
     }
   ]
 }
