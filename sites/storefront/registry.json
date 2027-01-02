@@ -4210,6 +4210,22 @@
       "discoveryRequestedAt": "2026-12-30T09:49:23.175Z",
       "creatorGithub": "serge-ivo",
       "permissions": []
+    },
+    {
+      "id": "studychristian",
+      "name": "Studychristian",
+      "category": "Discovery",
+      "icon": "🧭",
+      "iconBg": "#cffafe",
+      "description": "Christian Prayer & Devotion",
+      "appUrl": "https://studychristian.freeappstore.online",
+      "repo": "freeappstore-online/studychristian",
+      "hostedOn": "r2",
+      "type": "standalone",
+      "developer": "FreeAppStore",
+      "discoveryStatus": "pending",
+      "discoveryRequestedAt": "2027-01-02T12:46:12.377Z",
+      "creatorGithub": "TTh3"
     }
   ]
 }
