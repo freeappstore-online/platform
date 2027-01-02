@@ -4223,12 +4223,13 @@
       "hostedOn": "r2",
       "type": "standalone",
       "developer": "FreeAppStore",
-      "discoveryStatus": "pending",
+      "discoveryStatus": "live",
       "discoveryRequestedAt": "2027-01-02T12:46:12.377Z",
       "creatorGithub": "TTh3",
       "permissions": [
         "notifications"
-      ]
+      ],
+      "discoveryDeliveryPending": "9b59f8e1-02a2-4387-863c-31be5fca3e3a"
     },
     {
       "id": "christian-devotion",
